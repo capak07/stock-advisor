@@ -1,5 +1,8 @@
 """Sell, trim, add or hold for each holding, by the spec's rules (spec §7.3, §7.5).
 
+The model sells a stock for its flagged place in the whole-market ranking (design 2026-11-29), and a
+coin for its P(beat) at or under the sell line; a holding that qualifies as a Buy is never sold for either.
+
 Position size is only ever a warning: an oversized holding is never trimmed for it, but it can't be an Add.
 Tax warnings never change the action.
 """
@@ -12,6 +15,7 @@ from datetime import date
 from advisor.models import AssetType, PredictionRow
 from advisor.policy import DEFAULT_POLICY, Policy
 from advisor.recommend.picks import because, best_horizon, choose_for_stock
+from advisor.screen_rank import ScreenRank, avoid_reason
 
 GAIN_TRIM = 0.25
 MOMENTUM_TRIM = 40.0
@@ -46,6 +50,8 @@ class Holding:
     policy: Policy = DEFAULT_POLICY
     # the market's ranking under a rank policy (`picks.market_top`), so Add follows the picks
     top: Mapping | None = None
+    # the stock's place in the screener's ranking; a flagged one is sold unless it qualifies as a Buy
+    rank: ScreenRank | None = None
 
 
 @dataclass(frozen=True)
@@ -105,7 +111,9 @@ def decide(h: Holding) -> Action:
     sell: list[str] = []
     if h.trailing_stop is not None and h.price <= h.trailing_stop:
         sell.append(f"closed at {_fmt(h.price)}, under its trailing stop {_fmt(h.trailing_stop)}")
-    if best is not None and best.p_beat <= h.policy.p_sell:
+    if choice is None and h.rank is not None and h.rank.avoid:
+        sell.append(avoid_reason(h.rank))
+    if h.asset_type is AssetType.CRYPTO and best is not None and best.p_beat <= h.policy.p_sell:
         sell.append(f"P(beat {benchmark}) {best.p_beat:.2f} over {best.horizon_days} trading days")
     if h.signals_reversed is True:
         sell.append("the signals behind its pick have reversed")

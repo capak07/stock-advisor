@@ -4,6 +4,9 @@ from datetime import date
 from advisor.models import AssetType, PredictionRow
 from advisor.policy import DEFAULT_POLICY
 from advisor.portfolio.actions import Holding, decide
+from advisor.screen_rank import ScreenRank
+
+FLAG = ScreenRank("AAA", 0.004, True, 3651, True)
 
 
 def _row(h: int = 10, p: float = 0.5, q10: float = -0.05, q50: float = 0.01, q90: float = 0.07) -> PredictionRow:
@@ -47,9 +50,13 @@ def test_a_held_coin_under_the_sell_line_is_sold():
     assert decide(coin).action == "sell"
 
 
+def _coin(**kw) -> Holding:
+    return _holding(symbol="ETH", asset_type=AssetType.CRYPTO, benchmark="BTC", **kw)
+
+
 def test_a_higher_sell_line_sells_a_forecast_the_default_holds():
-    held = decide(_holding(rows=[_row(p=0.45)]))
-    sold = decide(_holding(rows=[_row(p=0.45)], policy=replace(DEFAULT_POLICY, p_sell=0.46)))
+    held = decide(_coin(rows=[_row(h=7, p=0.45)]))
+    sold = decide(_coin(rows=[_row(h=7, p=0.45)], policy=replace(DEFAULT_POLICY, p_sell=0.46)))
     assert held.action == "hold" and sold.action == "sell"
 
 
@@ -66,10 +73,33 @@ def test_stop_prices_under_one_use_four_significant_figures():
 
 
 def test_a_best_horizon_at_or_under_0_42_sells():
-    a = decide(_holding(rows=[_row(p=0.42)]))
+    a = decide(_coin(rows=[_row(h=7, p=0.42)]))
     assert a.action == "sell"
-    assert a.reasons == ["P(beat SPY) 0.42 over 10 trading days"]
-    assert decide(_holding(rows=[_row(p=0.43)])).action == "hold"
+    assert a.reasons == ["P(beat BTC) 0.42 over 7 trading days"]
+    assert decide(_coin(rows=[_row(h=7, p=0.43)])).action == "hold"
+
+
+def test_a_flagged_holding_is_sold_for_its_rank():
+    a = decide(_holding(rank=FLAG))
+    assert (a.action, a.reasons, a.horizon) == ("sell", ["model rank: bottom 1% of 3,651 US stocks"], 10)
+
+
+def test_a_flagged_holding_that_qualifies_as_a_buy_is_not_sold_for_its_rank():
+    assert decide(_holding(rows=[_BUY_ROW], rank=FLAG)).action == "add"
+
+
+def test_a_flagged_holding_without_a_forecast_is_sold():
+    a = decide(_holding(rows=[], why_no_forecast="no forecast this run", rank=FLAG))
+    assert a.action == "sell" and a.horizon is None
+
+
+def test_the_stop_and_the_rank_both_give_their_reason():
+    a = decide(_holding(price=90.0, rank=FLAG))
+    assert a.reasons == ["closed at 90.00, under its trailing stop 90.00", "model rank: bottom 1% of 3,651 US stocks"]
+
+
+def test_low_odds_no_longer_sell_a_stock():
+    assert decide(_holding(rows=[_row(p=0.30)])).action == "hold"
 
 
 def test_reversed_pick_signals_sell():

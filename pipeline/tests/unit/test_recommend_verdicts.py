@@ -5,18 +5,13 @@ import pytest
 from advisor.models import AssetType, PredictionRow
 from advisor.policy import DEFAULT_POLICY
 from advisor.recommend.verdicts import TSX_BASIS, coin_verdict, stock_verdict
+from advisor.screen_rank import ScreenRank
+
+FLAG = ScreenRank("AAA", 0.004, True, 3651, True)
 
 
 def row(h, p, q50=0.04):
     return PredictionRow("AAA", h, q50 - 0.05, q50, q50 + 0.06, p, "SPY", "v1", p)
-
-
-def test_a_higher_sell_line_avoids_a_stock_the_default_holds():
-    held = stock_verdict("AAA", [row(63, 0.45)], 0.001, True, None, None)
-    avoided = stock_verdict(
-        "AAA", [row(63, 0.45)], 0.001, True, None, None, policy=replace(DEFAULT_POLICY, p_sell=0.46)
-    )
-    assert held.verdict == "hold" and avoided.verdict == "avoid"
 
 
 def test_a_tsx_buy_ends_with_the_filings_note_and_a_us_buy_does_not():
@@ -38,22 +33,28 @@ def test_a_buy_explains_the_expected_return_against_costs():
     assert (v.symbol, v.asset_type) == ("AAA", "stock")
 
 
-def test_low_odds_at_the_best_ratio_horizon_is_avoid():
-    # equal ratios: the tie goes to the shorter horizon, as for a holding
-    v = stock_verdict("AAA", [row(21, 0.40), row(63, 0.42)], 0.001, True, None, None)
-    assert (v.verdict, v.reasons) == ("avoid", ["P(beat SPY) 0.40 over 21 trading days"])
+def test_a_flagged_stock_is_avoid_with_its_rank():
+    v = stock_verdict("AAA", [row(63, 0.50)], 0.001, True, None, None, rank=FLAG)
+    assert (v.verdict, v.reasons) == ("avoid", ["model rank: bottom 1% of 3,651 US stocks"])
+    assert v.details == {"rule": "rank", "pct": 0.004, "scored": 3651}
 
 
-def test_the_best_ratio_horizon_decides_avoid_not_the_other_horizons():
-    worse_elsewhere = stock_verdict("AAA", [row(21, 0.40, q50=0.02), row(63, 0.50, q50=0.06)], 0.001, True, None, None)
-    better_elsewhere = stock_verdict("AAA", [row(21, 0.40, q50=0.06), row(63, 0.50, q50=0.02)], 0.001, True, None, None)
-    assert worse_elsewhere.verdict == "hold"
-    assert better_elsewhere.verdict == "avoid"  # 63 is above the line, but 21 is the horizon a holding is judged at
+def test_a_flagged_stock_without_a_forecast_is_still_avoid():
+    assert stock_verdict("AAA", [], 0.001, True, None, "no forecast this run", rank=FLAG).verdict == "avoid"
 
 
-def test_odds_just_above_the_avoid_line_at_the_best_ratio_horizon_is_not_avoid():
-    v = stock_verdict("AAA", [row(21, 0.43), row(63, 0.40)], 0.001, True, None, None)
-    assert v.verdict == "hold"
+def test_a_buy_comes_before_the_rank():
+    assert stock_verdict("AAA", [row(63, 0.62)], 0.031, True, {}, None, rank=FLAG).verdict == "buy"
+
+
+def test_a_low_rank_that_is_not_flagged_changes_nothing():
+    rank = replace(FLAG, pct=0.08, avoid=False)
+    assert stock_verdict("AAA", [row(63, 0.50)], 0.001, True, None, None, rank=rank).verdict == "hold"
+
+
+@pytest.mark.parametrize("symbol", ["AAA", "RY.TO"])
+def test_low_odds_no_longer_make_a_stock_avoid(symbol):
+    assert stock_verdict(symbol, [row(21, 0.30)], 0.001, True, None, None).verdict == "hold"
 
 
 def test_no_horizon_with_a_range_is_never_avoid():
@@ -72,18 +73,20 @@ def test_no_horizon_with_a_range_is_never_avoid():
         [row(10, 0.4201)],
         [row(63, 0.62)],
         [PredictionRow("AAA", 21, 0.01, 0.01, 0.01, 0.30, "SPY", "v1")],
+        [],
     ],
 )
-def test_a_watched_stock_is_avoid_exactly_when_holding_it_would_be_a_forecast_sell(rows):
+@pytest.mark.parametrize("rank", [None, FLAG])
+def test_a_watched_stock_is_avoid_exactly_when_holding_it_would_be_sold(rows, rank):
     from advisor.portfolio.actions import Holding, decide
 
     holding = Holding(
         account="tfsa", symbol="AAA", asset_type=AssetType.STOCK, benchmark="SPY", price=100.0,
         value_cad=1000.0, cost_cad=1000.0, portfolio_cad=100_000.0, trailing_stop=None, rows=rows,
         why_no_forecast=None, cost=0.001, sane=True, risk_level="medium", max_position_pct=5.0,
-        momentum_pct=70.0, signals_reversed=None, review=[], sold_at_loss_on=None,
+        momentum_pct=70.0, signals_reversed=None, review=[], sold_at_loss_on=None, rank=rank,
     )
-    verdict = stock_verdict("AAA", rows, 0.001, True, None, None)
+    verdict = stock_verdict("AAA", rows, 0.001, True, None, "no forecast this run", rank=rank)
     assert (verdict.verdict == "avoid") == (decide(holding).action == "sell")
     assert (verdict.verdict == "buy") == (decide(holding).action == "add")
 

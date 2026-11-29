@@ -204,14 +204,37 @@ def test_screen_ranks_are_written_and_only_the_latest_runs_kept(db):
 
     runs = [repo.create_run(db, RunKind.PRE_OPEN, DAY + timedelta(days=i)) for i in range(3)]
     for run_id in runs:
-        repo.write_screen_ranks(db, run_id, Market.US, [ScreenRank("AAA", 0.05, True, scored=2), ScreenRank("BBB", 1.0, False, scored=2)],
+        repo.write_screen_ranks(db, run_id, Market.US, [ScreenRank("AAA", 0.05, True, 2, True), ScreenRank("BBB", 1.0, False, 2)],
                                 keep_runs=2)
-    rows = db.execute("select run_id, symbol, market, pct, low, scored from screen_ranks order by run_id, symbol").fetchall()
+    rows = db.execute(
+        "select run_id, symbol, market, pct, low, scored, avoid from screen_ranks order by run_id, symbol"
+    ).fetchall()
     assert {r["run_id"] for r in rows} == set(runs[1:])
-    assert [(r["symbol"], r["market"], r["pct"], r["low"], r["scored"]) for r in rows[:2]] == [
-        ("AAA", "US", 0.05, True, 2), ("BBB", "US", 1.0, False, 2),
+    assert [(r["symbol"], r["market"], r["pct"], r["low"], r["scored"], r["avoid"]) for r in rows[:2]] == [
+        ("AAA", "US", 0.05, True, 2, True), ("BBB", "US", 1.0, False, 2, False),
     ]
     repo.write_screen_ranks(db, runs[2], Market.US, [], keep_runs=2)  # nothing to write is no error
+
+
+def test_the_previous_flags_come_from_the_latest_earlier_run_that_ranked_the_market(db):
+    from advisor.screen_rank import ScreenRank
+
+    r1, r2, r3 = (repo.create_run(db, RunKind.PRE_OPEN, DAY + timedelta(days=i)) for i in range(3))
+    repo.write_screen_ranks(db, r1, Market.US, [ScreenRank("AAA", 0.05, True, 2, True), ScreenRank("BBB", 1.0, False, 2)])
+    repo.write_screen_ranks(db, r2, Market.TSX, [ScreenRank("RY.TO", 0.05, True, 1, True)])
+    assert repo.previous_avoid_flags(db, Market.US, r3) == {"AAA"}  # r2 ranked another market only
+    assert repo.previous_avoid_flags(db, Market.US, r1) == set()
+    assert repo.previous_avoid_flags(db, Market.TSX, r3) == {"RY.TO"}
+
+
+def test_the_latest_avoid_check_is_the_newest_within_21_days(db):
+    now = datetime(2026, 11, 29, 12, tzinfo=UTC)
+    repo.write_avoid_check(db, Market.US, now - timedelta(days=30), True, "old", {"rel_21": -0.04})
+    assert repo.latest_avoid_check(db, Market.US, now) is None
+    repo.write_avoid_check(db, Market.US, now - timedelta(days=2), False, "off", {"rel_21": None, "days": 3})
+    check = repo.latest_avoid_check(db, Market.US, now)
+    assert (check.market, check.enabled, check.reason, check.stats) == ("US", False, "off", {"rel_21": None, "days": 3})
+    assert repo.latest_avoid_check(db, Market.TSX, now) is None
 
 
 def test_record_source_health_supports_health_context(db):

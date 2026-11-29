@@ -20,6 +20,7 @@ from advisor.models import (
     AcceptedConfig,
     AssetRef,
     AssetType,
+    AvoidCheck,
     BenchmarkResult,
     DailyClose,
     HoldingActionRow,
@@ -38,6 +39,7 @@ from advisor.monitor.rows import EarningsRow, FilingRow, InsiderRow, PriceAlert
 from advisor.news.stage import NewsRow, StoredNews
 from advisor.portfolio.ledger import Trade
 from advisor.recommend.verdicts import Verdict
+from advisor.screen_rank import AVOID_CHECK_MAX_AGE
 
 
 @dataclass(frozen=True)
@@ -615,13 +617,46 @@ def write_screen_ranks(
     with conn.cursor() as cur:
         if ranks:
             cur.executemany(
-                "insert into screen_ranks (run_id, symbol, market, pct, low, scored) values (%s, %s, %s, %s, %s, %s)",
-                [(run_id, r.symbol, market.value, r.pct, r.low, len(ranks)) for r in ranks],
+                "insert into screen_ranks (run_id, symbol, market, pct, low, scored, avoid)"
+                " values (%s, %s, %s, %s, %s, %s, %s)",
+                [(run_id, r.symbol, market.value, r.pct, r.low, r.scored, r.avoid) for r in ranks],
             )
         cur.execute(
             "delete from screen_ranks where run_id not in (select id from runs order by id desc limit %s)",
             (keep_runs,),
         )
+
+
+def previous_avoid_flags(conn: psycopg.Connection, market: Market, run_id: int) -> set[str]:
+    """The symbols flagged Avoid in the latest run before `run_id` that ranked `market`."""
+    rows = conn.execute(
+        "select symbol from screen_ranks where market = %(m)s and avoid and run_id ="
+        " (select max(run_id) from screen_ranks where market = %(m)s and run_id < %(run)s)",
+        {"m": market.value, "run": run_id},
+    ).fetchall()
+    return {r["symbol"] for r in rows}
+
+
+def latest_avoid_check(conn: psycopg.Connection, market: Market | str, now: datetime) -> AvoidCheck | None:
+    """The market's newest weekly check made within `AVOID_CHECK_MAX_AGE` of `now`, else None."""
+    row = conn.execute(
+        "select market, checked_at, enabled, reason, stats from avoid_checks"
+        " where market = %s and checked_at >= %s order by checked_at desc, id desc limit 1",
+        (Market(market).value, now - AVOID_CHECK_MAX_AGE),
+    ).fetchone()
+    return None if row is None else AvoidCheck(**row)
+
+
+def write_avoid_check(
+    conn: psycopg.Connection, market: Market | str, checked_at: datetime, enabled: bool, reason: str,
+    stats: Mapping,
+) -> int:
+    row = conn.execute(
+        "insert into avoid_checks (market, checked_at, enabled, reason, stats) values (%s, %s, %s, %s, %s)"
+        " returning id",
+        (Market(market).value, checked_at, enabled, reason, Jsonb(dict(stats))),
+    ).fetchone()
+    return row["id"]
 
 
 def merge_features_live(

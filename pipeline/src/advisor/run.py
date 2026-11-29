@@ -674,6 +674,7 @@ def execute_run(
         # Phase 2.5: the screener. A market with an active model ranks the survivors by its
         # screener score; one without (or whose screener fails) ranks them by dollar volume.
         scores: dict[Market, dict[str, float]] = {}
+        avoid: dict[str, screen_rank.ScreenRank] = {}  # this run's flagged stocks, for the verdicts and the holdings
         for market, model in list(models.items()) if enriched else []:
             try:
                 scores[market] = screen_market(
@@ -684,15 +685,27 @@ def execute_run(
                 del models[market]
             else:
                 model_summary[market.value]["screened"] = len(scores[market])
-            # Low model rank (spec 2026-11-15): display only, so a failure is noted and never degrades the run
+            # Model rank (specs 2026-11-15, 2026-11-29): the Low model rank badge and the Avoid flag,
+            # which acts only while the market's weekly check is on and the screener is the forest
             if market in screen_rank.MARKETS and market in scores:
                 try:
                     ranks = screen_rank.screen_ranks(scores[market])
+                    on, off = screen_rank.avoid_switch(
+                        repo.latest_avoid_check(conn, market, now_utc),
+                        model.active.model.screener_horizon is not None,
+                    )
+                    previous = repo.previous_avoid_flags(conn, market, run_id) if on else set()
+                    ranks = screen_rank.with_avoid(ranks, previous, on)
                     with conn.transaction():
                         repo.write_screen_ranks(conn, run_id, market, ranks)
-                    model_summary[market.value]["low_rank"] = sum(r.low for r in ranks)
-                except Exception as exc:
-                    model_summary[market.value]["low_rank_failed"] = f"{type(exc).__name__}: {exc}"[:200]
+                    model_summary[market.value] |= {
+                        "low_rank": sum(r.low for r in ranks), "avoid": sum(r.avoid for r in ranks),
+                    }
+                    if off is not None:
+                        model_summary[market.value]["avoid_off"] = off
+                    avoid |= {r.symbol: r for r in ranks if r.avoid}
+                except Exception as exc:  # flags now drive verdicts: none this run, and the run is degraded
+                    model_summary[market.value]["avoid_failed"] = f"{type(exc).__name__}: {exc}"[:200]
 
         # Phase 3: enrichment, only for a run that can still publish.
         ranked = {
@@ -794,7 +807,7 @@ def execute_run(
             try:
                 picks_summary, verdicts_failure, advice = recommend_stage(
                     conn, run_id, models, forecasts, model_summary, bars, flagged, held_stocks, watch,
-                    results, kind, now_utc, coin_rows, coin_cost, coin_policy, coin_why,
+                    results, kind, now_utc, coin_rows, coin_cost, coin_policy, coin_why, avoid=avoid,
                 )
             except Exception as exc:
                 picks_summary = {m.value: model_failure(exc) for m in Market}
@@ -809,7 +822,7 @@ def execute_run(
                     model_summary=model_summary, bars=bars, flagged=flagged, quotes=quotes,
                     candles=candles, crypto_features=crypto_features, results=results, kind=kind,
                     now_utc=now_utc, coin_rows=coin_rows, coin_cost=coin_cost, coin_why=coin_why,
-                    coin_policy=coin_policy,
+                    coin_policy=coin_policy, avoid=avoid,
                 )
             except Exception as exc:
                 actions_summary = model_failure(exc)
@@ -871,9 +884,10 @@ def execute_run(
             universe_ok=universe_ok,
             prices_ok=prices_ok,
             holdings_ok=held_stocks <= bars.keys() and held_crypto <= quotes.keys(),
-            # a failed model, market's picks, the verdicts, the holdings' actions or grading degrade
-            # the run; prices still publish
+            # a failed model, avoid flag, market's picks, the verdicts, the holdings' actions or grading
+            # degrade the run; prices still publish
             models_ok=not any("failed" in m for m in [*model_summary.values(), *picks_summary.values()])
+            and not any("avoid_failed" in m for m in model_summary.values())
             and verdicts_failure is None
             and "failed" not in actions_summary
             and "failed" not in graded_summary,

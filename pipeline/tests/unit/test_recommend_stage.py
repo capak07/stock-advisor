@@ -24,6 +24,7 @@ from advisor.recommend.stage import (
     watch_verdicts,
 )
 from advisor.recommend.verdicts import TSX_BASIS
+from advisor.screen_rank import ScreenRank
 from fakes import bar
 
 NAN = float("nan")
@@ -199,6 +200,29 @@ def test_the_models_stored_policy_makes_the_pick_and_the_watched_buy():
     picks, verdicts = _stage({"picks_enabled": True, "config": {"policy": loose.to_json()}})
     assert [p.symbol for p in picks] == ["AAA.TO"]
     assert verdicts[0].verdict == "buy"
+
+
+def test_a_flagged_watched_stock_is_avoid():
+    rows = {s: [PredictionRow(s, 5, -0.02, 0.04, 0.10, 0.55, "SPY", "v1")] for s in ["AAA", "BBB"]}
+    frame = features(
+        {s: {"atr_14_pct": 0.04, "jump_5d": 0.0, "eligible": 1.0} for s in rows}, [*US_NAMES, "eligible"]
+    )
+    forecast = Forecast(frame, [r for its in rows.values() for r in its])
+    metrics = {"picks_enabled": True}  # the default policy: neither stock is a Buy
+    model = MarketModel(
+        ActiveModel("v", _Model(), (5,)), pd.DataFrame({"symbol": list(rows), "sector": ["Tech", "Tech"]}), metrics
+    )
+    inputs = StockInputs(DAY, False, rows, dict.fromkeys(rows, True), dict.fromkeys(rows, 0.001))
+    bars = {s: [bar(s, DAY, 10.0)] for s in [*rows, "SPY"]}
+    _picks, details, *_ = recommend_market(Market.US, model, forecast, inputs, bars, set(), {}, {}, DAY)
+    aaa, bbb = watch_verdicts(
+        {AssetRef(s, AssetType.STOCK) for s in rows}, set(), {Market.US: forecast}, {Market.US: inputs},
+        {Market.US: details}, {Market.US: True}, {}, policies={Market.US: policy_of(metrics)},
+        avoid={"AAA": ScreenRank("AAA", 0.004, True, 3651, True)},
+    )
+    assert (aaa.symbol, aaa.verdict, aaa.details["rule"]) == ("AAA", "avoid", "rank")
+    assert aaa.reasons[0] == "model rank: bottom 1% of 3,651 US stocks"
+    assert bbb.symbol == "BBB" and bbb.verdict != "avoid"  # not scored this run, so no flag
 
 
 def test_an_invalid_stored_policy_behaves_as_the_default():

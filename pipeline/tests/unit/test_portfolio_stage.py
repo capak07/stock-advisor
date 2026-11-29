@@ -30,6 +30,7 @@ from advisor.portfolio.stage import (
 from advisor.portfolio.stops import atr_pct, trailing_stop
 from advisor.recommend.stage import NOT_ELIGIBLE, MarketAdvice, StockInputs, scheduled_events
 from advisor.schedule import sessions_after
+from advisor.screen_rank import ScreenRank
 from fakes import bar
 
 DAY = date(2026, 10, 13)  # both markets' feature day
@@ -125,6 +126,19 @@ def test_a_stocks_row_carries_what_grading_needs():
     assert (row.ref_price, row.bench_ref_price) == (60.0, 40.0)
     assert (row.q10, row.q50, row.q90) == (-0.05, 0.01, 0.08)
     assert (row.risk_level, row.max_position_pct) == ("medium", 3.0)
+
+
+def test_a_flagged_holding_is_sold_through_the_run_view():
+    flag = ScreenRank("RY.TO", 0.004, True, 400, True)
+    forecast, advice = _tsx({"RY.TO": [_row("RY.TO", 63, p=0.5)]}, {"RY.TO": {}}, {"RY.TO": ("medium", 3.0)})
+    view = _view(forecasts={Market.TSX: forecast}, advice={Market.TSX: advice}, avoid={"RY.TO": flag},
+                 bars={**_view().bars, "RY.TO": _bars("RY.TO", [60.0])})
+    positions = [_position("RY.TO")]
+    holdings = holding_inputs(positions, [], view)
+    assert holdings[0].rank == flag
+    (row,), _ = action_rows(positions, holdings, view)
+    assert row.action == "sell"
+    assert row.reasons[0] == "model rank: bottom 1% of 400 TSX stocks"
 
 
 def test_a_stock_without_a_forecast_says_why():

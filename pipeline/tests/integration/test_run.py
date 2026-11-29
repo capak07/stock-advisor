@@ -1223,7 +1223,86 @@ def test_a_flagged_market_stores_each_scored_stocks_low_rank(db, tmp_path, tsx_m
     assert outcome.summary["model"]["TSX"]["low_rank"] == 1
 
 
-def test_a_failed_low_rank_write_is_recorded_and_the_run_still_succeeds(db, tmp_path, tsx_model_files, monkeypatch):
+def flag_tsx(db, files, monkeypatch, check=True):
+    """TSX ranked as US is (2 stocks, the bottom half flagged), RY.TO scored above TD.TO, and TD.TO
+    watched and held; with `check`, an enabled weekly check from yesterday."""
+    activate_tsx(db, files)
+    monkeypatch.setattr("advisor.screen_rank.MARKETS", frozenset({Market.TSX}))
+    monkeypatch.setattr("advisor.screen_rank.MIN_SCORED", 2)
+    monkeypatch.setattr("advisor.screen_rank.LOW_SHARE", 0.5)
+    monkeypatch.setattr("advisor.screen_rank.AVOID_SHARE", 0.5)
+    monkeypatch.setattr(
+        "advisor.run.screen_scores",
+        lambda active, features: pd.Series({"RY.TO": 2.0, "TD.TO": 1.0}).reindex(features.index),
+    )
+    if check:
+        repo.write_avoid_check(db, Market.TSX, NOW - timedelta(days=1), True, "ok", {})
+    db.execute("insert into watchlist (symbol, asset_type) values ('TD.TO', 'stock')")
+    hold(db, "TD.TO")
+
+
+def ranged(symbol):
+    """Yahoo's fake with a 2% daily range for `symbol`, so its ATR (and its holding's trailing stop
+    gap) isn't zero and the stop doesn't fire at the flat close."""
+    def records_for(symbols):
+        return [
+            b.model_copy(update={"high": b.close * 1.02, "low": b.close * 0.98}) if s == symbol else b
+            for s in symbols for b in history(s, 70, start=FRESH_START)
+        ]
+
+    return FakeCollector("yfinance_bars", best_effort=True, records_for=records_for)
+
+
+def avoid_flags(db, run_id):
+    rows = db.execute("select symbol, avoid from screen_ranks where run_id = %s", (run_id,)).fetchall()
+    return {r["symbol"]: r["avoid"] for r in rows}
+
+
+def test_an_enabled_check_flags_the_bottom_and_the_verdict_and_holding_follow(
+    db, tmp_path, tsx_model_files, monkeypatch
+):
+    flag_tsx(db, tsx_model_files, monkeypatch)
+    prices = ranged("TD.TO")  # so the Sell below is the rank's, not the trailing stop's
+    outcome = execute_run(make_deps(db, tmp_path, prices=prices), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert avoid_flags(db, outcome.run_id) == {"RY.TO": False, "TD.TO": True}
+    verdict = db.execute(
+        "select verdict, details->>'rule' as rule from watchlist_verdicts where run_id = %s and symbol = 'TD.TO'",
+        (outcome.run_id,),
+    ).fetchone()
+    assert (verdict["verdict"], verdict["rule"]) == ("avoid", "rank")
+    action = db.execute(
+        "select action, reasons from holding_actions where run_id = %s and symbol = 'TD.TO'", (outcome.run_id,)
+    ).fetchone()
+    assert action["action"] == "sell"
+    assert action["reasons"][0] == "model rank: bottom 50% of 2 TSX stocks"
+    assert outcome.summary["model"]["TSX"]["avoid"] == 1
+    assert "avoid_off" not in outcome.summary["model"]["TSX"]
+
+
+def test_without_a_recent_check_nothing_is_flagged_and_the_summary_says_why(
+    db, tmp_path, tsx_model_files, monkeypatch
+):
+    flag_tsx(db, tsx_model_files, monkeypatch, check=False)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert avoid_flags(db, outcome.run_id) == {"RY.TO": False, "TD.TO": False}
+    assert outcome.summary["model"]["TSX"]["avoid_off"] == "no weekly check in the last 21 days"
+    verdict = db.execute(
+        "select verdict from watchlist_verdicts where run_id = %s and symbol = 'TD.TO'", (outcome.run_id,)
+    ).fetchone()
+    assert verdict["verdict"] != "avoid"
+
+
+def test_a_stock_flagged_last_run_stays_flagged_inside_the_bottom_tenth(db, tmp_path, tsx_model_files, monkeypatch):
+    flag_tsx(db, tsx_model_files, monkeypatch)
+    deps = make_deps(db, tmp_path)
+    first = execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    monkeypatch.setattr("advisor.screen_rank.AVOID_SHARE", 0.4)  # TD.TO's 0.5 no longer enters the flag
+    second = execute_run(deps, RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
+    assert avoid_flags(db, first.run_id)["TD.TO"] is True
+    assert avoid_flags(db, second.run_id)["TD.TO"] is True  # but it stays inside LOW_SHARE (0.5)
+
+
+def test_a_failed_rank_write_degrades_the_run_and_flags_nothing(db, tmp_path, tsx_model_files, monkeypatch):
     activate_tsx(db, tsx_model_files)
     monkeypatch.setattr("advisor.screen_rank.MARKETS", frozenset({Market.TSX}))
     monkeypatch.setattr("advisor.screen_rank.MIN_SCORED", 1)
@@ -1233,8 +1312,9 @@ def test_a_failed_low_rank_write_is_recorded_and_the_run_still_succeeds(db, tmp_
 
     monkeypatch.setattr("advisor.store.repo.write_screen_ranks", broken)
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
-    assert outcome.status is RunStatus.SUCCESS
-    assert outcome.summary["model"]["TSX"]["low_rank_failed"] == "RuntimeError: no table"
+    assert outcome.status is RunStatus.DEGRADED
+    assert outcome.summary["model"]["TSX"]["avoid_failed"] == "RuntimeError: no table"
+    assert "avoid" not in outcome.summary["model"]["TSX"]
     assert outcome.summary["model"]["TSX"]["predicted"] >= 1  # forecasts went on
 
 

@@ -53,6 +53,7 @@ from advisor.recommend.stage import (
 )
 from advisor.recommend.verdicts import NO_COIN_MODEL
 from advisor.schedule import sessions_after
+from advisor.screen_rank import ScreenRank
 from advisor.store import repo
 
 REVIEW_SESSIONS = 5  # an earnings report or trial readout this close asks for review (spec §7.3)
@@ -95,6 +96,7 @@ class RunView:
     fees: tuple[float, float] = (0.0, 0.0)  # (USD FX fee, crypto fee) in percent
     exit_check: Mapping[str, dict] = field(default_factory=dict)  # the market's (or "crypto") latest check
     model_names: Mapping[Market, str] = field(default_factory=dict)  # each live model's config, no policy
+    avoid: Mapping[str, ScreenRank] = field(default_factory=dict)  # this run's flagged stocks (spec 2026-11-29)
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,7 @@ def holding_inputs(
             sold_at_loss_on=_sold_at_loss_on(p, losses, view.today),
             policy=policy,
             top=market_top(advice.inputs.rows, advice.inputs.sane, policy) if advice and market else None,
+            rank=view.avoid.get(p.symbol) if market is not None else None,
         ))
     return out
 
@@ -473,9 +476,11 @@ def advise_stage(
     coin_cost: Mapping[str, float] | None = None,
     coin_why: Mapping[str, str] | None = None,
     coin_policy: Policy | None = None,
+    avoid: Mapping[str, ScreenRank] | None = None,
 ) -> dict:
     """The holdings stage: writes every holding's action, all in one transaction. Returns
-    `summary["actions"]`; a failure is caught and returned as `model_failure`, never raised."""
+    `summary["actions"]`; a failure is caught and returned as `model_failure`, never raised. `avoid` is
+    this run's flagged stocks, by symbol: a flagged holding that isn't a Buy is sold."""
     try:
         ledger = build_ledger(repo.load_trades(conn), repo.load_fx_rates(conn))
         positions = ledger.positions
@@ -516,6 +521,7 @@ def advise_stage(
             fees=repo.fee_settings(conn),
             exit_check=_exit_check(conn, now_utc),
             model_names=_model_names(models),
+            avoid=avoid or {},
         )
         policies = {market: policy_of(model.metrics) for market, model in models.items()}
         rows, no_plan = action_rows(positions, holding_inputs(positions, ledger.losses, view, policies), view)

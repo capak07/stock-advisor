@@ -45,6 +45,7 @@ from advisor.recommend.picks import (
 from advisor.recommend.risk import disagreement, risk_levels
 from advisor.recommend.verdicts import TSX_BASIS, Verdict, coin_verdict, stock_verdict
 from advisor.schedule import sessions_after
+from advisor.screen_rank import ScreenRank
 from advisor.store import repo
 
 EIGHT_K_DAYS = 3  # decision 11: 8-K filings this many days old or newer are a pick's catalysts
@@ -369,12 +370,15 @@ def watch_verdicts(
     coin_cost: Mapping[str, float] | None = None,
     coin_policy: Policy | None = None,
     coin_why: Mapping[str, str] | None = None,
+    avoid: Mapping[str, ScreenRank] | None = None,
 ) -> list[Verdict]:
     """A verdict for every watched symbol (spec §6.5); each stock's says whether its market has picks.
 
     A watched stock that is also held keeps its verdict (never a pick, so no rank) and says `held`.
+    `avoid` holds this run's flagged stocks (spec 2026-11-29): a flagged stock that isn't a Buy is Avoid.
     """
     policies = policies or {}
+    avoid = avoid or {}
     verdicts = []
     for ref in sorted(watch):
         if ref.asset_type is AssetType.CRYPTO:
@@ -388,15 +392,16 @@ def watch_verdicts(
             continue
         market = market_of(ref.symbol)
         policy = policies.get(market, DEFAULT_POLICY)
+        rank = avoid.get(ref.symbol)
         if market not in inputs:
-            verdict = stock_verdict(ref.symbol, [], 0.0, False, None, no_forecast[market], policy)
+            verdict = stock_verdict(ref.symbol, [], 0.0, False, None, no_forecast[market], policy, rank=rank)
         else:
             given = inputs[market]
             why = why_no_forecast(ref.symbol, forecasts[market].features)
             verdict = stock_verdict(
                 ref.symbol, given.rows.get(ref.symbol, []), given.cost.get(ref.symbol, 0.0),
                 given.sane.get(ref.symbol, False), details.get(market, {}).get(ref.symbol), why, policy,
-                market_top(given.rows, given.sane, policy),
+                market_top(given.rows, given.sane, policy), rank=rank,
             )
         flag = {"market_picks_enabled": enabled.get(market, False)}
         if ref.symbol in held:
@@ -422,10 +427,12 @@ def recommend_stage(
     coin_cost: Mapping[str, float] | None = None,
     coin_policy: Policy | None = None,
     coin_why: Mapping[str, str] | None = None,
+    avoid: Mapping[str, ScreenRank] | None = None,
 ) -> tuple[dict[str, dict], dict | None, dict[Market, MarketAdvice]]:
     """Stage 8: each market's picks, then the watchlist's verdicts. Returns `summary["picks"]`, the
     verdicts' failure, if any, and each market's `MarketAdvice` (none for a market that failed here).
-    Every failure is caught here: it degrades the run, never fails it.
+    Every failure is caught here: it degrades the run, never fails it. `avoid` is this run's flagged
+    stocks, by symbol.
     """
     today = now_utc.astimezone(ET).date()
     summary: dict[str, dict] = {}
@@ -469,7 +476,7 @@ def recommend_stage(
         policies = {market: policy_of(model.metrics) for market, model in models.items()}
         verdicts = watch_verdicts(
             watch, held, forecasts, inputs, details, enabled, no_forecast, policies,
-            coin_rows, coin_cost, coin_policy, coin_why,
+            coin_rows, coin_cost, coin_policy, coin_why, avoid,
         )
         with conn.transaction():
             repo.write_watchlist_verdicts(conn, run_id, verdicts)

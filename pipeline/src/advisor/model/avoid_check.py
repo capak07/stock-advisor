@@ -32,7 +32,8 @@ MEASURE_HORIZONS = (21, 63)
 MIN_DAYS = 30
 MAX_REL = -0.01
 MIN_FOLDS_BELOW = 3
-COLUMNS = ["day", "symbol", "fold", "pct", *(f"y_{h}" for h in MEASURE_HORIZONS)]
+TARGETS = [f"y_{h}" for h in MEASURE_HORIZONS]
+COLUMNS = ["day", "symbol", "fold", "pct", *TARGETS]
 
 
 def screener_scores(data: MarketData, folds: Sequence[Fold], config: TrainConfig, garch: bool) -> pd.DataFrame:
@@ -54,7 +55,7 @@ def screener_scores(data: MarketData, folds: Sequence[Fold], config: TrainConfig
         screener = fit_screener(train, features, horizon, config.params)
         score = pd.Series(screener.predict(test[features]), index=test.index)
         pct = score.groupby(test["day"]).rank(method="average", pct=True)
-        parts.append(test[["day", "symbol"]].assign(fold=k, pct=pct).join(test[COLUMNS[4:]]))
+        parts.append(test[["day", "symbol"]].assign(fold=k, pct=pct).join(test[TARGETS]))
     if not parts:
         return pd.DataFrame(columns=COLUMNS)
     return pd.concat(parts, ignore_index=True)[COLUMNS]

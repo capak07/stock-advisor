@@ -41,7 +41,13 @@ const render = (
 ) =>
   renderToStaticMarkup(
     <ForecastProvider forecast={f} initialHorizon={start}>
-      <PhoneOutlook verdict={verdict} judgedAt={judgedAt} coin={coin} rankAvoid={rank?.avoid === true && verdict !== 'buy'} />
+      <PhoneOutlook
+        verdict={verdict}
+        judgedAt={judgedAt}
+        coin={coin}
+        avoid={rank?.avoid === true && verdict !== 'buy' ? rank : null}
+        check={check}
+      />
       <OutlookCard
         verdict={verdict}
         judgedAt={judgedAt}
@@ -129,28 +135,40 @@ describe('OutlookCard', () => {
   })
 
   it('says Avoid by rank for a flagged stock without a verdict, with the rank and the check', () => {
-    const out = text(render(forecast(), { rank: FLAG, check: CHECK }))
-    expect(out).toContain('Outlook (21 trading days): Avoid.')
-    expect(out).toContain('Bottom 1% of the model’s ranking of 3,651 US stocks. In testing,')
+    const html = render(forecast(), { rank: FLAG, check: CHECK })
+    const out = text(html)
+    expect(out).toContain('Outlook: Avoid. Bottom 1% of the model’s ranking of 3,651 US stocks. In testing,')
+    expect(html).toMatch(/data-testid="rank-avoid">Bottom 1% of the model’s ranking of 3,651 US stocks\. In testing,/)
     expect(out).not.toContain('The verdict is for')
   })
 
-  it("gives a rank Avoid's phone line no chance to beat the market as a reason", () => {
-    // a rank Avoid is explained by its rank, never by a probability, even one over 50%
-    for (const [verdict, judgedAt] of [
-      [null, null],
-      ['hold', 63],
-      ['avoid', 63],
+  it("gives a rank Avoid's phone line the rank sentence and the check, with no horizon and no chance to beat", () => {
+    // a rank Avoid is explained by its rank, never by a probability, even one over 50%; it was judged at no
+    // horizon, so the line is the same whichever horizon the Outlook control is on
+    const RANK = 'Bottom 1% of the model’s ranking of 3,651 US stocks.'
+    const SAID = `Outlook: Avoid. ${RANK} In testing, stocks flagged this way trailed the average US stock by 3.6% over a month`
+    for (const [verdict, judgedAt, start] of [
+      [null, null, 21],
+      [null, null, 63],
+      ['hold', 63, 5],
+      ['avoid', 63, 63],
     ] as const) {
       const line = text(
         renderToStaticMarkup(
-          <ForecastProvider forecast={forecast()} initialHorizon={21}>
-            <PhoneOutlook verdict={verdict} judgedAt={judgedAt} coin={false} rankAvoid />
+          <ForecastProvider forecast={forecast()} initialHorizon={start}>
+            <PhoneOutlook verdict={verdict} judgedAt={judgedAt} coin={false} avoid={FLAG} check={CHECK} />
           </ForecastProvider>,
         ),
       )
-      expect(line).toBe('Outlook (21 trading days): Avoid.')
+      expect(line.startsWith(SAID)).toBe(true)
+      expect(line).not.toMatch(/trading days|chance to beat/)
     }
+    const unchecked = renderToStaticMarkup(
+      <ForecastProvider forecast={forecast()} initialHorizon={21}>
+        <PhoneOutlook verdict={null} judgedAt={null} coin={false} avoid={FLAG} />
+      </ForecastProvider>,
+    )
+    expect(text(unchecked)).toBe(`Outlook: Avoid. ${RANK}`)
   })
 
   it('keeps a Buy and shows the rank badge beside it', () => {
@@ -164,6 +182,8 @@ describe('OutlookCard', () => {
     expect(out).toContain('Avoid')
     expect(out).toContain('Bottom 1% of the model’s ranking of 3,651 US stocks.')
     expect(out).toContain('No forecast yet.')
+    // the phone line too: a rank Avoid does not need a forecast
+    expect(out).toContain('Outlook: Avoid. Bottom 1% of the model’s ranking of 3,651 US stocks.')
   })
 
   it('shows the Low model rank badge without a forecast', () => {

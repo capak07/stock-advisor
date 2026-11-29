@@ -158,43 +158,53 @@ export function OutlookCard({
 /**
  * On a phone, under the price: the outlook in one line, linking to the Outlook card. Nothing without a forecast.
  * The verdict is paired with the horizon it was judged at (`judgedAt`), not the one the Outlook control is on;
- * when they differ, the chance names its own horizon. An Avoid by model rank (`rankAvoid`) was judged at no
- * horizon: it takes the selected one, and the line stops at the word, since a rank Avoid is never explained by a
- * probability (spec 2026-11-29); its rank sentence leads the Outlook card the line links to.
+ * when they differ, the chance names its own horizon.
+ *
+ * An Avoid by model rank (`avoid`, the stock's rank flag when it reads Avoid) was judged at no horizon and is never
+ * explained by a probability (spec 2026-11-29): the line names no horizon, whatever the Outlook control is on, and
+ * the first thing after the word is the rank sentence, then the numbers of `check`, the latest check of the avoid
+ * rule, as in the Outlook card. It shows with or without a forecast, as the card does.
  */
 export function PhoneOutlook({
   verdict,
   judgedAt,
   coin,
-  rankAvoid = false,
+  avoid = null,
+  check = null,
 }: {
   verdict: Verdict | null
   judgedAt: number | null
   coin: boolean
-  rankAvoid?: boolean
+  avoid?: { pct: number; scored: number } | null
+  check?: AvoidCheck | null
 }) {
   const f = useForecast()
+  if (avoid) {
+    return (
+      <a className="phone-outlook" href="#outlook">
+        <Scale aria-hidden="true" />
+        <span>
+          <b>Outlook: Avoid.</b> <span className="sub">{avoidWhy(avoid, check)}</span>
+        </span>
+      </a>
+    )
+  }
   if (!f || !f.row) return null
-  const words = rankAvoid ? 'Avoid' : edgeWords(verdict)
+  const words = edgeWords(verdict)
   const { span } = f.forecast
   const n = f.row.horizon
-  const judged = !rankAvoid && verdict !== null && judgedAt !== null ? judgedAt : n
+  const judged = verdict !== null && judgedAt !== null ? judgedAt : n
   return (
     <a className="phone-outlook" href="#outlook">
       <Scale aria-hidden="true" />
       <span>
         <b>
           Outlook ({judged} {span}): {words === 'No clear edge' ? 'no clear edge' : words}.
-        </b>
-        {!rankAvoid && (
-          <>
-            {' '}
-            <span className="sub">
-              {chance(f.row.pBeat)} chance to beat {coin ? f.forecast.benchmark : 'the market'}
-              {judged !== n && ` over ${n} ${span}`}.
-            </span>
-          </>
-        )}
+        </b>{' '}
+        <span className="sub">
+          {chance(f.row.pBeat)} chance to beat {coin ? f.forecast.benchmark : 'the market'}
+          {judged !== n && ` over ${n} ${span}`}.
+        </span>
       </span>
     </a>
   )

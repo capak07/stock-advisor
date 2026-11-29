@@ -253,6 +253,12 @@ test("a flagged stock you don't watch says Avoid on its page, even without a for
   // the headline says the rank: no badge repeats it, and the empty state still says when a forecast appears
   await expect(outlook.locator('.chip.rank-avoid')).toHaveCount(0)
   await expect(outlook.getByText('The forecast cone, its top factors, catalysts and past picks for MSFT appear here once the model runs.')).toBeVisible()
+  // on a phone, the line under the price leads with the rank and names no horizon
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.phone-outlook')).toHaveText(
+    'Outlook: Avoid. Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the ' +
+      'average US stock by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
+  )
 })
 
 const ryPick = (horizon: number, status: 'open' | 'exited_early' | 'graded' = 'open') => ({

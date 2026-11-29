@@ -155,7 +155,13 @@ export default async function TickerPage({ params, searchParams }: Props) {
                   </div>
                 )}
               </div>
-              <PhoneOutlook verdict={verdict?.verdict ?? null} judgedAt={verdict?.horizon ?? null} coin={coin} rankAvoid={rankAvoid} />
+              <PhoneOutlook
+                verdict={verdict?.verdict ?? null}
+                judgedAt={verdict?.horizon ?? null}
+                coin={coin}
+                avoid={rankAvoid && rank ? rank : null}
+                check={check}
+              />
               <PriceChart symbol={symbol} series={series} coin={coin} />
             </section>
             <NewsCard headlines={headlines} kpis={kpis} source={data.news ? runWhen(data.news.run) : null} />

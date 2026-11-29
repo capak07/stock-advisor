@@ -211,6 +211,7 @@ a.row:hover .sym { text-decoration: underline; text-underline-offset: 3px; }
 .chip.buy { color: var(--gain); background: var(--gain-soft); }
 .chip.avoid { color: var(--loss); background: var(--loss-soft); }
 .chip.low-rank { color: var(--loss); background: var(--attention-soft); cursor: help; }
+.chip.rank-avoid { color: var(--loss); background: var(--loss-soft); cursor: help; }
 .chip.waiting { color: var(--attention); background: var(--attention-soft); }
 .chip.triggered { color: var(--gain); background: var(--gain-soft); }
 .chip.stopped { color: var(--loss); background: var(--loss-soft); }

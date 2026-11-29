@@ -5,7 +5,7 @@ import { TradeButtons } from '@/components/portfolio/TradeForms'
 import { ValueCard } from '@/components/portfolio/ValueCard'
 import { ownerClient } from '@/lib/auth'
 import { loadHoldingActions } from '@/lib/data/actions'
-import { loadLowRanks } from '@/lib/data/low-rank'
+import { loadRankFlags } from '@/lib/data/low-rank'
 import { loadPortfolio, portfolioViewOf } from '@/lib/data/portfolio'
 import { todayInToronto } from '@/lib/dates'
 import { holdingGuides } from '@/lib/guidance'
@@ -33,7 +33,7 @@ export default async function PortfolioPage() {
       return [[h.key, holdingGuides(h.action, { qty, valueCad: h.valueCad, portfolioCad: view.totals.valueCad, latest }, orders)]]
     }),
   )
-  const lowRanks = await loadLowRanks(
+  const flags = await loadRankFlags(
     supabase,
     view.holdings.flatMap((h) => (h.action?.assetType === 'stock' ? [h.action.symbol] : [])),
   )
@@ -55,7 +55,7 @@ export default async function PortfolioPage() {
       <section className="portfolio-grid">
         <div className="portfolio-col">
           <HoldingsCard holdings={view.holdings} accounts={view.accounts.length} guides={guides} qtys={qtyOf} asOf={latest?.day ?? null} today={today} />
-          <ActionsCard holdings={view.holdings} asOf={latest?.day ?? null} guides={guides} lowRanks={lowRanks} />
+          <ActionsCard holdings={view.holdings} asOf={latest?.day ?? null} guides={guides} flags={flags} />
           {[...guides.values()].some((g) => (g.order?.steps.length ?? 0) + (g.stop?.steps.length ?? 0) > 0) && <OrderDisclaimer />}
         </div>
         <aside className="portfolio-col">

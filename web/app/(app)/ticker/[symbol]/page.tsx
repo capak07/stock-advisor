@@ -19,7 +19,7 @@ import { ownerClient } from '@/lib/auth'
 import { loadAlerts, loadHoldingData } from '@/lib/data/monitor'
 import { loadSettings } from '@/lib/data/settings'
 import { loadSourceHealth } from '@/lib/data/sources'
-import { loadLowRanks } from '@/lib/data/low-rank'
+import { loadRankFlags } from '@/lib/data/low-rank'
 import { loadHeldAction, loadTicker, resolveAssetType } from '@/lib/data/ticker'
 import { shortDay, timeOrDate, todayInToronto } from '@/lib/dates'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
@@ -76,7 +76,7 @@ export default async function TickerPage({ params, searchParams }: Props) {
   const coin = assetType === 'crypto'
   // Filings, insider trades and quarterly numbers exist for US stocks only; earnings dates for US and TSX.
   const us = !coin && data.market === 'US'
-  const lowRank = assetType === 'stock' ? (await loadLowRanks(supabase, [symbol])).get(symbol) : undefined
+  const rank = assetType === 'stock' ? (await loadRankFlags(supabase, [symbol])).get(symbol) : undefined
   const [holding, alerts, held] = await Promise.all([
     coin ? null : loadHoldingData(supabase, symbol, { us }),
     loadAlerts(supabase, symbol, assetType),
@@ -168,7 +168,7 @@ export default async function TickerPage({ params, searchParams }: Props) {
               price={move?.price ?? null}
               currency={series.currency}
               coin={coin}
-              lowRank={lowRank}
+              rank={rank}
               emptyText={
                 coin
                   ? `A forecast for ${symbol} appears here when you hold or watch it and a run has scored it.`

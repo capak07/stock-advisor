@@ -7,6 +7,7 @@ import { RangeBar } from '@/components/picks/RangeBar'
 import { Tabs } from '@/components/Tabs'
 import { useForecast } from '@/components/ticker/ForecastCard'
 import { fmtPct, fmtPrice } from '@/lib/format'
+import type { RankFlag } from '@/lib/low-rank'
 import { edgeWords } from '@/lib/outlook'
 import type { Currency } from '@/lib/portfolio/types'
 import type { Verdict } from '@/lib/verdicts'
@@ -26,7 +27,7 @@ export function OutlookCard({
   price,
   currency,
   coin,
-  lowRank,
+  rank,
   emptyText,
 }: {
   verdict: Verdict | null
@@ -35,8 +36,8 @@ export function OutlookCard({
   price: number | null
   currency: Currency
   coin: boolean
-  /** How many stocks the run ranked, when it flagged this one's low model rank. */
-  lowRank?: number
+  /** The latest run's model rank flag (Low model rank, or avoid), when it flagged this stock. */
+  rank?: RankFlag
   emptyText: string
 }) {
   const f = useForecast()
@@ -89,7 +90,7 @@ export function OutlookCard({
         <span className="headline-edge" data-testid="edge">
           {edgeWords(verdict)}
         </span>
-        {lowRank !== undefined && <LowRankChip scored={lowRank} />}
+        {rank !== undefined && <LowRankChip flag={rank} />}
       </div>
       {verdict !== null && judgedAt !== null && judgedAt !== n && (
         <p className="sub small" style={{ margin: '0 0 4px' }}>

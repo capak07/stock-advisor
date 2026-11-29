@@ -17,7 +17,7 @@ const row = (over: Partial<WatchRow>): WatchRow => ({
   held: null,
   why: "doesn't qualify as a buy",
   guide: null,
-  lowRank: null,
+  rank: null,
   outlook: null,
   ...over,
 })

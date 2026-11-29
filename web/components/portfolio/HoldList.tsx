@@ -3,6 +3,7 @@
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { LowRankChip } from '@/components/LowRankChip'
+import type { RankFlag } from '@/lib/low-rank'
 
 export interface HoldLine {
   key: string
@@ -11,8 +12,8 @@ export interface HoldLine {
   text: string
   /** The exit plan's status note ("Not validated yet…"), shown under the line; null for a passed plan or none. */
   note: string | null
-  /** Low model rank in the latest run: how many US stocks it ranked; null when not flagged. */
-  lowRank: number | null
+  /** The latest run's model rank flag (Low model rank, or avoid); null when not flagged. */
+  rank: RankFlag | null
 }
 
 /** The plain Holds, folded under one toggle below the action cards. */
@@ -41,10 +42,10 @@ export function HoldList({ lines }: { lines: HoldLine[] }) {
               <div className="hold-row" key={l.key}>
                 <span>
                   <span className="sym">{l.symbol}</span> {l.name && <span className="sub">{l.name}</span>}
-                  {l.lowRank !== null && (
+                  {l.rank !== null && (
                     <>
                       {' '}
-                      <LowRankChip scored={l.lowRank} />
+                      <LowRankChip flag={l.rank} />
                     </>
                   )}
                 </span>

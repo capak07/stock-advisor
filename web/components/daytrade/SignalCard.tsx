@@ -23,6 +23,7 @@ import {
   strengthLine,
   type Signal,
 } from '@/lib/daytrade'
+import type { RankFlag } from '@/lib/low-rank'
 import { safeLink } from '@/lib/ticker'
 
 /** "11:10 AM" on the signal's day, "Nov 9, 4:05 PM" before it (New York time). */
@@ -36,7 +37,7 @@ const rOf = (r: number | null) => (r === null ? DASH : fmtR(r))
 const toneClass = (r: number | null) => rTone(r) ?? ''
 
 /** Place, symbol, market, the low-rank flag, the name and the status chip. */
-function Head({ s, place, chip, lowRank }: { s: Signal; place: number | null; chip: ReturnType<typeof statusChip>; lowRank: number | null }) {
+function Head({ s, place, chip, rank }: { s: Signal; place: number | null; chip: ReturnType<typeof statusChip>; rank: RankFlag | null }) {
   return (
     <div className="dt-head">
       <span className="dt-who">
@@ -47,10 +48,10 @@ function Head({ s, place, chip, lowRank }: { s: Signal; place: number | null; ch
             <span className="chip" data-market={s.market}>
               {s.market}
             </span>
-            {lowRank !== null && (
+            {rank !== null && (
               <>
                 {' '}
-                <LowRankChip scored={lowRank} />
+                <LowRankChip flag={rank} />
               </>
             )}
           </span>
@@ -84,7 +85,7 @@ export function SignalCard({
   fresh,
   maxLossCad,
   usdCad,
-  lowRank = null,
+  rank = null,
 }: {
   signal: Signal
   /** Which top 3 the card is in: its place and extra lines follow it. */
@@ -92,13 +93,13 @@ export function SignalCard({
   fresh: boolean
   maxLossCad: number
   usdCad: number | null
-  /** Low model rank in the latest run: how many US stocks it ranked; null when not flagged. */
-  lowRank?: number | null
+  /** The latest run's model rank flag (Low model rank, or avoid); null when not flagged. */
+  rank?: RankFlag | null
 }) {
   const skill = list === 'skill'
   const place = skill ? s.skillRank : s.rank
   const chip = statusChip(s, fresh)
-  const head = <Head s={s} place={place} chip={chip} lowRank={lowRank} />
+  const head = <Head s={s} place={place} chip={chip} rank={rank} />
   const late = s.status === 'open' && !fresh
   const risk = Number((s.entry - s.stop).toFixed(4))
   const top = s.headlines[0]

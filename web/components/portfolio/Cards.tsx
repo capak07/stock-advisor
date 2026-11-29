@@ -7,6 +7,7 @@ import { More } from '@/components/More'
 import { OrderGuide } from '@/components/OrderGuide'
 import { fmtMoney, fmtPct, fmtPrice, fmtQty } from '@/lib/format'
 import { joinPlans } from '@/lib/guidance'
+import type { RankFlag } from '@/lib/low-rank'
 import type { OrderPlan } from '@/lib/orders'
 import {
   ACTION_LABELS,
@@ -41,13 +42,13 @@ export function ActionsCard({
   holdings,
   asOf,
   guides,
-  lowRanks = new Map(),
+  flags = new Map(),
 }: {
   holdings: HoldingRow[]
   asOf: string | null
   guides: HoldingGuides
-  /** US stocks flagged Low model rank in the latest run, each with how many stocks it ranked. */
-  lowRanks?: Map<string, number>
+  /** The US stocks the latest run flagged (Low model rank, or avoid), by symbol. */
+  flags?: Map<string, RankFlag>
 }) {
   const rows = acted(holdings)
   const byKey = new Map(rows.map((h) => [positionKey(h.action), h]))
@@ -102,10 +103,10 @@ export function ActionsCard({
                     </div>
                     <div>
                       <span className="sym">{a.symbol}</span> {h.name && <span className="sub">{h.name}</span>}
-                      {a.assetType === 'stock' && lowRanks.has(a.symbol) && (
+                      {a.assetType === 'stock' && flags.has(a.symbol) && (
                         <>
                           {' '}
-                          <LowRankChip scored={lowRanks.get(a.symbol) as number} />
+                          <LowRankChip flag={flags.get(a.symbol) as RankFlag} />
                         </>
                       )}
                     </div>
@@ -131,7 +132,7 @@ export function ActionsCard({
                   text: holdText(a, assetCurrency(a.assetType, a.symbol)),
                   // the line shows the plan's range and sell-at, so it carries the plan's status (R17)
                   note: a.exitPlan === null ? null : statusNote(a.exitPlan),
-                  lowRank: a.assetType === 'stock' ? (lowRanks.get(a.symbol) ?? null) : null,
+                  rank: a.assetType === 'stock' ? (flags.get(a.symbol) ?? null) : null,
                 }
               })}
             />

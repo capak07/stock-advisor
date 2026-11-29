@@ -60,9 +60,13 @@ describe('avoid by model rank', () => {
       `Bottom 1% of the model’s ranking of 3,651 US stocks. ${checkSentence(CHECK)}`)
   })
 
-  it('does not say trailed when a measure is not below the average', () => {
-    expect(checkSentence({ ...CHECK, rel63: 0.004 })).toBe(
-      'In testing, stocks flagged this way trailed the average US stock by 3.6% over a month and beat it by 0.4% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).')
+  it('leaves out the three-month clause unless that measure is below zero', () => {
+    const oneMonth = checkSentence({ ...CHECK, rel63: null })
+    expect(checkSentence({ ...CHECK, rel63: 0.004 })).toBe(oneMonth)
+    expect(checkSentence({ ...CHECK, rel63: 0 })).toBe(oneMonth)
+  })
+
+  it('does not say trailed when the one-month measure is not below the average', () => {
     expect(checkSentence({ ...CHECK, rel21: 0.012, rel63: null })).toBe(
       'In testing, stocks flagged this way beat the average US stock by 1.2% over a month, and 35% of them beat the S&P 500 (all stocks: 45%).')
   })

@@ -57,11 +57,14 @@ const tenths = (x: number) => `${Math.abs(x * 100).toFixed(1)}%`
 const whole = (x: number) => `${Math.round(x * 100)}%`
 const against = (rel: number) => (rel < 0 ? 'trailed' : 'beat')
 
-/** The latest check's numbers in words. A measure not below the average says "beat", never "trailed". */
+/**
+ * The latest check's numbers in words. A one-month measure not below the average says "beat", never
+ * "trailed". The three-month clause appears only when the 63-session measure is below zero.
+ */
 export function checkSentence(check: AvoidCheck): string {
   const { rel21, rel63 } = check
   let average = `${against(rel21)} the average US stock by ${tenths(rel21)} over a month`
-  if (rel63 !== null) {
+  if (rel63 !== null && rel63 < 0) {
     const same = against(rel63) === against(rel21)
     average += same
       ? ` and ${tenths(rel63)} over three months`

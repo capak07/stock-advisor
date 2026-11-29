@@ -395,6 +395,26 @@ def test_the_owner_reads_model_files_and_only_the_pipeline_writes_them(owned_db)
         owned_db.execute("insert into model_files (version, name, body) values ('v1', 'Bad Name', '\\x00')")
 
 
+def test_the_owner_reads_avoid_checks_and_only_the_pipeline_writes_them(owned_db):
+    owned_db.execute("insert into avoid_checks (market, checked_at, enabled, reason) values ('US', now(), true, 'ok')")
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert [r["reason"] for r in owned_db.execute("select reason from avoid_checks").fetchall()] == ["ok"]
+        assert owned_db.execute("delete from avoid_checks").rowcount == 0
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from avoid_checks").fetchall() == []
+    with acting_as(owned_db, "pipeline_rw"):
+        assert owned_db.execute("update avoid_checks set enabled = false").rowcount == 1
+
+
+def test_an_avoid_flag_outside_the_bottom_tenth_is_rejected(owned_db):
+    run_id = owned_db.execute("select id from runs").fetchone()["id"]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        owned_db.execute(
+            "insert into screen_ranks (run_id, symbol, market, pct, low, avoid, scored)"
+            " values (%s, 'AAA', 'US', 0.5, false, true, 2)", (run_id,),
+        )
+
+
 def _run(db) -> int:
     return db.execute(
         "insert into runs (kind, et_date) values ('pre_open', '2026-10-14') returning id"

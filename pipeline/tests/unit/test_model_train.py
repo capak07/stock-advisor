@@ -1,9 +1,12 @@
+from types import SimpleNamespace
+
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
 import pytest
 
 from advisor.model.dataset import MarketData, load_market
+from advisor.model.features import PRICE_FEATURES, RS_FEATURES
 from advisor.model.train import (
     PARAMS,
     Calibrator,
@@ -14,6 +17,7 @@ from advisor.model.train import (
     fit_final,
     from_files,
     make_folds,
+    screener_recipe,
     to_files,
     training_rows,
     walk_forward,
@@ -273,3 +277,16 @@ def test_the_alpha_diagnostic_ranks_within_each_horizon():
         "alpha": [0.01, 0.02, -0.10, -0.20],  # right at 5 days, backwards at 126: on average no skill
     })
     assert rank_ic_by_horizon(frame, "q50_alpha", "alpha") == pytest.approx(0.0)
+
+
+def test_the_screener_recipe_is_price_and_relative_strength_at_21_sessions():
+    data = SimpleNamespace(
+        features=[*PRICE_FEATURES, *RS_FEATURES, "rev_growth"], rows=pd.DataFrame(columns=["y_21", "y_63"]),
+    )
+    assert screener_recipe(data, (5, 21, 63), garch=False) == ([*PRICE_FEATURES, *RS_FEATURES], 21)
+    assert screener_recipe(data, (5, 21, 63), garch=True) == ([*PRICE_FEATURES, *RS_FEATURES, "garch_vol"], 21)
+
+
+def test_a_coin_screener_reads_every_feature_at_the_horizon_nearest_21_days():
+    data = SimpleNamespace(features=["ret_5", "vol_20"], rows=pd.DataFrame(columns=["y_7", "y_14", "y_30"]))
+    assert screener_recipe(data, (7, 14, 30), garch=False) == (["ret_5", "vol_20"], 14)

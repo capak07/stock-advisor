@@ -364,6 +364,27 @@ def _train(params: dict, x: pd.DataFrame, y: np.ndarray, rounds: int, seeds: Seq
     ))
 
 
+def screener_recipe(data: MarketData, horizons: Sequence[int], garch: bool) -> tuple[list[str], int]:
+    """The screener's features and target horizon: price and relative-strength features at 21 sessions.
+    A market without sector features (coins) reads every feature at the horizon nearest 21 days, and a
+    garch model's screener also reads `garch_vol`."""
+    features = PRICE_FEATURES + RS_FEATURES
+    if not set(features) <= set(data.features):  # coins have no sector features
+        features = list(data.features)
+    horizon = SCREENER_HORIZON
+    if f"y_{horizon}" not in data.rows:
+        horizon = screener_garch_horizon(horizons)
+    return ([*features, "garch_vol"] if garch else list(features)), horizon
+
+
+def fit_screener(train: pd.DataFrame, features: Sequence[str], horizon: int, params: dict) -> lgb.Booster:
+    """The screener's forest: it learns each row's `daily_rank` of `y_{horizon}`."""
+    return _train(
+        forest_params(params, len(train)), train[list(features)],
+        daily_rank(train, f"y_{horizon}").to_numpy(), FOREST_ROUNDS,
+    )
+
+
 def _fit(x: pd.DataFrame, y: np.ndarray, config: TrainConfig, seeds: Sequence[int] = (), **objective) -> Part:
     return _train(config.params | objective, x, y, config.rounds, seeds)
 
@@ -716,21 +737,11 @@ def fit_final(
             )
         else:
             boosters[h] = _fit_horizon(train[feat], train[f"y_{h}"], config, rank=ranks, seeds=seeds, forest=wf.forest)
-    screener_features = PRICE_FEATURES + RS_FEATURES
-    if not set(screener_features) <= set(data.features):  # coins have no sector features
-        screener_features = list(data.features)
-    # the 21-session target, or (for coins, whose horizons are days) the horizon nearest it
-    horizon = SCREENER_HORIZON
-    if f"y_{horizon}" not in rows:
-        horizon = min(config.horizons, key=lambda h: (abs(h - SCREENER_HORIZON), h))
+    screener_features, horizon = screener_recipe(data, config.horizons, garch)
     train = rows[rows[f"y_{horizon}"].notna()]
     if garch:  # the screener's own horizon's forecast volatility, as the ranking boosters read theirs
         train = train.assign(garch_vol=_garch_column(vols, train, screener_garch_horizon(config.horizons)))
-        screener_features = [*screener_features, "garch_vol"]
-    screener = _train(
-        forest_params(config.params, len(train)), train[screener_features],
-        daily_rank(train, f"y_{horizon}").to_numpy(), FOREST_ROUNDS,
-    )
+    screener = fit_screener(train, screener_features, horizon, config.params)
     mu = {
         h: {name: _finite_mean(rows.loc[rows[f"y_{h}"].notna(), f"f_{name}_{h}"]) for name in names}
         for h in config.horizons

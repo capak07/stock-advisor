@@ -63,7 +63,8 @@ describe('AttentionCard', () => {
     const tested =
       'In testing, stocks flagged this way trailed the average US stock by 3.6% over a month and 8.3% over three months, ' +
       'and 35% of them beat the S&amp;P 500 (all stocks: 45%).'
-    expect(html).toContain(`<div class="name">${rank} ${tested}</div>`)
+    // `wrap`: the reason wraps on screen rather than ending in an ellipsis (pinned in e2e/today.spec.ts)
+    expect(html).toContain(`<div class="name wrap">${rank} ${tested}</div>`)
   })
 
   it('shows the warnings even when nothing needs action', () => {

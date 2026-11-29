@@ -3,6 +3,7 @@ import { MARKET_CLOSED } from '../lib/daytrade'
 import {
   nyAt,
   resetData,
+  seedAvoidCheck,
   seedDaytradeDay,
   seedDaytradeSignal,
   seedHoldingAction,
@@ -52,6 +53,29 @@ test('a Sell holding shows under Needs your attention with its Sell chip; the Ho
   await expect(summary.getByTestId('today-value')).toHaveText(/^[+−]C\$[\d,]+\.\d\d$/)
   await expect(summary.locator('svg')).toHaveCount(0)
   await expect(summary.getByText(/All time|SPY|cash/i)).toHaveCount(0)
+})
+
+test("a Sell for the model rank shows the rank sentence and the check's numbers in full, on a desktop and a phone", async ({ page }) => {
+  await seedPortfolio() // AAPL is a US stock in the TFSA
+  const runId = await seedRun({ kind: 'pre_close', status: 'success', published: true, finished: new Date(Date.now() - 3_600_000).toISOString() })
+  await seedHoldingAction(runId, { account: 'tfsa', symbol: 'AAPL', asset_type: 'stock', action: 'sell', reasons: ['model rank: bottom 1% of 3,712 US stocks'] })
+  await seedAvoidCheck({ stats: { rel_21: -0.036, rel_63: -0.0832, beat_21: 0.35, beat_all_21: 0.45 } })
+  const why =
+    'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+    'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).'
+
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size)
+    await page.goto('/')
+    const row = page.getByRole('region', { name: ATTENTION }).getByTestId('attention-row').filter({ hasText: 'AAPL' })
+    await expect(row.getByText('Sell', { exact: true })).toBeVisible()
+    const reason = row.locator('.name')
+    await expect(reason).toHaveText(why)
+    // the reason wraps instead of ending in an ellipsis, so the check's numbers are on screen
+    expect(await reason.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect(await reason.evaluate((el) => getComputedStyle(el).textOverflow)).not.toBe('ellipsis')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width)
+  }
 })
 
 test('with no run, the Picks card says No run yet (Review Focus 2)', async ({ page }) => {

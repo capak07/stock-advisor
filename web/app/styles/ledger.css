@@ -199,6 +199,8 @@ button.pill:hover, a.pill:hover { background: var(--accent); }
 .row:first-child { border-top: 0; }
 a.row:hover .sym { text-decoration: underline; text-underline-offset: 3px; }
 .name { font-size: 12.5px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A reason that must be read in full (a model Sell's rank sentence and the check's numbers) wraps instead of ending in an ellipsis. */
+.name.wrap { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; }
 .right { text-align: right; }
 .scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 

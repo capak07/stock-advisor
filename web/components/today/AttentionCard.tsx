@@ -11,7 +11,7 @@ import { tickerHref } from '@/lib/ticker'
  * Needs your attention (spec §7.1): the holdings whose latest action is Sell, Trim, Review or Add,
  * each with its chip, symbol, one-line reason and P/L; how many more are on Hold; then the
  * portfolio's warnings. One line when nothing needs action. A Sell for the model rank gives the rank
- * sentence and then the latest avoid check's numbers.
+ * sentence and then the latest avoid check's numbers; each reason wraps so none is cut off.
  */
 export function AttentionCard({
   items,
@@ -49,7 +49,8 @@ export function AttentionCard({
             <span className={`chip ${group}`}>{group === 'review' ? 'Review' : ACTION_LABELS[a.action]}</span>
             <div style={{ minWidth: 0 }}>
               <div className="sym">{a.symbol}</div>
-              <div className="name">{cardReason(a, check)}</div>
+              {/* wraps: a rank Sell's reason (rank sentence, then the check's numbers) is far longer than one line */}
+              <div className="name wrap">{cardReason(a, check)}</div>
             </div>
             <span className={`num right ${h.gainPct < 0 ? 'loss' : 'gain'}`}>{fmtPct(h.gainPct)}</span>
           </Link>

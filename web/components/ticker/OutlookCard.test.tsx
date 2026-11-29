@@ -135,6 +135,24 @@ describe('OutlookCard', () => {
     expect(out).not.toContain('The verdict is for')
   })
 
+  it("gives a rank Avoid's phone line no chance to beat the market as a reason", () => {
+    // a rank Avoid is explained by its rank, never by a probability, even one over 50%
+    for (const [verdict, judgedAt] of [
+      [null, null],
+      ['hold', 63],
+      ['avoid', 63],
+    ] as const) {
+      const line = text(
+        renderToStaticMarkup(
+          <ForecastProvider forecast={forecast()} initialHorizon={21}>
+            <PhoneOutlook verdict={verdict} judgedAt={judgedAt} coin={false} rankAvoid />
+          </ForecastProvider>,
+        ),
+      )
+      expect(line).toBe('Outlook (21 trading days): Avoid.')
+    }
+  })
+
   it('keeps a Buy and shows the rank badge beside it', () => {
     const out = text(render(forecast(), { verdict: 'buy', judgedAt: 21, rank: FLAG }))
     expect(out).toContain('Buy')

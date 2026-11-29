@@ -159,7 +159,8 @@ export function OutlookCard({
  * On a phone, under the price: the outlook in one line, linking to the Outlook card. Nothing without a forecast.
  * The verdict is paired with the horizon it was judged at (`judgedAt`), not the one the Outlook control is on;
  * when they differ, the chance names its own horizon. An Avoid by model rank (`rankAvoid`) was judged at no
- * horizon: it takes the selected one.
+ * horizon: it takes the selected one, and the line stops at the word, since a rank Avoid is never explained by a
+ * probability (spec 2026-11-29); its rank sentence leads the Outlook card the line links to.
  */
 export function PhoneOutlook({
   verdict,
@@ -184,11 +185,16 @@ export function PhoneOutlook({
       <span>
         <b>
           Outlook ({judged} {span}): {words === 'No clear edge' ? 'no clear edge' : words}.
-        </b>{' '}
-        <span className="sub">
-          {chance(f.row.pBeat)} chance to beat {coin ? f.forecast.benchmark : 'the market'}
-          {judged !== n && ` over ${n} ${span}`}.
-        </span>
+        </b>
+        {!rankAvoid && (
+          <>
+            {' '}
+            <span className="sub">
+              {chance(f.row.pBeat)} chance to beat {coin ? f.forecast.benchmark : 'the market'}
+              {judged !== n && ` over ${n} ${span}`}.
+            </span>
+          </>
+        )}
       </span>
     </a>
   )

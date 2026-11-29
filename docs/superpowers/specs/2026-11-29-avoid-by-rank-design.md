@@ -1,6 +1,6 @@
 # Avoid by model rank: design
 
-**Date:** 2026-11-29. **Status:** draft for the owner's approval; builder check done, its two questions answered below as my calls.
+**Date:** 2026-11-29. **Status:** approved by the owner 2026-11-29 (after the builder check; its two questions are answered below as my calls). Plan: `docs/superpowers/plans/2026-11-29-avoid-by-rank.md`.
 **Owner request (2026-11-28):** "design the bottom 5% avoid rule and make the model stronger for picks", then "go with the best approach" for both decisions put to them.
 
 ## Why

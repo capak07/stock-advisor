@@ -66,20 +66,20 @@ describe('actionGroups', () => {
 
 describe('cardReason', () => {
   it("a Review card shows its review reasons, capitalised", () => {
-    expect(cardReason(action({ review: true, reasons: ['no rule fired', 'earnings on Oct 30'] }))).toBe('Earnings on Oct 30')
+    expect(cardReason(action({ review: true, reasons: ['no rule fired', 'earnings on Oct 30'] }), null)).toBe('Earnings on Oct 30')
     expect(
-      cardReason(action({ action: 'add', review: true, reasons: ['would be a Buy today', 'earnings on Oct 30', 'a data source failed'] })),
+      cardReason(action({ action: 'add', review: true, reasons: ['would be a Buy today', 'earnings on Oct 30', 'a data source failed'] }), null),
     ).toBe('Earnings on Oct 30; a data source failed')
-    expect(cardReason(action({ review: true, reasons: ['no rule fired'] }))).toBe('No rule fired')
+    expect(cardReason(action({ review: true, reasons: ['no rule fired'] }), null)).toBe('No rule fired')
   })
 
   it('other cards show the headline, capitalised', () => {
-    expect(cardReason(action({ action: 'sell', reasons: ['closed at 141.00, under its trailing stop 146.10'] }))).toBe(
+    expect(cardReason(action({ action: 'sell', reasons: ['closed at 141.00, under its trailing stop 146.10'] }), null)).toBe(
       'Closed at 141.00, under its trailing stop 146.10',
     )
     // A Sell with review keeps its headline.
-    expect(cardReason(action({ action: 'sell', review: true, reasons: ['stop hit', 'earnings on Oct 30'] }))).toBe('Stop hit')
-    expect(cardReason(action({ reasons: [] }))).toBe('')
+    expect(cardReason(action({ action: 'sell', review: true, reasons: ['stop hit', 'earnings on Oct 30'] }), null)).toBe('Stop hit')
+    expect(cardReason(action({ reasons: [] }), null)).toBe('')
   })
 
   const CHECK = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
@@ -91,7 +91,7 @@ describe('cardReason', () => {
       'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
         'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
     )
-    expect(cardReason({ action: 'sell', review: false, reasons: [RANK] })).toBe('Bottom 1% of the model’s ranking of 3,712 US stocks.')
+    expect(cardReason({ action: 'sell', review: false, reasons: [RANK] }, null)).toBe('Bottom 1% of the model’s ranking of 3,712 US stocks.')
   })
 
   it('a trailing-stop reason is unchanged, also when the rank follows it', () => {

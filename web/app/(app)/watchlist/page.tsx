@@ -75,9 +75,10 @@ export default async function WatchlistPage() {
     const v = latest?.verdicts.get(key) ?? null
     // held at the run: My Portfolio's action, so the two pages never disagree
     const held = latest?.held.get(key) ?? null
-    // a held row shows My Portfolio's action; one added since the run waits for its first verdict
-    const forecast = held || !v ? undefined : outlooks.get(key)
-    // at the horizon the verdict was judged at, so an Avoid's chance is the one that made it an Avoid
+    // a held row shows My Portfolio's action; one added since the run waits for its first verdict; a rank
+    // Avoid leads with its rank and the check's numbers, never a chance (spec 2026-11-29), so it shows no outlook
+    const forecast = held || !v || isRankVerdict(v) ? undefined : outlooks.get(key)
+    // at the horizon the verdict was judged at, so a chance-made Avoid's chance is the one that made it an Avoid
     const at = forecast && v ? outlookFor(forecast.horizons, verdictHorizon(v)) : null
     // a rank Avoid or a Sell for the rank says the rank in its text, so no badge repeats it
     const saysRank = held ? held.rank : v !== null && isRankVerdict(v)

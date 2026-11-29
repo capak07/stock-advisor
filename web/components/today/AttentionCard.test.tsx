@@ -21,7 +21,7 @@ const holding = (symbol: string, kind: ActionKind, reasons: string[], gainPct: n
 
 describe('AttentionCard', () => {
   it('says nothing needs attention when nothing does (Review Focus 1)', () => {
-    const html = renderToStaticMarkup(<AttentionCard items={[]} onHold={0} warnings={[]} asOf={null} />)
+    const html = renderToStaticMarkup(<AttentionCard items={[]} onHold={0} warnings={[]} asOf={null} check={null} />)
     expect(html).toContain('Nothing needs your attention')
     expect(html).not.toContain('on Hold')
   })
@@ -33,6 +33,7 @@ describe('AttentionCard', () => {
         onHold={5}
         warnings={[{ title: 'TFSA round trips', detail: 'TFSA: 4 round trips this year.' }]}
         asOf="Fri 3:15 PM"
+        check={null}
       />,
     )
     expect(html).toContain('chip sell')
@@ -47,9 +48,27 @@ describe('AttentionCard', () => {
     expect(html).not.toContain('Nothing needs your attention')
   })
 
+  it("gives a Sell for the model rank the rank sentence, then the latest check's numbers", () => {
+    const check = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
+    const html = renderToStaticMarkup(
+      <AttentionCard
+        items={[{ ...holding('AKAN', 'sell', ['model rank: bottom 1% of 3,651 US stocks'], -12.4), market: 'US' }]}
+        onHold={0}
+        warnings={[]}
+        asOf={null}
+        check={check}
+      />,
+    )
+    const rank = 'Bottom 1% of the model’s ranking of 3,651 US stocks.'
+    const tested =
+      'In testing, stocks flagged this way trailed the average US stock by 3.6% over a month and 8.3% over three months, ' +
+      'and 35% of them beat the S&amp;P 500 (all stocks: 45%).'
+    expect(html).toContain(`<div class="name">${rank} ${tested}</div>`)
+  })
+
   it('shows the warnings even when nothing needs action', () => {
     const html = renderToStaticMarkup(
-      <AttentionCard items={[]} onHold={2} warnings={[{ title: 'A trade was left out', detail: 'A sell of 5 X has no buy.' }]} asOf={null} />,
+      <AttentionCard items={[]} onHold={2} warnings={[{ title: 'A trade was left out', detail: 'A sell of 5 X has no buy.' }]} asOf={null} check={null} />,
     )
     expect(html).toContain('Nothing needs your attention')
     expect(html).toContain('2 on Hold')

@@ -1,6 +1,7 @@
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import Link from 'next/link'
 import { fmtPct } from '@/lib/format'
+import type { AvoidCheck } from '@/lib/low-rank'
 import { ACTION_LABELS, actionGroup, cardReason } from '@/lib/portfolio/actions'
 import type { HoldingRow } from '@/lib/portfolio/view'
 import type { Warning } from '@/lib/portfolio/warnings'
@@ -9,19 +10,23 @@ import { tickerHref } from '@/lib/ticker'
 /**
  * Needs your attention (spec §7.1): the holdings whose latest action is Sell, Trim, Review or Add,
  * each with its chip, symbol, one-line reason and P/L; how many more are on Hold; then the
- * portfolio's warnings. One line when nothing needs action.
+ * portfolio's warnings. One line when nothing needs action. A Sell for the model rank gives the rank
+ * sentence and then the latest avoid check's numbers.
  */
 export function AttentionCard({
   items,
   onHold,
   warnings,
   asOf,
+  check,
 }: {
   items: HoldingRow[]
   onHold: number
   warnings: Warning[]
   /** When the run behind the actions finished, e.g. "Nov 20 · pre-close 15:31"; null before the first. */
   asOf: string | null
+  /** The latest weekly check of the avoid rule (`loadAvoidCheck`), whose numbers follow a rank Sell's rank sentence. */
+  check: AvoidCheck | null
 }) {
   return (
     <section className="card card-pad enter" aria-labelledby="att-h">
@@ -44,7 +49,7 @@ export function AttentionCard({
             <span className={`chip ${group}`}>{group === 'review' ? 'Review' : ACTION_LABELS[a.action]}</span>
             <div style={{ minWidth: 0 }}>
               <div className="sym">{a.symbol}</div>
-              <div className="name">{cardReason(a)}</div>
+              <div className="name">{cardReason(a, check)}</div>
             </div>
             <span className={`num right ${h.gainPct < 0 ? 'loss' : 'gain'}`}>{fmtPct(h.gainPct)}</span>
           </Link>

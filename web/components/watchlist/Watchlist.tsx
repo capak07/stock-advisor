@@ -36,7 +36,7 @@ export interface WatchRow {
   guide: Guide | null
   /** The latest run's model rank flag (Low model rank, or avoid); null when not flagged or when `why` already says the rank. */
   rank: RankFlag | null
-  /** The run's forecast at the verdict's horizon (else the one closest to 21 days); null when held or not forecast. */
+  /** The run's forecast at the verdict's horizon (else the one closest to 21 days); null when held, not forecast, or a rank Avoid (which leads with its rank). */
   outlook: { benchmark: string; horizon: number; pBeat: number; q10: number; q50: number; q90: number } | null
 }
 

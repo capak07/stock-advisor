@@ -200,6 +200,51 @@ test.describe('watchlist', () => {
     await expect(aapl.locator('.chip.low-rank')).toHaveCount(0)
   })
 
+  test("a rank Avoid with a forecast, and a holding sold for its rank, lead with the rank and the check's numbers", async ({ page }) => {
+    await seedSymbols([
+      { symbol: 'AAPL', market: 'US', name: 'Apple Inc.' },
+      { symbol: 'AKAN', market: 'US', name: 'Akanda Corp.' },
+    ])
+    await sql`insert into watchlist (symbol, asset_type) values ('AAPL', 'stock'), ('AKAN', 'stock')`
+    const runId = await seedRun({ kind: 'pre_close', status: 'success', published: true, finished: new Date(Date.now() - 3_600_000).toISOString() })
+    await seedScreenRanks(runId, [
+      { symbol: 'AAPL', pct: 0.004, avoid: true, scored: 3712 },
+      { symbol: 'AKAN', pct: 0.004, avoid: true, scored: 3712 },
+    ])
+    for (const symbol of ['AAPL', 'AKAN']) {
+      await seedVerdict(runId, {
+        symbol,
+        assetType: 'stock',
+        verdict: 'avoid',
+        reasons: ['model rank: bottom 1% of 3,712 US stocks'],
+        details: { rule: 'rank', pct: 0.004, scored: 3712, market_picks_enabled: false },
+      })
+      // the full model scores every watched stock, so a rank Avoid usually has a forecast too
+      await seedPrediction(runId, symbol, 21, { q10: -0.09, q50: -0.01, q90: 0.07, p: 0.38 })
+    }
+    // AKAN is held, and My Portfolio sells it for its rank
+    await seedHoldingAction(runId, { account: 'tfsa', symbol: 'AKAN', asset_type: 'stock', action: 'sell', reasons: ['model rank: bottom 1% of 3,712 US stocks'] })
+    await seedAvoidCheck({ stats: { rel_21: -0.036, rel_63: -0.0832, beat_21: 0.35, beat_all_21: 0.45 } })
+    const why =
+      'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+      'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).'
+
+    await page.goto('/watchlist')
+    const aapl = page.locator('.watch-row', { hasText: 'AAPL' })
+    await expect(aapl.locator('.chip.avoid')).toHaveText('Avoid')
+    // no chance and no range: the rank and the check's numbers come right after the word
+    await expect(aapl.locator('.w-odds')).toHaveCount(0)
+    await expect(aapl.getByText('% to beat')).toHaveCount(0)
+    await expect(aapl.locator('.range')).toHaveCount(0)
+    await expect(aapl.locator('.w-detail')).toHaveText(why)
+    await expect(aapl.locator('.chip.rank-avoid')).toHaveCount(0)
+
+    const akan = page.locator('.watch-row', { hasText: 'AKAN' })
+    await expect(akan.locator('.chip')).toHaveText('Sell')
+    await expect(akan.locator('.w-detail')).toHaveText(`You hold it · ${why}`)
+    await expect(akan.locator('.chip.rank-avoid')).toHaveCount(0)
+  })
+
   test("a watched symbol you hold shows My Portfolio's action, on the Watchlist and on Picks", async ({ page }) => {
     await seedSymbols([
       { symbol: 'XRPN', market: 'US', name: 'XRPN Corp.' },

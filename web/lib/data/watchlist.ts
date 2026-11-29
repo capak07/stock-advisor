@@ -40,6 +40,8 @@ const num = (value: unknown): number | null => {
 /**
  * The latest published run's verdicts by asset key, and what My Portfolio said that run of each
  * symbol held (a watched symbol you hold shows that instead of its verdict); null before any published run.
+ * The held calls come from `loadHeldCalls`, which reads the latest avoid check, so a Sell for the model
+ * rank gives the check's numbers after the rank sentence.
  */
 export async function loadVerdicts(
   supabase: Supabase,

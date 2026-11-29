@@ -6,7 +6,10 @@ import { tickerHref } from '@/lib/ticker'
 import { edgeWords, verdictChip } from '@/lib/outlook'
 import { verdictWhy } from '@/lib/verdicts'
 
-/** The run's verdict for every watched symbol: market, chip and a short why. */
+/**
+ * The run's verdict for every watched symbol: market, chip and a short why. A held symbol's why is My
+ * Portfolio's (`loadHeldCalls`), so a Sell for the model rank gives the avoid check's numbers there.
+ */
 export function VerdictList({ verdicts }: { verdicts: VerdictView[] }) {
   return (
     <div className="card card-pad">
@@ -35,7 +38,7 @@ export function VerdictList({ verdicts }: { verdicts: VerdictView[] }) {
               ) : (
                 <span className={`chip ${verdictChip(v.verdict)}`}>{edgeWords(v.verdict)}</span>
               )}
-              <span className="sub">{v.held ? v.held.why : verdictWhy(v, 'short')}</span>
+              <span className="sub">{v.held ? v.held.why : verdictWhy(v, 'short', null)}</span>
             </div>
           ))}
         </div>

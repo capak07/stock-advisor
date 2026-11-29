@@ -5,6 +5,7 @@ import type { Account, AssetType } from '../portfolio/types'
 import type { Supabase } from '../supabase/server'
 import { heldCalls, type HeldCall } from '../verdicts'
 import { fetchAll, must } from './fetch'
+import { loadAvoidCheck } from './low-rank'
 
 interface ActionRow {
   account: Account
@@ -131,14 +132,19 @@ async function orderData(supabase: Supabase, runId: number, rows: readonly Actio
   }
 }
 
-/** What My Portfolio says of each symbol held at run `runId`, by asset key (lib/verdicts.ts `heldCalls`). */
+/**
+ * What My Portfolio says of each symbol held at run `runId`, by asset key (lib/verdicts.ts `heldCalls`). It loads
+ * the latest check of the avoid rule itself, so a Sell for the model rank says the check's numbers wherever it shows.
+ */
 export async function loadHeldCalls(supabase: Supabase, runId: number): Promise<Map<string, HeldCall>> {
-  const rows = must(
-    await supabase
+  const [result, check] = await Promise.all([
+    supabase
       .from('holding_actions')
       .select('account, symbol, asset_type, action, review, reasons, horizon_days, exit_by, exit_plan')
       .eq('run_id', runId),
-  ) as Pick<
+    loadAvoidCheck(supabase),
+  ])
+  const rows = must(result) as Pick<
     ActionRow,
     'account' | 'symbol' | 'asset_type' | 'action' | 'review' | 'reasons' | 'horizon_days' | 'exit_by' | 'exit_plan'
   >[]
@@ -154,5 +160,6 @@ export async function loadHeldCalls(supabase: Supabase, runId: number): Promise<
       exitBy: r.exit_by,
       exitPlan: parseExitPlan(r.exit_plan, r.asset_type),
     })),
+    check,
   )
 }

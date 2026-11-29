@@ -55,9 +55,10 @@ export function isRankVerdict(v: Pick<VerdictLike, 'verdict' | 'details'>): bool
  * Short, for the picks sidebar: "Swing · ~10 trading days · exit by Oct 30 · 64%".
  * A Hold or Avoid gives its reasons, and says when its market's picks are off this run. An Avoid by the model
  * rank gives the rank in words and the latest check's numbers (long), or the badge's words (short); the rank
- * does not depend on the market's picks, so it never says they are off.
+ * does not depend on the market's picks, so it never says they are off. `check` is the latest check of the
+ * avoid rule (`loadAvoidCheck`); a caller that shows only the short form passes null.
  */
-export function verdictWhy(v: VerdictLike, form: 'long' | 'short', check: AvoidCheck | null = null): string {
+export function verdictWhy(v: VerdictLike, form: 'long' | 'short', check: AvoidCheck | null): string {
   const d = v.details
   if (isRankVerdict(v)) {
     const rank = { pct: d.pct as number, scored: d.scored as number }
@@ -108,16 +109,17 @@ function holdWhy(a: HeldActionLike): string {
 /**
  * Each held symbol's call by asset key, so a watched symbol you hold says what My Portfolio says.
  * Held in several accounts, it takes the most urgent action (Sell, Trim, Review, Add, Hold) and says
- * when the other accounts' actions differ.
+ * when the other accounts' actions differ. A Sell for the model rank gives the rank sentence and then the
+ * numbers of `check`, the latest check of the avoid rule (`loadAvoidCheck`).
  */
-export function heldCalls(actions: readonly HeldActionLike[]): Map<string, HeldCall> {
+export function heldCalls(actions: readonly HeldActionLike[], check: AvoidCheck | null): Map<string, HeldCall> {
   const found = new Map<string, { call: HeldCall; groups: Set<HeldGroup> }>()
   for (const a of actions) {
     const group: HeldGroup = actionGroup(a) ?? 'hold'
     const call = {
       group,
       label: group === 'review' ? 'Review' : ACTION_LABELS[a.action],
-      why: group === 'hold' ? holdWhy(a) : cardReason(a),
+      why: group === 'hold' ? holdWhy(a) : cardReason(a, check),
       rank: soldForRank(a),
     }
     const key = assetKey(a.assetType, a.symbol)

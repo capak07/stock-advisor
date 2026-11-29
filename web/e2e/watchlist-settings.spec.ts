@@ -11,7 +11,9 @@ import {
   seedModel,
   seedPick,
   seedPrediction,
+  seedAvoidCheck,
   seedRun,
+  seedScreenRanks,
   seedSymbols,
   seedVerdict,
   sql,
@@ -171,6 +173,31 @@ test.describe('watchlist', () => {
     await expect(flag).toHaveText('Low model rank')
     await expect(flag).toHaveAttribute('title', /Bottom 10% of the model’s ranking of 3,712 US stocks/)
     await expect(page.locator('.watch-row', { hasText: 'MSFT' }).locator('.chip.low-rank')).toHaveCount(0)
+  })
+
+  test("a watched stock in the model's bottom 5% is an Avoid, with its rank and the check's numbers", async ({ page }) => {
+    await seedSymbols([{ symbol: 'AAPL', market: 'US', name: 'Apple Inc.' }])
+    await sql`insert into watchlist (symbol, asset_type) values ('AAPL', 'stock')`
+    const runId = await seedRun({ kind: 'pre_close', status: 'success', published: true, finished: new Date(Date.now() - 3_600_000).toISOString() })
+    await seedScreenRanks(runId, [{ symbol: 'AAPL', pct: 0.004, avoid: true, scored: 3712 }])
+    await seedVerdict(runId, {
+      symbol: 'AAPL',
+      assetType: 'stock',
+      verdict: 'avoid',
+      reasons: ['model rank: bottom 1% of 3,712 US stocks'],
+      details: { rule: 'rank', pct: 0.004, scored: 3712, market_picks_enabled: false },
+    })
+    await seedAvoidCheck({ stats: { rel_21: -0.036, rel_63: -0.0832, beat_21: 0.35, beat_all_21: 0.45 } })
+    await page.goto('/watchlist')
+    const aapl = page.locator('.watch-row', { hasText: 'AAPL' })
+    await expect(aapl.locator('.chip.avoid')).toHaveText('Avoid')
+    await expect(aapl).toContainText(
+      'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+        'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
+    )
+    // the row already says the rank: no badge repeats it
+    await expect(aapl.locator('.chip.rank-avoid')).toHaveCount(0)
+    await expect(aapl.locator('.chip.low-rank')).toHaveCount(0)
   })
 
   test("a watched symbol you hold shows My Portfolio's action, on the Watchlist and on Picks", async ({ page }) => {

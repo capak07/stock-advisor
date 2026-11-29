@@ -16,7 +16,7 @@ export async function resetData() {
   // runs cascades to source_health, features_live, predictions, picks, verdicts and screen ranks; models to model_files
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
-            runner_signals, runner_backtests, runner_rules
+            avoid_checks, runner_signals, runner_backtests, runner_rules
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -288,6 +288,19 @@ export async function seedVerdict(
 ) {
   await sql`insert into watchlist_verdicts (run_id, symbol, asset_type, verdict, reasons, details)
             values (${runId}, ${v.symbol}, ${v.assetType}, ${v.verdict}, ${sql.json(v.reasons)}, ${sql.json(v.details ?? {})})`
+}
+
+/** A run's model ranks of US stocks, as the pipeline writes them: Low model rank is the bottom tenth. */
+export async function seedScreenRanks(runId: number, rows: { symbol: string; pct: number; avoid?: boolean; scored: number }[]) {
+  const ranks = rows.map((r) => ({ run_id: runId, symbol: r.symbol, market: 'US', pct: r.pct, low: r.pct <= 0.1, avoid: r.avoid ?? false, scored: r.scored }))
+  if (ranks.length) await sql`insert into screen_ranks ${sql(ranks)}`
+}
+
+/** The latest weekly check of the avoid rule for US stocks; `stats` as the pipeline stores them (rel_21, beat_21…). */
+export async function seedAvoidCheck({ enabled = true, stats }: { enabled?: boolean; stats: JSONValue }) {
+  const reason = enabled ? 'flagged stocks trailed the average' : 'flagged stocks did not trail the average'
+  await sql`insert into avoid_checks (market, checked_at, enabled, reason, stats)
+            values ('US', ${new Date()}, ${enabled}, ${reason}, ${sql.json(stats)})`
 }
 
 /** RY.TO and AAPL in the TFSA, ETH in the crypto account (part sold at a loss 5 days ago). */

@@ -2,7 +2,7 @@ import { Info } from 'lucide-react'
 import type { Metadata } from 'next'
 import { AutoRefresh } from '@/components/daytrade/AutoRefresh'
 import { SignalCard } from '@/components/daytrade/SignalCard'
-import { loadRankFlags } from '@/lib/data/low-rank'
+import { loadAvoidCheck, loadRankFlags } from '@/lib/data/low-rank'
 import { SignalTable } from '@/components/daytrade/SignalTable'
 import { TrackRecord } from '@/components/daytrade/TrackRecord'
 import { ownerClient } from '@/lib/auth'
@@ -50,7 +50,10 @@ export default async function DaytradePage() {
   const { day, signals } = data
   const skill = skillSignals(signals)
   const top = signals.filter((s) => s.rank !== null)
-  const flags = await loadRankFlags(supabase, [...skill, ...top].filter((s) => s.market === 'US').map((s) => s.symbol))
+  const [flags, check] = await Promise.all([
+    loadRankFlags(supabase, [...skill, ...top].filter((s) => s.market === 'US').map((s) => s.symbol)),
+    loadAvoidCheck(supabase),
+  ])
   // a day that has run a cycle says so when nothing made a top 3
   const ran = hasRun(day)
   const live = isLive(day, now)
@@ -95,6 +98,7 @@ export default async function DaytradePage() {
                 maxLossCad={data.maxLossCad}
                 usdCad={data.usdCad}
                 rank={s.market === 'US' ? (flags.get(s.symbol) ?? null) : null}
+                check={check}
               />
             ))}
           </div>
@@ -123,6 +127,7 @@ export default async function DaytradePage() {
                 maxLossCad={data.maxLossCad}
                 usdCad={data.usdCad}
                 rank={flags.get(s.symbol) ?? null}
+                check={check}
               />
             ))}
           </div>

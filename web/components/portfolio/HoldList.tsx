@@ -3,7 +3,7 @@
 import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { LowRankChip } from '@/components/LowRankChip'
-import type { RankFlag } from '@/lib/low-rank'
+import type { AvoidCheck, RankFlag } from '@/lib/low-rank'
 
 export interface HoldLine {
   key: string
@@ -17,7 +17,7 @@ export interface HoldLine {
 }
 
 /** The plain Holds, folded under one toggle below the action cards. */
-export function HoldList({ lines }: { lines: HoldLine[] }) {
+export function HoldList({ lines, check = null }: { lines: HoldLine[]; check?: AvoidCheck | null }) {
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -45,7 +45,7 @@ export function HoldList({ lines }: { lines: HoldLine[] }) {
                   {l.rank !== null && (
                     <>
                       {' '}
-                      <LowRankChip flag={l.rank} />
+                      <LowRankChip flag={l.rank} check={check} />
                     </>
                   )}
                 </span>

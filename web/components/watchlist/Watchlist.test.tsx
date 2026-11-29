@@ -73,4 +73,19 @@ describe('WatchList', () => {
     expect(avoid.replace(/<[^>]+>/g, '')).toContain('42% to beat BTC over 10 days') // a coin trades every day: days, not trading days
     expect(avoid).toContain('likely range at 10 days')
   })
+
+  it('shows the strong rank badge only when the row does not already say the rank', () => {
+    const flag = { pct: 0.004, scored: 3712, avoid: true }
+    // the page passes no flag for a rank Avoid: its why already says the rank
+    const said = html([row({ symbol: 'AAPL', type: 'US', verdict: 'avoid', why: 'Bottom 1% of the model’s ranking of 3,712 US stocks.' })])
+    expect(said).toContain('<span class="chip avoid">Avoid</span>')
+    expect(said).not.toContain('chip rank-avoid')
+    const check = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
+    const hold = renderToStaticMarkup(<WatchList rows={[row({ symbol: 'AAPL', type: 'US', rank: flag })]} withVerdicts check={check} />)
+    expect(hold).toContain('<span class="chip neutral">No clear edge</span>')
+    expect(hold).toContain('class="chip rank-avoid"')
+    expect(hold).toContain('Model rank: bottom 1%')
+    // its tooltip carries the check's numbers
+    expect(hold).toContain('35% of them beat the S&amp;P 500')
+  })
 })

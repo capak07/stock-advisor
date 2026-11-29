@@ -81,6 +81,24 @@ describe('cardReason', () => {
     expect(cardReason(action({ action: 'sell', review: true, reasons: ['stop hit', 'earnings on Oct 30'] }))).toBe('Stop hit')
     expect(cardReason(action({ reasons: [] }))).toBe('')
   })
+
+  const CHECK = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
+  const RANK = 'model rank: bottom 1% of 3,712 US stocks'
+  const STOP = 'closed at 141.00, under its trailing stop 146.10'
+
+  it("a Sell for the model rank gives the rank sentence and the check's numbers", () => {
+    expect(cardReason({ action: 'sell', review: false, reasons: [RANK] }, CHECK)).toBe(
+      'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+        'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
+    )
+    expect(cardReason({ action: 'sell', review: false, reasons: [RANK] })).toBe('Bottom 1% of the model’s ranking of 3,712 US stocks.')
+  })
+
+  it('a trailing-stop reason is unchanged, also when the rank follows it', () => {
+    expect(cardReason({ action: 'sell', review: false, reasons: [STOP] }, CHECK)).toBe('Closed at 141.00, under its trailing stop 146.10')
+    // the stop is the more urgent fact; the card shows the rank as its badge instead
+    expect(cardReason({ action: 'sell', review: false, reasons: [STOP, RANK] }, CHECK)).toBe('Closed at 141.00, under its trailing stop 146.10')
+  })
 })
 
 const exitPlan = (over: Partial<ExitPlan> = {}): ExitPlan => ({

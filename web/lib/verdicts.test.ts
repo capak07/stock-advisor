@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { heldCalls, type HeldActionLike, verdictHorizon, verdictWhy } from './verdicts'
+import { heldCalls, type HeldActionLike, isRankVerdict, verdictHorizon, verdictWhy } from './verdicts'
 
 const buy = {
   verdict: 'buy' as const,
@@ -7,6 +7,18 @@ const buy = {
   reasons: ['P(beat SPY) 0.64 over 10 trading days', 'expected 2.4% against 3.1% round-trip costs'],
   details: { style: 'swing', horizon_days: 10, exit_by: '2026-10-30', rank: 1, market_picks_enabled: true },
 }
+
+const RANK_REASON = 'model rank: bottom 1% of 3,712 US stocks'
+const rankAvoid = {
+  verdict: 'avoid' as const,
+  market: 'US' as const,
+  reasons: [RANK_REASON],
+  details: { rule: 'rank', pct: 0.004, scored: 3712, market_picks_enabled: false },
+}
+const CHECK = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
+const CHECK_SENTENCE =
+  'In testing, stocks flagged this way trailed the average US stock by 3.6% over a month and 8.3% over three months, ' +
+  'and 35% of them beat the S&P 500 (all stocks: 45%).'
 
 describe('verdictWhy', () => {
   it("gives a Buy's style, hold and odds, and its rank among today's picks", () => {
@@ -47,6 +59,21 @@ describe('verdictWhy', () => {
       'no crypto model yet',
     )
   })
+
+  it("gives a rank Avoid the rank sentence and the check's numbers, or the badge's words when short", () => {
+    expect(verdictWhy(rankAvoid, 'long', CHECK)).toBe(`Bottom 1% of the model’s ranking of 3,712 US stocks. ${CHECK_SENTENCE}`)
+    expect(verdictWhy(rankAvoid, 'long')).toBe('Bottom 1% of the model’s ranking of 3,712 US stocks.')
+    // no "picks off" suffix: the rank does not depend on the market's picks
+    expect(verdictWhy(rankAvoid, 'short', CHECK)).toBe('Model rank: bottom 1%')
+  })
+})
+
+describe('isRankVerdict', () => {
+  it('is true for an Avoid made by the model rank only', () => {
+    expect(isRankVerdict(rankAvoid)).toBe(true)
+    expect(isRankVerdict({ verdict: 'avoid', details: { horizon: 21 } })).toBe(false)
+    expect(isRankVerdict({ verdict: 'hold', details: { rule: 'rank' } })).toBe(false)
+  })
 })
 
 const action = (over: Partial<HeldActionLike>): HeldActionLike => ({
@@ -68,6 +95,7 @@ describe('heldCalls', () => {
       group: 'sell',
       label: 'Sell',
       why: 'You hold it · Closed at 14.71, under its trailing stop 31.35',
+      rank: false,
     })
   })
 
@@ -80,6 +108,7 @@ describe('heldCalls', () => {
       group: 'trim',
       label: 'Trim',
       why: 'You hold it · Up 40% and its 21-day momentum is at the 12th percentile · other accounts differ, see Portfolio',
+      rank: false,
     })
   })
 
@@ -94,8 +123,8 @@ describe('heldCalls', () => {
       action({ symbol: 'KEEL.TO', review: true, reasons: ['no rule fired', 'earnings on Nov 5'] }),
       action({ symbol: 'VEEA', horizonDays: 21, exitBy: '2026-11-30' }),
     ])
-    expect(calls.get('stock:KEEL.TO')).toEqual({ group: 'review', label: 'Review', why: 'You hold it · Earnings on Nov 5' })
-    expect(calls.get('stock:VEEA')).toEqual({ group: 'hold', label: 'Hold', why: 'You hold it · hold ~21 days · exit by Nov 30' })
+    expect(calls.get('stock:KEEL.TO')).toEqual({ group: 'review', label: 'Review', why: 'You hold it · Earnings on Nov 5', rank: false })
+    expect(calls.get('stock:VEEA')).toEqual({ group: 'hold', label: 'Hold', why: 'You hold it · hold ~21 days · exit by Nov 30', rank: false })
   })
 
   it("gives a Hold with an exit plan its range, sell-at and re-check date", () => {
@@ -136,6 +165,19 @@ describe('heldCalls', () => {
     expect(noRange.get('stock:VEEA')?.why).toBe('You hold it · hold ~21 days · exit by Nov 30')
   })
 
+  it('marks a Sell made for the model rank, which says the rank in its why', () => {
+    const calls = heldCalls([action({ action: 'sell', reasons: [RANK_REASON] })])
+    expect(calls.get('stock:XRPN')).toEqual({
+      group: 'sell',
+      label: 'Sell',
+      why: 'You hold it · Bottom 1% of the model’s ranking of 3,712 US stocks.',
+      rank: true,
+    })
+    // closed under its trailing stop too: the stop leads, so the rank is not in the why
+    const stop = heldCalls([action({ action: 'sell', reasons: ['closed at 14.71, under its trailing stop 31.35', RANK_REASON] })])
+    expect(stop.get('stock:XRPN')?.rank).toBe(false)
+  })
+
   it('keeps a coin and a stock with the same ticker apart', () => {
     const calls = heldCalls([
       action({ symbol: 'LINK', assetType: 'crypto', action: 'sell', reasons: ['closed at 9.10, under its trailing stop 10.00'] }),
@@ -155,5 +197,6 @@ describe('verdictHorizon', () => {
   it('is null when the verdict names no horizon', () => {
     expect(verdictHorizon({ reasons: ['No coin model yet'], details: {} })).toBeNull()
     expect(verdictHorizon({ reasons: [], details: { horizon_days: 0, horizon: 'soon' } })).toBeNull()
+    expect(verdictHorizon(rankAvoid)).toBeNull()
   })
 })

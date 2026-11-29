@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { HoldingsCard } from './Cards'
+import { ActionsCard, HoldingsCard } from './Cards'
 import type { ActionKind, HoldingAction } from '@/lib/portfolio/actions'
 import type { HoldingRow } from '@/lib/portfolio/view'
 
@@ -135,5 +135,36 @@ describe('HoldingsCard', () => {
     const html = render([holding('RY.TO', 100, null)])
     expect(html).not.toContain('>Action</th>')
     expect(html).toContain('appear once the model runs')
+  })
+})
+
+describe('ActionsCard', () => {
+  const RANK = 'model rank: bottom 1% of 3,712 US stocks'
+  const STOP = 'closed at 14.71, under its trailing stop 31.35'
+  const CHECK = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
+  const flags = new Map([['AKAN', { pct: 0.004, scored: 3712, avoid: true }]])
+  const sell = (reasons: string[]): HoldingRow => {
+    const h = holding('AKAN', 100, 'sell')
+    return { ...h, market: 'US', action: { ...(h.action as HoldingAction), reasons } }
+  }
+  const render = (h: HoldingRow) =>
+    renderToStaticMarkup(<ActionsCard holdings={[h]} asOf="2026-11-20" guides={new Map()} flags={flags} check={CHECK} />)
+
+  it("says the rank once on a Sell for the model rank: in its text, with the check's numbers, and no badge", () => {
+    const html = render(sell([RANK]))
+    expect(html).toMatch(/<p [^>]*>Bottom 1% of the model’s ranking of 3,712 US stocks\. In testing, stocks flagged this way [^<]*<\/p>/)
+    expect(html).not.toContain('chip rank-avoid')
+  })
+
+  it('leads with the stop on a Sell that also closed under its trailing stop, and keeps the rank as the badge', () => {
+    const html = render(sell([STOP, RANK]))
+    expect(html).toMatch(/<p [^>]*>Closed at 14\.71, under its trailing stop 31\.35<\/p>/)
+    expect(html).toContain('class="chip rank-avoid"')
+  })
+
+  it('keeps the badge on a held flagged stock that is not sold for its rank', () => {
+    const h = holding('AKAN', 100, 'hold')
+    const html = render({ ...h, market: 'US' })
+    expect(html).toContain('class="chip rank-avoid"')
   })
 })

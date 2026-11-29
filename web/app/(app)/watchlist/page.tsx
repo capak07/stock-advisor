@@ -5,7 +5,7 @@ import { AddWatch, WatchList, type WatchRow } from '@/components/watchlist/Watch
 import { ownerClient } from '@/lib/auth'
 import { loadCloses, loadFx, loadPortfolio } from '@/lib/data/portfolio'
 import { loadNames } from '@/lib/data/symbols'
-import { loadRankFlags } from '@/lib/data/low-rank'
+import { loadAvoidCheck, loadRankFlags } from '@/lib/data/low-rank'
 import { loadWatchOutlooks } from '@/lib/data/watch-outlook'
 import { loadVerdicts, loadWatchlist } from '@/lib/data/watchlist'
 import { addDays, todayInToronto } from '@/lib/dates'
@@ -17,7 +17,7 @@ import { assetKey } from '@/lib/portfolio/types'
 import { runTime } from '@/lib/runs'
 import type { Supabase } from '@/lib/supabase/server'
 import { marketOf } from '@/lib/symbols'
-import { verdictHorizon, verdictWhy } from '@/lib/verdicts'
+import { isRankVerdict, verdictHorizon, verdictWhy } from '@/lib/verdicts'
 
 export const metadata: Metadata = { title: 'Watchlist' }
 
@@ -44,13 +44,14 @@ export default async function WatchlistPage() {
   const supabase = await ownerClient()
   if (!supabase) return null // the layout is showing the not-the-owner notice
   const items = await loadWatchlist(supabase)
-  const [names, prices, fx, latest, flags] = await Promise.all([
+  const [names, prices, fx, latest, flags, check] = await Promise.all([
     loadNames(supabase, items.filter((i) => i.assetType === 'stock').map((i) => i.symbol)),
     // Watched symbols get a close every run, so two weeks back always reaches the latest one.
     loadCloses(supabase, items, addDays(todayInToronto(), -14)),
     loadFx(supabase),
     loadVerdicts(supabase),
     loadRankFlags(supabase, items.filter((i) => i.assetType === 'stock').map((i) => i.symbol)),
+    loadAvoidCheck(supabase),
   ])
   const rate = fx.latest()?.usdCad ?? null
   const withVerdicts = latest !== null && latest.verdicts.size > 0
@@ -78,6 +79,8 @@ export default async function WatchlistPage() {
     const forecast = held || !v ? undefined : outlooks.get(key)
     // at the horizon the verdict was judged at, so an Avoid's chance is the one that made it an Avoid
     const at = forecast && v ? outlookFor(forecast.horizons, verdictHorizon(v)) : null
+    // a rank Avoid or a Sell for the rank says the rank in its text, so no badge repeats it
+    const saysRank = held ? held.rank : v !== null && isRankVerdict(v)
     return {
       symbol: item.symbol,
       assetType: item.assetType,
@@ -87,9 +90,9 @@ export default async function WatchlistPage() {
       move: close && previous && previous.close > 0 ? (close.close / previous.close - 1) * 100 : null,
       verdict: v?.verdict ?? null,
       held: held && { group: held.group, label: held.label },
-      why: held ? held.why : v ? verdictWhy({ ...v, market }, 'long') : null,
+      why: held ? held.why : v ? verdictWhy({ ...v, market }, 'long', check) : null,
       guide: !held && v && item.assetType === 'stock' ? verdictGuide(item.symbol, v, portfolioCad, orders) : null,
-      rank: item.assetType === 'stock' ? (flags.get(item.symbol) ?? null) : null,
+      rank: item.assetType === 'stock' && !saysRank ? (flags.get(item.symbol) ?? null) : null,
       outlook: forecast && at ? { benchmark: forecast.benchmark, ...at } : null,
     }
   })
@@ -121,7 +124,7 @@ export default async function WatchlistPage() {
             <div>Verdicts appear once the model runs. Until then, watched symbols are still priced first and collected.</div>
           </div>
         )}
-        <WatchList rows={rows} withVerdicts={withVerdicts} />
+        <WatchList rows={rows} withVerdicts={withVerdicts} check={check} />
         {rows.some((r) => r.guide !== null) && <OrderDisclaimer style={{ marginTop: 12 }} />}
       </section>
     </main>

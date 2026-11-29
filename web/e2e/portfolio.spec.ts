@@ -3,6 +3,7 @@ import { addDays, shortDay } from '../lib/dates'
 import {
   daysAgo,
   resetData,
+  seedAvoidCheck,
   seedCloses,
   seedFeatures,
   seedFx,
@@ -10,6 +11,7 @@ import {
   seedLot,
   seedPortfolio,
   seedRun,
+  seedScreenRanks,
   seedSell,
   seedSymbols,
   today,
@@ -246,6 +248,37 @@ test('the actions of the latest run fill the Actions card and the holdings table
   await page.goto('/ticker/MSFT')
   await expect(own.locator('.chip.hold')).toHaveText('Hold')
   await expect(own.locator('.chip.review')).toHaveCount(0)
+})
+
+test('a holding sold for its model rank says so once', async ({ page }) => {
+  const days = weekdays(daysAgo(30))
+  await seedSymbols([{ symbol: 'AAPL', market: 'US', name: 'Apple Inc.' }])
+  await seedFx(days, 1.4)
+  await seedCloses('AAPL', 'stock', 'USD', days, 200, -0.5)
+  await seedLot({ account: 'tfsa', symbol: 'AAPL', asset_type: 'stock', qty: 5, price: 200, currency: 'USD', fx_rate_cad: 1.4, bought_at: days[0] })
+  const runId = await seedRun({ kind: 'pre_close', status: 'success', published: true, finished: new Date().toISOString() })
+  await seedHoldingAction(runId, {
+    account: 'tfsa',
+    symbol: 'AAPL',
+    asset_type: 'stock',
+    action: 'sell',
+    reasons: ['model rank: bottom 1% of 3,712 US stocks'],
+    trailing_stop: 180,
+    horizon_days: 21,
+    risk_level: 'high',
+  })
+  await seedScreenRanks(runId, [{ symbol: 'AAPL', pct: 0.004, avoid: true, scored: 3712 }])
+  await seedAvoidCheck({ stats: { rel_21: -0.036, rel_63: -0.0832, beat_21: 0.35, beat_all_21: 0.45 } })
+  await page.goto('/portfolio')
+
+  const sell = page.locator('.action-card.sell')
+  await expect(sell).toHaveCount(1)
+  await expect(sell).toContainText(
+    'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+      'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
+  )
+  // the card's text says the rank: no badge repeats it
+  await expect(sell.locator('.chip.rank-avoid')).toHaveCount(0)
 })
 
 test('each action says how to place it, and each holding the stop to keep', async ({ page }) => {

@@ -5,7 +5,16 @@
  */
 
 import { holdText } from './advice'
-import { ACTION_LABELS, actionGroup, cardReason, holdShowsPlan, type HoldingAction, holdText as holdingHoldText } from './portfolio/actions'
+import { type AvoidCheck, avoidLabel, avoidWhy } from './low-rank'
+import {
+  ACTION_LABELS,
+  actionGroup,
+  cardReason,
+  holdShowsPlan,
+  type HoldingAction,
+  holdText as holdingHoldText,
+  soldForRank,
+} from './portfolio/actions'
 import { assetCurrency } from './portfolio/exit-plan'
 import { assetKey } from './portfolio/types'
 
@@ -36,13 +45,24 @@ export function verdictHorizon(v: Pick<VerdictLike, 'reasons' | 'details'>): num
   return int(v.details.horizon_days) ?? int(v.details.horizon) ?? (said ? int(Number(said[1])) : null)
 }
 
+/** An Avoid made by the model rank (spec 2026-11-29): its details are `{rule: 'rank', pct, scored}`. */
+export function isRankVerdict(v: Pick<VerdictLike, 'verdict' | 'details'>): boolean {
+  return v.verdict === 'avoid' && v.details.rule === 'rank'
+}
+
 /**
  * Long, for the Watchlist: "Swing · hold ~10 trading days · exit by Oct 30 · 64% to beat SPY · also today's #1 US pick".
  * Short, for the picks sidebar: "Swing · ~10 trading days · exit by Oct 30 · 64%".
- * A Hold or Avoid gives its reasons, and says when its market's picks are off this run.
+ * A Hold or Avoid gives its reasons, and says when its market's picks are off this run. An Avoid by the model
+ * rank gives the rank in words and the latest check's numbers (long), or the badge's words (short); the rank
+ * does not depend on the market's picks, so it never says they are off.
  */
-export function verdictWhy(v: VerdictLike, form: 'long' | 'short'): string {
+export function verdictWhy(v: VerdictLike, form: 'long' | 'short', check: AvoidCheck | null = null): string {
   const d = v.details
+  if (isRankVerdict(v)) {
+    const rank = { pct: d.pct as number, scored: d.scored as number }
+    return form === 'long' ? avoidWhy(rank, check) : avoidLabel(rank.pct)
+  }
   const horizon = int(d.horizon_days) ?? int(d.horizon)
   const style = d.style === 'swing' ? 'Swing' : d.style === 'position' ? 'Position' : null
   const exitBy = typeof d.exit_by === 'string' ? d.exit_by : null
@@ -73,6 +93,8 @@ export interface HeldCall {
   group: HeldGroup
   label: string
   why: string
+  /** A Sell made for the model rank (its first reason), so its why already says the rank. */
+  rank: boolean
 }
 
 const URGENCY: readonly HeldGroup[] = ['sell', 'trim', 'review', 'add', 'hold']
@@ -96,6 +118,7 @@ export function heldCalls(actions: readonly HeldActionLike[]): Map<string, HeldC
       group,
       label: group === 'review' ? 'Review' : ACTION_LABELS[a.action],
       why: group === 'hold' ? holdWhy(a) : cardReason(a),
+      rank: soldForRank(a),
     }
     const key = assetKey(a.assetType, a.symbol)
     const seen = found.get(key)

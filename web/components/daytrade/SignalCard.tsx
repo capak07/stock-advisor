@@ -23,7 +23,7 @@ import {
   strengthLine,
   type Signal,
 } from '@/lib/daytrade'
-import type { RankFlag } from '@/lib/low-rank'
+import type { AvoidCheck, RankFlag } from '@/lib/low-rank'
 import { safeLink } from '@/lib/ticker'
 
 /** "11:10 AM" on the signal's day, "Nov 9, 4:05 PM" before it (New York time). */
@@ -37,7 +37,19 @@ const rOf = (r: number | null) => (r === null ? DASH : fmtR(r))
 const toneClass = (r: number | null) => rTone(r) ?? ''
 
 /** Place, symbol, market, the low-rank flag, the name and the status chip. */
-function Head({ s, place, chip, rank }: { s: Signal; place: number | null; chip: ReturnType<typeof statusChip>; rank: RankFlag | null }) {
+function Head({
+  s,
+  place,
+  chip,
+  rank,
+  check,
+}: {
+  s: Signal
+  place: number | null
+  chip: ReturnType<typeof statusChip>
+  rank: RankFlag | null
+  check: AvoidCheck | null
+}) {
   return (
     <div className="dt-head">
       <span className="dt-who">
@@ -51,7 +63,7 @@ function Head({ s, place, chip, rank }: { s: Signal; place: number | null; chip:
             {rank !== null && (
               <>
                 {' '}
-                <LowRankChip flag={rank} />
+                <LowRankChip flag={rank} check={check} />
               </>
             )}
           </span>
@@ -86,6 +98,7 @@ export function SignalCard({
   maxLossCad,
   usdCad,
   rank = null,
+  check = null,
 }: {
   signal: Signal
   /** Which top 3 the card is in: its place and extra lines follow it. */
@@ -95,11 +108,13 @@ export function SignalCard({
   usdCad: number | null
   /** The latest run's model rank flag (Low model rank, or avoid); null when not flagged. */
   rank?: RankFlag | null
+  /** The latest weekly check of the avoid rule, which the strong rank badge explains itself with. */
+  check?: AvoidCheck | null
 }) {
   const skill = list === 'skill'
   const place = skill ? s.skillRank : s.rank
   const chip = statusChip(s, fresh)
-  const head = <Head s={s} place={place} chip={chip} rank={rank} />
+  const head = <Head s={s} place={place} chip={chip} rank={rank} check={check} />
   const late = s.status === 'open' && !fresh
   const risk = Number((s.entry - s.stop).toFixed(4))
   const top = s.headlines[0]

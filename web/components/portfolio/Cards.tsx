@@ -7,7 +7,7 @@ import { More } from '@/components/More'
 import { OrderGuide } from '@/components/OrderGuide'
 import { fmtMoney, fmtPct, fmtPrice, fmtQty } from '@/lib/format'
 import { joinPlans } from '@/lib/guidance'
-import type { RankFlag } from '@/lib/low-rank'
+import type { AvoidCheck, RankFlag } from '@/lib/low-rank'
 import type { OrderPlan } from '@/lib/orders'
 import {
   ACTION_LABELS,
@@ -17,6 +17,7 @@ import {
   cardReason,
   holdText,
   type HoldingAction,
+  soldForRank,
 } from '@/lib/portfolio/actions'
 import { assetCurrency, statusNote } from '@/lib/portfolio/exit-plan'
 import { positionKey } from '@/lib/portfolio/ledger'
@@ -43,12 +44,15 @@ export function ActionsCard({
   asOf,
   guides,
   flags = new Map(),
+  check = null,
 }: {
   holdings: HoldingRow[]
   asOf: string | null
   guides: HoldingGuides
   /** The US stocks the latest run flagged (Low model rank, or avoid), by symbol. */
   flags?: Map<string, RankFlag>
+  /** The latest weekly check of the avoid rule: a Sell for the rank and the strong badge give its numbers. */
+  check?: AvoidCheck | null
 }) {
   const rows = acted(holdings)
   const byKey = new Map(rows.map((h) => [positionKey(h.action), h]))
@@ -78,6 +82,8 @@ export function ActionsCard({
                 const guide = guides.get(h.key)
                 // a Sell's order replaces its stop
                 const plan = joinPlans(guide?.order ?? null, a.action === 'sell' ? null : (guide?.stop ?? null))
+                // a Sell for the model rank says the rank in its text, so no badge repeats it
+                const flag = a.assetType === 'stock' ? flags.get(a.symbol) : undefined
                 return (
                   <Link
                     key={h.key}
@@ -103,14 +109,14 @@ export function ActionsCard({
                     </div>
                     <div>
                       <span className="sym">{a.symbol}</span> {h.name && <span className="sub">{h.name}</span>}
-                      {a.assetType === 'stock' && flags.has(a.symbol) && (
+                      {flag && !soldForRank(a) && (
                         <>
                           {' '}
-                          <LowRankChip flag={flags.get(a.symbol) as RankFlag} />
+                          <LowRankChip flag={flag} check={check} />
                         </>
                       )}
                     </div>
-                    <p style={{ fontSize: 13, margin: 0 }}>{cardReason(a)}</p>
+                    <p style={{ fontSize: 13, margin: 0 }}>{cardReason(a, check)}</p>
                     <ExitPlanCardLines plan={a.exitPlan} currency={assetCurrency(a.assetType, a.symbol)} price={a.refPrice} />
                     <div className={`num ${tone}`} style={{ fontSize: 13 }}>
                       {fmtMoney(h.gainCad, { signed: true })} · {fmtPct(h.gainPct)}
@@ -123,6 +129,7 @@ export function ActionsCard({
           )}
           {hold.length > 0 && (
             <HoldList
+              check={check}
               lines={hold.map((a) => {
                 const h = byKey.get(positionKey(a)) as Acted
                 return {

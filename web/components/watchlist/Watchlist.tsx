@@ -11,7 +11,7 @@ import { SymbolSearch } from '@/components/SymbolSearch'
 import { useToast } from '@/components/Toast'
 import { fmtPct } from '@/lib/format'
 import type { Guide } from '@/lib/guidance'
-import type { RankFlag } from '@/lib/low-rank'
+import type { AvoidCheck, RankFlag } from '@/lib/low-rank'
 import { edgeWords, forecastSpan, verdictChip } from '@/lib/outlook'
 import { assetKey, type AssetType } from '@/lib/portfolio/types'
 import type { SearchItem } from '@/lib/symbol-search'
@@ -34,7 +34,7 @@ export interface WatchRow {
   why: string | null
   /** How to place a Buy; null for other verdicts. */
   guide: Guide | null
-  /** The latest run's model rank flag (Low model rank, or avoid); null when not flagged. */
+  /** The latest run's model rank flag (Low model rank, or avoid); null when not flagged or when `why` already says the rank. */
   rank: RankFlag | null
   /** The run's forecast at the verdict's horizon (else the one closest to 21 days); null when held or not forecast. */
   outlook: { benchmark: string; horizon: number; pBeat: number; q10: number; q50: number; q90: number } | null
@@ -76,14 +76,14 @@ export function AddWatch({ watched }: { watched: string[] }) {
 }
 
 /** The verdict in words with its chance, horizon and likely range (spec §7.6), in the stock page's units. */
-function Outlook({ row, outlook }: { row: WatchRow; outlook: NonNullable<WatchRow['outlook']> }) {
+function Outlook({ row, outlook, check }: { row: WatchRow; outlook: NonNullable<WatchRow['outlook']>; check: AvoidCheck | null }) {
   const n = outlook.horizon
   const span = forecastSpan(row.assetType)
   return (
     <>
       <div className="w-line">
         <span className={`chip ${verdictChip(row.verdict)}`}>{edgeWords(row.verdict)}</span>
-        {row.rank !== null && <LowRankChip flag={row.rank} />}
+        {row.rank !== null && <LowRankChip flag={row.rank} check={check} />}
         <span className="w-odds">
           <b>{Math.round(outlook.pBeat * 100)}%</b> to beat {outlook.benchmark} over {n} {span}
         </span>
@@ -103,7 +103,7 @@ function Outlook({ row, outlook }: { row: WatchRow; outlook: NonNullable<WatchRo
 }
 
 /** A held row's Portfolio action, or a row's verdict as before the outlook (a coin not forecast, a new symbol). */
-function Call({ row }: { row: WatchRow }) {
+function Call({ row, check }: { row: WatchRow; check: AvoidCheck | null }) {
   return (
     <div className="w-line">
       {row.held ? (
@@ -113,7 +113,7 @@ function Call({ row }: { row: WatchRow }) {
       ) : (
         <span className="chip hold">New</span>
       )}
-      {row.rank !== null && <LowRankChip flag={row.rank} />}
+      {row.rank !== null && <LowRankChip flag={row.rank} check={check} />}
     </div>
   )
 }
@@ -122,7 +122,16 @@ function Call({ row }: { row: WatchRow }) {
  * Before the model: symbol, price, today's move. With verdicts (watchlist_2.html): a row that is not
  * held also shows its chance, horizon and likely range; a held one shows My Portfolio's action instead.
  */
-export function WatchList({ rows, withVerdicts = false }: { rows: WatchRow[]; withVerdicts?: boolean }) {
+export function WatchList({
+  rows,
+  withVerdicts = false,
+  check = null,
+}: {
+  rows: WatchRow[]
+  withVerdicts?: boolean
+  /** The latest weekly check of the avoid rule, which the strong rank badge explains itself with. */
+  check?: AvoidCheck | null
+}) {
   const toast = useToast()
   const [removing, setRemoving] = useState<string | null>(null)
   const [, startTransition] = useTransition()
@@ -169,7 +178,7 @@ export function WatchList({ rows, withVerdicts = false }: { rows: WatchRow[]; wi
               </div>
               {withVerdicts && (
                 <div className="w-v">
-                  {outlook ? <Outlook row={row} outlook={outlook} /> : <Call row={row} />}
+                  {outlook ? <Outlook row={row} outlook={outlook} check={check} /> : <Call row={row} check={check} />}
                   <span className="w-detail sub">{row.why ?? 'Gets its first verdict at the next run'}</span>
                 </div>
               )}

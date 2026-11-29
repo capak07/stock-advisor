@@ -1,5 +1,6 @@
 import { shortDay } from '../dates'
 import { fmtPrice } from '../format'
+import { type AvoidCheck, avoidWhy, parseAvoidReason } from '../low-rank'
 import { barePrice, horizonText, shownSellAt, type Currency, type ExitPlan } from './exit-plan'
 import type { Account, AssetType } from './types'
 
@@ -66,12 +67,19 @@ const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.s
 
 /**
  * The sentence on an action card. A Review card gives its review reasons, which follow the
- * headline; the other cards give the headline.
+ * headline; the other cards give the headline. A headline that is the model rank reason (a Sell for
+ * the rank) gives the rank in words and the latest check's numbers (spec 2026-11-29).
  */
-export function cardReason(a: Pick<HoldingAction, 'action' | 'review' | 'reasons'>): string {
+export function cardReason(a: Pick<HoldingAction, 'action' | 'review' | 'reasons'>, check: AvoidCheck | null = null): string {
+  const rank = parseAvoidReason(a.reasons[0] ?? '')
+  if (rank) return avoidWhy(rank, check)
   const review = actionGroup(a) === 'review' ? a.reasons.slice(1).join('; ') : ''
   return sentence(review || (a.reasons[0] ?? ''))
 }
+
+/** A Sell made for the model rank: its headline is the rank reason, so its card already says the rank. */
+export const soldForRank = (a: Pick<HoldingAction, 'action' | 'reasons'>): boolean =>
+  a.action === 'sell' && parseAvoidReason(a.reasons[0] ?? '') !== null
 
 /** Whether `holdText`, given the asset's currency, shows the plan's numbers: a plan with a range. */
 export const holdShowsPlan = (plan: ExitPlan | null | undefined): plan is ExitPlan & { low: number; high: number } =>

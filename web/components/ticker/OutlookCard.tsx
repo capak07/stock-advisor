@@ -7,7 +7,7 @@ import { RangeBar } from '@/components/picks/RangeBar'
 import { Tabs } from '@/components/Tabs'
 import { useForecast } from '@/components/ticker/ForecastCard'
 import { fmtPct, fmtPrice } from '@/lib/format'
-import type { RankFlag } from '@/lib/low-rank'
+import { type AvoidCheck, avoidWhy, type RankFlag } from '@/lib/low-rank'
 import { edgeWords } from '@/lib/outlook'
 import type { Currency } from '@/lib/portfolio/types'
 import type { Verdict } from '@/lib/verdicts'
@@ -20,6 +20,10 @@ const chance = (p: number) => `${Math.round(p * 100)}%`
  * horizon control (only the horizons the run forecast), the picks' bar, and the likely price range there if
  * the benchmark is flat. `judgedAt` is the horizon the verdict was judged at. Without a forecast it says when
  * one appears (`emptyText`).
+ *
+ * A stock flagged avoid by model rank reads Avoid unless the run says Buy (spec 2026-11-29): the rank sentence
+ * and the check's numbers follow the headline, with no judged horizon, with or without a forecast. Otherwise a
+ * rank flag is the badge beside the headline, also without a forecast.
  */
 export function OutlookCard({
   verdict,
@@ -28,6 +32,7 @@ export function OutlookCard({
   currency,
   coin,
   rank,
+  check,
   emptyText,
 }: {
   verdict: Verdict | null
@@ -38,6 +43,8 @@ export function OutlookCard({
   coin: boolean
   /** The latest run's model rank flag (Low model rank, or avoid), when it flagged this stock. */
   rank?: RankFlag
+  /** The latest check of the avoid rule, for a stock flagged avoid; null before the first check. */
+  check?: AvoidCheck | null
   emptyText: string
 }) {
   const f = useForecast()
@@ -47,10 +54,28 @@ export function OutlookCard({
       Outlook
     </h2>
   )
+  const rankAvoid = rank?.avoid === true && verdict !== 'buy'
+  const edge = (words: string | null) => (
+    <div className="edge-line">
+      {words !== null && (
+        <span className="headline-edge" data-testid="edge">
+          {words}
+        </span>
+      )}
+      {rank && !rankAvoid && <LowRankChip flag={rank} check={check} />}
+    </div>
+  )
+  const why = rank && rankAvoid && (
+    <p className="sub small" style={{ margin: '0 0 8px' }} data-testid="rank-avoid">
+      {avoidWhy(rank, check ?? null)}
+    </p>
+  )
   if (!f || !f.row) {
     return (
       <section className="card card-pad enter t-outlook" id="outlook" aria-labelledby="outlook-h">
         <div className="section-head">{head}</div>
+        {rankAvoid ? edge('Avoid') : rank && edge(null)}
+        {why}
         {f ? (
           <p className="sub" style={{ margin: 0 }}>
             No forecast this run. Its earlier picks are under Past picks.
@@ -86,13 +111,9 @@ export function OutlookCard({
           label={`Forecast horizon in ${span}`}
         />
       </div>
-      <div className="edge-line">
-        <span className="headline-edge" data-testid="edge">
-          {edgeWords(verdict)}
-        </span>
-        {rank !== undefined && <LowRankChip flag={rank} />}
-      </div>
-      {verdict !== null && judgedAt !== null && judgedAt !== n && (
+      {edge(rankAvoid ? 'Avoid' : edgeWords(verdict))}
+      {why}
+      {!rankAvoid && verdict !== null && judgedAt !== null && judgedAt !== n && (
         <p className="sub small" style={{ margin: '0 0 4px' }}>
           The verdict is for {judgedAt} {span}.
         </p>
@@ -137,15 +158,26 @@ export function OutlookCard({
 /**
  * On a phone, under the price: the outlook in one line, linking to the Outlook card. Nothing without a forecast.
  * The verdict is paired with the horizon it was judged at (`judgedAt`), not the one the Outlook control is on;
- * when they differ, the chance names its own horizon.
+ * when they differ, the chance names its own horizon. An Avoid by model rank (`rankAvoid`) was judged at no
+ * horizon: it takes the selected one.
  */
-export function PhoneOutlook({ verdict, judgedAt, coin }: { verdict: Verdict | null; judgedAt: number | null; coin: boolean }) {
+export function PhoneOutlook({
+  verdict,
+  judgedAt,
+  coin,
+  rankAvoid = false,
+}: {
+  verdict: Verdict | null
+  judgedAt: number | null
+  coin: boolean
+  rankAvoid?: boolean
+}) {
   const f = useForecast()
   if (!f || !f.row) return null
-  const words = edgeWords(verdict)
+  const words = rankAvoid ? 'Avoid' : edgeWords(verdict)
   const { span } = f.forecast
   const n = f.row.horizon
-  const judged = verdict !== null && judgedAt !== null ? judgedAt : n
+  const judged = !rankAvoid && verdict !== null && judgedAt !== null ? judgedAt : n
   return (
     <a className="phone-outlook" href="#outlook">
       <Scale aria-hidden="true" />

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { TickerForecast } from '@/lib/data/ticker'
+import type { AvoidCheck, RankFlag } from '@/lib/low-rank'
 import type { Verdict } from '@/lib/verdicts'
 import { ForecastProvider } from './ForecastCard'
 import { OutlookCard, PhoneOutlook } from './OutlookCard'
@@ -22,14 +23,40 @@ const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&#x27;/g, "
 
 const render = (
   f: TickerForecast | null,
-  { verdict = null, judgedAt = null, start = 21, coin = false }: { verdict?: Verdict | null; judgedAt?: number | null; start?: number; coin?: boolean } = {},
+  {
+    verdict = null,
+    judgedAt = null,
+    start = 21,
+    coin = false,
+    rank,
+    check,
+  }: {
+    verdict?: Verdict | null
+    judgedAt?: number | null
+    start?: number
+    coin?: boolean
+    rank?: RankFlag
+    check?: AvoidCheck | null
+  } = {},
 ) =>
   renderToStaticMarkup(
     <ForecastProvider forecast={f} initialHorizon={start}>
-      <PhoneOutlook verdict={verdict} judgedAt={judgedAt} coin={coin} />
-      <OutlookCard verdict={verdict} judgedAt={judgedAt} price={364.18} currency="USD" coin={coin} emptyText="No forecast yet." />
+      <PhoneOutlook verdict={verdict} judgedAt={judgedAt} coin={coin} rankAvoid={rank?.avoid === true && verdict !== 'buy'} />
+      <OutlookCard
+        verdict={verdict}
+        judgedAt={judgedAt}
+        price={364.18}
+        currency="USD"
+        coin={coin}
+        rank={rank}
+        check={check}
+        emptyText="No forecast yet."
+      />
     </ForecastProvider>,
   )
+
+const FLAG = { pct: 0.004, scored: 3651, avoid: true }
+const CHECK = { rel21: -0.036, rel63: -0.0832, beat21: 0.35, beatAll21: 0.45 }
 
 describe('OutlookCard', () => {
   it('reads a Hold or no verdict as no clear edge in words, with the chance as a number', () => {
@@ -99,5 +126,29 @@ describe('OutlookCard', () => {
     expect(none).toContain('No forecast yet.')
     expect(none).not.toContain('chance to beat')
     expect(text(render(forecast({ horizons: [] })))).toContain('No forecast this run. Its earlier picks are under Past picks.')
+  })
+
+  it('says Avoid by rank for a flagged stock without a verdict, with the rank and the check', () => {
+    const out = text(render(forecast(), { rank: FLAG, check: CHECK }))
+    expect(out).toContain('Outlook (21 trading days): Avoid.')
+    expect(out).toContain('Bottom 1% of the model’s ranking of 3,651 US stocks. In testing,')
+    expect(out).not.toContain('The verdict is for')
+  })
+
+  it('keeps a Buy and shows the rank badge beside it', () => {
+    const out = text(render(forecast(), { verdict: 'buy', judgedAt: 21, rank: FLAG }))
+    expect(out).toContain('Buy')
+    expect(out).toContain('Model rank: bottom 1%')
+  })
+
+  it('says Avoid by rank without a forecast too', () => {
+    const out = text(render(null, { rank: FLAG, check: CHECK }))
+    expect(out).toContain('Avoid')
+    expect(out).toContain('Bottom 1% of the model’s ranking of 3,651 US stocks.')
+    expect(out).toContain('No forecast yet.')
+  })
+
+  it('shows the Low model rank badge without a forecast', () => {
+    expect(text(render(null, { rank: { pct: 0.08, scored: 3651, avoid: false } }))).toContain('Low model rank')
   })
 })

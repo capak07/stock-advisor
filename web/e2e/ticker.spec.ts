@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import {
   daysAgo,
   resetData,
+  seedAvoidCheck,
   seedFeatures,
   seedHealth,
   seedNews,
@@ -10,7 +11,9 @@ import {
   seedPortfolio,
   seedPrediction,
   seedRun,
+  seedScreenRanks,
   seedSources,
+  seedSymbols,
   seedVerdict,
   sql,
   weekdays,
@@ -233,6 +236,23 @@ test('a ticker without forecasts keeps the empty forecast card', async ({ page }
   await seedPrediction(draft, 'RY.TO', 21, { q10: -0.03, q50: 0.01, q90: 0.04, p: 0.6 })
   await page.reload()
   await expect(page.locator('.forecast-cone')).toHaveCount(0)
+})
+
+test("a flagged stock you don't watch says Avoid on its page, even without a forecast", async ({ page }) => {
+  await seedSymbols([{ symbol: 'MSFT', market: 'US', name: 'Microsoft Corporation' }])
+  const runId = await seedRun({ kind: 'pre_open', status: 'success', published: true, finished: hoursAgo(1) })
+  await seedScreenRanks(runId, [{ symbol: 'MSFT', pct: 0.004, avoid: true, scored: 3712 }])
+  await seedAvoidCheck({ stats: { rel_21: -0.036, rel_63: -0.0832, beat_21: 0.35, beat_all_21: 0.45 } })
+  await page.goto('/ticker/MSFT')
+  const outlook = page.getByRole('region', { name: 'Outlook' })
+  await expect(outlook.getByTestId('edge')).toHaveText('Avoid')
+  await expect(outlook.getByTestId('rank-avoid')).toHaveText(
+    'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+      'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
+  )
+  // the headline says the rank: no badge repeats it, and the empty state still says when a forecast appears
+  await expect(outlook.locator('.chip.rank-avoid')).toHaveCount(0)
+  await expect(outlook.getByText('The forecast cone, its top factors, catalysts and past picks for MSFT appear here once the model runs.')).toBeVisible()
 })
 
 const ryPick = (horizon: number, status: 'open' | 'exited_early' | 'graded' = 'open') => ({

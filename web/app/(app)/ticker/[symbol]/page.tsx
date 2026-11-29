@@ -19,7 +19,7 @@ import { ownerClient } from '@/lib/auth'
 import { loadAlerts, loadHoldingData } from '@/lib/data/monitor'
 import { loadSettings } from '@/lib/data/settings'
 import { loadSourceHealth } from '@/lib/data/sources'
-import { loadRankFlags } from '@/lib/data/low-rank'
+import { loadAvoidCheck, loadRankFlags } from '@/lib/data/low-rank'
 import { loadHeldAction, loadTicker, resolveAssetType } from '@/lib/data/ticker'
 import { shortDay, timeOrDate, todayInToronto } from '@/lib/dates'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
@@ -77,10 +77,11 @@ export default async function TickerPage({ params, searchParams }: Props) {
   // Filings, insider trades and quarterly numbers exist for US stocks only; earnings dates for US and TSX.
   const us = !coin && data.market === 'US'
   const rank = assetType === 'stock' ? (await loadRankFlags(supabase, [symbol])).get(symbol) : undefined
-  const [holding, alerts, held] = await Promise.all([
+  const [holding, alerts, held, check] = await Promise.all([
     coin ? null : loadHoldingData(supabase, symbol, { us }),
     loadAlerts(supabase, symbol, assetType),
     data.positions.length > 0 ? loadHeldAction(supabase, symbol, assetType) : [],
+    rank?.avoid ? loadAvoidCheck(supabase) : null, // the check's numbers explain only an avoid flag
   ])
   // an exit plan's "Alert me at" link prefills the alert form and opens its sheet; each bad value is ignored
   const prefill = alertPrefill(symbol, assetType, query)
@@ -92,6 +93,8 @@ export default async function TickerPage({ params, searchParams }: Props) {
   // The Outlook opens at the horizon the verdict was judged at, else the one closest to 21 days (as on the Watchlist).
   const verdict = data.verdict
   const startAt = data.forecast ? (outlookFor(data.forecast.horizons, verdict?.horizon ?? null)?.horizon ?? null) : null
+  // A stock flagged avoid by model rank reads Avoid, watched or not, unless the run says Buy (spec 2026-11-29).
+  const rankAvoid = rank?.avoid === true && verdict?.verdict !== 'buy'
 
   const coverage: Coverage = { assetType, market: data.market }
   const covering = health.rows.filter((r) => covers(r, coverage))
@@ -152,7 +155,7 @@ export default async function TickerPage({ params, searchParams }: Props) {
                   </div>
                 )}
               </div>
-              <PhoneOutlook verdict={verdict?.verdict ?? null} judgedAt={verdict?.horizon ?? null} coin={coin} />
+              <PhoneOutlook verdict={verdict?.verdict ?? null} judgedAt={verdict?.horizon ?? null} coin={coin} rankAvoid={rankAvoid} />
               <PriceChart symbol={symbol} series={series} coin={coin} />
             </section>
             <NewsCard headlines={headlines} kpis={kpis} source={data.news ? runWhen(data.news.run) : null} />
@@ -169,6 +172,7 @@ export default async function TickerPage({ params, searchParams }: Props) {
               currency={series.currency}
               coin={coin}
               rank={rank}
+              check={check}
               emptyText={
                 coin
                   ? `A forecast for ${symbol} appears here when you hold or watch it and a run has scored it.`

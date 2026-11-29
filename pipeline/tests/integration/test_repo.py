@@ -204,7 +204,7 @@ def test_screen_ranks_are_written_and_only_the_latest_runs_kept(db):
 
     runs = [repo.create_run(db, RunKind.PRE_OPEN, DAY + timedelta(days=i)) for i in range(3)]
     for run_id in runs:
-        repo.write_screen_ranks(db, run_id, Market.US, [ScreenRank("AAA", 0.05, True), ScreenRank("BBB", 1.0, False)],
+        repo.write_screen_ranks(db, run_id, Market.US, [ScreenRank("AAA", 0.05, True, scored=2), ScreenRank("BBB", 1.0, False, scored=2)],
                                 keep_runs=2)
     rows = db.execute("select run_id, symbol, market, pct, low, scored from screen_ranks order by run_id, symbol").fetchall()
     assert {r["run_id"] for r in rows} == set(runs[1:])

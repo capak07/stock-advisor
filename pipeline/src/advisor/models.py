@@ -156,6 +156,17 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class AvoidCheck:
+    """A market's latest weekly check of the bottom-5% avoid rule: whether it may act, and why."""
+
+    market: str
+    checked_at: datetime
+    enabled: bool
+    reason: str
+    stats: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class HoldingActionRow:
     """One holding's action of a run, per account (spec §7.3), with what grading it later needs.
 

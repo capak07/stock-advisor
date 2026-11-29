@@ -357,3 +357,29 @@ Left after the final review of branch `liquid-glass`. None blocks the merge; the
 - **Copy and logic.** Compact skill cards drop history/replay R, range, flat-by and headline (spec §7.3 says the same information); the short-record threshold (fewer than 60 finished days) is new copy; the why text repeats the chance on Watchlist rows; recent searches store bare symbols (a coin sharing a stock's symbol reopens as the stock); flashes use the day move, not the Refresh change; dark Sell chip contrast is 4.51 (raise `.dark --loss` to L 0.72); the back chevron can return to /login after a sign-in redirect; a five-digit price would overflow its day-trade tile at 1200–1300 px.
 - **Tests.** No committed contrast check; the `(incl. currency fee)` branch, the loader's asset-type filter and a seeded-action phone portfolio are untested; some vacuous assertions (`toContain('today')`, `toContain('2')`); `portfolio.spec.ts` `toHaveClass(/draw/)` may flake.
 - **Performance.** Today runs the full `loadPicks` and `loadDaytrade` for counts and the top 3; the Watchlist reads the Buys' predictions twice.
+
+## Avoid by model rank (2026-11-29)
+
+Spec: `docs/superpowers/specs/2026-11-29-avoid-by-rank-design.md`. A US stock is an Avoid (Watchlist) or a model Sell (My Portfolio) when the screener ranks it in the bottom 5% of the whole US market, and stays flagged until it climbs above 10%. A weekly out-of-sample check switches the rule off when the evidence is gone.
+
+### Limits
+
+- **Survivorship.** Only stocks still listed today are in the history, which most likely understates how badly the bottom did.
+- **Four test periods** (2021-11 to 2026-10), and the 63-session windows overlap, so the three-month figures are less independent than they look.
+- **The check's sample days are about ten sessions apart, while live runs twice a day.** The check's flagged set is a little wider than live's and its numbers a little weaker.
+- **Odds, not a promise.** About a third of flagged stocks still beat the index over a month, and a few rocket (AKAN doubled in three days in November 2026 while ranked in the bottom 1%).
+- **TSX and coins are not covered.** TSX stocks get no model Avoid or Sell, and coins keep today's P rule, which was not tested. A stock the screener did not score (under $1, thin trading, new) has no flag.
+
+### The owner's rollout steps
+
+1. Apply migration `0019` (the `avoid` column on `screen_ranks` and the `avoid_checks` table) to the hosted database **before** pushing.
+2. Push.
+3. Run `train.yml` once by hand. Until the first check is stored, the rule is off and nothing is flagged.
+
+The order matters. Until `0019` is on the hosted database, the web shows no Low model rank badges (the `avoid` column the badge loader reads is missing) and the pipeline cannot write the flags. Pushing first breaks the run's flag write; running `train.yml` first has no table to store its check in.
+
+### Parked
+
+- **The Ticker page's Avoid for a stock you neither watch nor hold has no grading of its own.** The flag shows for every flagged US stock, but nothing records how such a call turned out for stocks outside the watchlist and holdings.
+- **A holding sold for both its trailing stop and its model rank leads with the stop sentence** and shows the rank as the avoid badge. The rank sentence is not repeated in the reasons. Revisit if the owner would rather the rank lead.
+- **While the newest check is off but the latest run's flags still show** (until the next run clears them), the check sentence says "beat" for a measure at or above zero, where a working check would never produce one. Revisit if that wording should change or the flags should hide at once.

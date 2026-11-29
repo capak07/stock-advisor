@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import type { ExitView, VerdictView } from '@/lib/data/picks'
 import { fmtPct, fmtPrice } from '@/lib/format'
+import type { AvoidCheck } from '@/lib/low-rank'
 import type { Market } from '@/lib/portfolio/types'
 import { tickerHref } from '@/lib/ticker'
 import { edgeWords, verdictChip } from '@/lib/outlook'
@@ -8,9 +9,11 @@ import { verdictWhy } from '@/lib/verdicts'
 
 /**
  * The run's verdict for every watched symbol: market, chip and a short why. A held symbol's why is My
- * Portfolio's (`loadHeldCalls`), so a Sell for the model rank gives the avoid check's numbers there.
+ * Portfolio's (`loadHeldCalls`), so a Sell for the model rank gives the avoid check's numbers there; an Avoid
+ * for the model rank gives the rank sentence and then the numbers of `check`, the latest check of the avoid
+ * rule (`loadAvoidCheck`), as every card that shows an Avoid does (spec 2026-11-29).
  */
-export function VerdictList({ verdicts }: { verdicts: VerdictView[] }) {
+export function VerdictList({ verdicts, check }: { verdicts: VerdictView[]; check: AvoidCheck | null }) {
   return (
     <div className="card card-pad">
       <div className="section-head" style={{ marginBottom: 2 }}>
@@ -38,7 +41,7 @@ export function VerdictList({ verdicts }: { verdicts: VerdictView[] }) {
               ) : (
                 <span className={`chip ${verdictChip(v.verdict)}`}>{edgeWords(v.verdict)}</span>
               )}
-              <span className="sub">{v.held ? v.held.why : verdictWhy(v, 'short', null)}</span>
+              <span className="sub">{v.held ? v.held.why : verdictWhy(v, 'short', check)}</span>
             </div>
           ))}
         </div>

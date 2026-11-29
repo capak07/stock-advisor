@@ -25,7 +25,7 @@ export const metadata: Metadata = { title: "Today's Picks" }
 export default async function PicksPage() {
   const supabase = await ownerClient()
   if (!supabase) return null // the layout is showing the not-the-owner notice
-  const [{ run, markets, verdicts }, data] = await Promise.all([loadPicks(supabase), loadPortfolio(supabase)])
+  const [{ run, markets, verdicts, check }, data] = await Promise.all([loadPicks(supabase), loadPortfolio(supabase)])
   const total = markets.reduce((sum, m) => sum + pickCount(m), 0)
   const chances = run && total === 0 ? await loadBestChances(supabase, run.id) : []
 
@@ -91,7 +91,7 @@ export default async function PicksPage() {
           panels={{ US: panel('US'), TSX: panel('TSX') }}
         />
         {guided && <OrderDisclaimer />}
-        <VerdictList verdicts={verdicts} />
+        <VerdictList verdicts={verdicts} check={check} />
         <p className="muted small picks-foot-note">
           No chance of beating the market is shown on a pick: the backtest says how its picks did. Not financial advice.
         </p>

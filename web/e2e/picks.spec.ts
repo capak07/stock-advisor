@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   resetData,
+  seedAvoidCheck,
   seedFeatures,
   seedModel,
   seedOutcome,
@@ -204,6 +205,25 @@ test('a disabled market shows its gate reason and still lists verdicts', async (
   const row = page.locator('.verdict', { hasText: 'TD.TO' })
   await expect(row.locator('.chip.neutral')).toHaveText('No clear edge') // one name per verdict, as on the Watchlist
   await expect(row).toContainText('picks off for TSX this run')
+})
+
+test("a watched stock's Avoid for the model rank gives the rank sentence, then the check's numbers", async ({ page }) => {
+  const { runId } = await seedPicksRun()
+  await seedVerdict(runId, {
+    symbol: 'AKAN',
+    assetType: 'stock',
+    verdict: 'avoid',
+    reasons: ['model rank: bottom 1% of 3,712 US stocks'],
+    details: { rule: 'rank', pct: 0.004, scored: 3712, market_picks_enabled: true },
+  })
+  await seedAvoidCheck({ stats: { rel_21: -0.036, rel_63: -0.0832, beat_21: 0.35, beat_all_21: 0.45 } })
+  await page.goto('/picks')
+  const row = page.locator('.verdict', { hasText: 'AKAN' })
+  await expect(row.locator('.chip')).toHaveText('Avoid')
+  await expect(row.locator('span.sub').last()).toHaveText(
+    'Bottom 1% of the model’s ranking of 3,712 US stocks. In testing, stocks flagged this way trailed the average US stock ' +
+      'by 3.6% over a month and 8.3% over three months, and 35% of them beat the S&P 500 (all stocks: 45%).',
+  )
 })
 
 test("a run with no picks shows the run's best chance against the 58% bar, and why", async ({ page }) => {

@@ -5,7 +5,7 @@
  */
 
 import { holdText } from './advice'
-import { type AvoidCheck, avoidLabel, avoidWhy } from './low-rank'
+import { type AvoidCheck, avoidWhy } from './low-rank'
 import {
   ACTION_LABELS,
   actionGroup,
@@ -54,16 +54,13 @@ export function isRankVerdict(v: Pick<VerdictLike, 'verdict' | 'details'>): bool
  * Long, for the Watchlist: "Swing · hold ~10 trading days · exit by Oct 30 · 64% to beat SPY · also today's #1 US pick".
  * Short, for the picks sidebar: "Swing · ~10 trading days · exit by Oct 30 · 64%".
  * A Hold or Avoid gives its reasons, and says when its market's picks are off this run. An Avoid by the model
- * rank gives the rank in words and the latest check's numbers (long), or the badge's words (short); the rank
- * does not depend on the market's picks, so it never says they are off. `check` is the latest check of the
- * avoid rule (`loadAvoidCheck`); a caller that shows only the short form passes null.
+ * rank gives the rank sentence and then the latest check's numbers in both forms, since every card that shows
+ * an Avoid says why with the check's own numbers (spec 2026-11-29); the rank does not depend on the market's
+ * picks, so it never says they are off. `check` is the latest check of the avoid rule (`loadAvoidCheck`).
  */
 export function verdictWhy(v: VerdictLike, form: 'long' | 'short', check: AvoidCheck | null): string {
   const d = v.details
-  if (isRankVerdict(v)) {
-    const rank = { pct: d.pct as number, scored: d.scored as number }
-    return form === 'long' ? avoidWhy(rank, check) : avoidLabel(rank.pct)
-  }
+  if (isRankVerdict(v)) return avoidWhy({ pct: d.pct as number, scored: d.scored as number }, check)
   const horizon = int(d.horizon_days) ?? int(d.horizon)
   const style = d.style === 'swing' ? 'Swing' : d.style === 'position' ? 'Position' : null
   const exitBy = typeof d.exit_by === 'string' ? d.exit_by : null

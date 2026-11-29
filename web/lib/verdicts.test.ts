@@ -60,11 +60,12 @@ describe('verdictWhy', () => {
     )
   })
 
-  it("gives a rank Avoid the rank sentence and the check's numbers, or the badge's words when short", () => {
+  it("gives a rank Avoid the rank sentence and the check's numbers, in the short form too", () => {
     expect(verdictWhy(rankAvoid, 'long', CHECK)).toBe(`Bottom 1% of the model’s ranking of 3,712 US stocks. ${CHECK_SENTENCE}`)
     expect(verdictWhy(rankAvoid, 'long', null)).toBe('Bottom 1% of the model’s ranking of 3,712 US stocks.')
+    // the Picks sidebar's short form: every card that shows an Avoid gives the rank sentence, then the check
     // no "picks off" suffix: the rank does not depend on the market's picks
-    expect(verdictWhy(rankAvoid, 'short', CHECK)).toBe('Model rank: bottom 1%')
+    expect(verdictWhy(rankAvoid, 'short', CHECK)).toBe(`Bottom 1% of the model’s ranking of 3,712 US stocks. ${CHECK_SENTENCE}`)
   })
 })
 

@@ -8,7 +8,6 @@ import { ownerClient } from '@/lib/auth'
 import { loadHoldingActions } from '@/lib/data/actions'
 import { loadBestChances } from '@/lib/data/best-chance'
 import { loadDaytrade } from '@/lib/data/daytrade'
-import { loadAvoidCheck } from '@/lib/data/low-rank'
 import { loadMonitorFeed } from '@/lib/data/monitor'
 import { loadPicks } from '@/lib/data/picks'
 import { loadPortfolio, portfolioViewOf } from '@/lib/data/portfolio'
@@ -30,13 +29,13 @@ export default async function TodayPage() {
   if (!supabase) return null // the layout is showing the not-the-owner notice
   const now = new Date().toISOString()
   // the Day trade page's day, data and live logic
-  const [data, latest, feed, daytrade, picks, check] = await Promise.all([
+  // loadPicks also loads the latest avoid check, whose numbers follow a rank Sell's rank sentence
+  const [data, latest, feed, daytrade, picks] = await Promise.all([
     loadPortfolio(supabase),
     loadHoldingActions(supabase),
     loadMonitorFeed(supabase),
     loadDaytrade(supabase, nyTime(now).day),
     loadPicks(supabase),
-    loadAvoidCheck(supabase),
   ])
   const today = todayInToronto()
   const view = portfolioViewOf(data, latest?.actions ?? [], today)
@@ -65,7 +64,7 @@ export default async function TodayPage() {
             onHold={attention.onHold}
             warnings={view.warnings}
             asOf={latest ? `as of ${shortDay(latest.day)}` : null}
-            check={check}
+            check={picks.check}
           />
           <MonitorCard items={feed} limit={3} />
         </div>

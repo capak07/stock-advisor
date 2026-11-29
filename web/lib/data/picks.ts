@@ -1,4 +1,5 @@
 import 'server-only'
+import type { AvoidCheck } from '../low-rank'
 import { assetKey, type Market } from '../portfolio/types'
 import type { Run } from '../runs'
 import { marketOf } from '../symbols'
@@ -6,6 +7,7 @@ import type { Supabase } from '../supabase/server'
 import type { HeldCall } from '../verdicts'
 import { loadHeldCalls } from './actions'
 import { fetchAll, must } from './fetch'
+import { loadAvoidCheck } from './low-rank'
 import { lastPublishedRun } from './runs'
 import { chosenFrom, trackRecordFrom, type TrackRecord } from './pick-row'
 import { loadNames, loadSectors } from './symbols'
@@ -110,10 +112,15 @@ const num = (value: unknown): number | undefined => {
   return typeof n === 'number' && Number.isFinite(n) ? n : undefined
 }
 
-/** The latest published run's picks, gates, early exits and verdicts (Plan 4b, Today's Picks). */
-export async function loadPicks(supabase: Supabase): Promise<{ run: Run | null; markets: MarketPicks[]; verdicts: VerdictView[] }> {
-  const run = await lastPublishedRun(supabase)
-  if (!run) return { run: null, markets: [], verdicts: [] }
+/**
+ * The latest published run's picks, gates, early exits and verdicts (Plan 4b, Today's Picks), and the latest
+ * check of the avoid rule, loaded once: a rank Avoid and a held rank Sell in the verdicts both give its numbers.
+ */
+export async function loadPicks(
+  supabase: Supabase,
+): Promise<{ run: Run | null; markets: MarketPicks[]; verdicts: VerdictView[]; check: AvoidCheck | null }> {
+  const [run, check] = await Promise.all([lastPublishedRun(supabase), loadAvoidCheck(supabase)])
+  if (!run) return { run: null, markets: [], verdicts: [], check }
 
   const [picks, models, verdictRows, exits, graded, held] = await Promise.all([
     supabase
@@ -135,7 +142,7 @@ export async function loadPicks(supabase: Supabase): Promise<{ run: Run | null; 
     fetchAll((from, to) =>
       supabase.from('pick_outcomes').select('pick_id, picks!inner(market, style)').order('pick_id').range(from, to),
     ) as unknown as Promise<{ pick_id: number; picks: { market: Market; style: Style } }[]>,
-    loadHeldCalls(supabase, run.id),
+    loadHeldCalls(supabase, run.id, check),
   ])
 
   const pickRows = must(picks) as {
@@ -274,5 +281,5 @@ export async function loadPicks(supabase: Supabase): Promise<{ run: Run | null; 
     }))
     .sort((a, b) => marketRank(a) - marketRank(b) || a.symbol.localeCompare(b.symbol))
 
-  return { run, markets, verdicts }
+  return { run, markets, verdicts, check }
 }

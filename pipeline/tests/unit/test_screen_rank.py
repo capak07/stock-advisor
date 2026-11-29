@@ -83,4 +83,5 @@ def test_the_switch_says_why_it_is_off():
 def test_the_reason_names_the_rank_rounded_up():
     assert avoid_reason(ScreenRank("AAA", 0.004, True, 3651, True)) == "model rank: bottom 1% of 3,651 US stocks"
     assert (rank_percent(0.05), rank_percent(0.0731), rank_percent(0.0001)) == (5, 8, 1)
+    assert (rank_percent(0.0), rank_percent(0.07), rank_percent(0.07 + 1e-9)) == (1, 7, 7)
     assert avoid_reason(ScreenRank("RY.TO", 0.05, True, 400, True)) == "model rank: bottom 5% of 400 TSX stocks"

@@ -65,9 +65,9 @@ def avoid_switch(check: AvoidCheck | None, forest: bool) -> tuple[bool, str | No
 
 
 def rank_percent(pct: float) -> int:
-    """The percentile as a whole percent, rounded up (7.31% is "bottom 8%"). Rounding first absorbs
-    float noise such as 0.07 * 100 == 7.000000000000001."""
-    return math.ceil(round(pct * 100, 9))
+    """The percentile as a whole percent, rounded up (7.31% is "bottom 8%"), never below 1. Rounding to
+    6 places first absorbs float noise such as 0.07 * 100 == 7.000000000000001."""
+    return max(1, math.ceil(round(pct * 100, 6)))
 
 
 def avoid_reason(rank: ScreenRank) -> str:

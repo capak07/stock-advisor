@@ -151,7 +151,9 @@ def test_the_weekly_job_skips_crypto_when_the_build_had_none(db, tmp_path):
 def test_the_weekly_job_checks_the_avoid_rule_and_stores_it(db, tmp_path, monkeypatch):
     monkeypatch.setattr("advisor.screen_rank.MARKETS", frozenset({Market.TSX}))
     write_market(tmp_path, Market.TSX, stocks=40)
-    block = weekly.run(tmp_path, [Market.TSX], db, NOW, FAST)["TSX"]["avoid_check"]
+    full = weekly.run(tmp_path, [Market.TSX], db, NOW, FAST)
+    block = full["TSX"]["avoid_check"]
+    assert weekly.exit_code(full) == 0  # on or off by the evidence, a check that ran and was stored is green
     assert {"enabled", "reason", "rel_21", "folds_21", "days", "seconds"} <= set(block)
     check = repo.latest_avoid_check(db, Market.TSX, NOW)
     assert (check.checked_at, check.enabled, check.reason) == (NOW, block["enabled"], block["reason"])
@@ -179,10 +181,12 @@ def test_a_failed_avoid_check_is_stored_off_and_training_carries_on(db, tmp_path
 
     monkeypatch.setattr("advisor.model.avoid_check.run_check", broken)
     write_market(tmp_path, Market.TSX, stocks=40)
-    report = weekly.run(tmp_path, [Market.TSX], db, NOW, FAST)["TSX"]
+    full = weekly.run(tmp_path, [Market.TSX], db, NOW, FAST)
+    report = full["TSX"]
     assert report["promoted"] is True
     assert (report["avoid_check"]["enabled"], report["avoid_check"]["reason"]) == (False, "the check failed: RuntimeError: no screener")
     assert repo.latest_avoid_check(db, Market.TSX, NOW).enabled is False
+    assert weekly.exit_code(full) == 1  # the job goes red: the check is what turns the rule on
 
 
 def test_a_market_without_the_flag_is_not_checked(db, tmp_path):
@@ -199,6 +203,8 @@ def test_a_failed_store_of_the_avoid_check_is_reported_and_the_training_result_s
 
     monkeypatch.setattr("advisor.store.repo.write_avoid_check", broken)
     write_market(tmp_path, Market.TSX, stocks=40)
-    report = weekly.run(tmp_path, [Market.TSX], db, NOW, FAST)["TSX"]
+    full = weekly.run(tmp_path, [Market.TSX], db, NOW, FAST)
+    report = full["TSX"]
     assert report["avoid_check"] == {"error": "RuntimeError: database gone"}
     assert report["promoted"] is True and repo.active_model(db, "stock_tsx").version == report["version"]
+    assert weekly.exit_code(full) == 1

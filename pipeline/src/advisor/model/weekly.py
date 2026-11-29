@@ -140,6 +140,9 @@ def config_for(conn: psycopg.Connection, market: Market | str) -> tuple[ModelCon
     return config, f"accepted configuration #{row.id} ({config.name})"
 
 
+CHECK_FAILED = "the check failed:"
+
+
 def _avoid_check(
     conn: psycopg.Connection, market: Market, now: datetime, data: MarketData, folds: Sequence[Fold],
     config: TrainConfig, garch: bool,
@@ -153,7 +156,7 @@ def _avoid_check(
     try:
         enabled, reason, stats = avoid_check.run_check(data, folds, config, garch)
     except Exception as e:  # the rule fails closed: off, with the reason
-        enabled, reason, stats = False, f"the check failed: {type(e).__name__}: {e}"[:MAX_REASON], {}
+        enabled, reason, stats = False, f"{CHECK_FAILED} {type(e).__name__}: {e}"[:MAX_REASON], {}
     try:
         repo.write_avoid_check(conn, market, now, enabled, reason, stats)
     except Exception as e:
@@ -269,8 +272,20 @@ def crypto_skipped(data_dir: Path) -> str | None:
     return None
 
 
+def _avoid_check_failed(market_report: Mapping) -> bool:
+    """The avoid check crashed or could not be stored. An off check decided by the evidence is not a failure."""
+    check = market_report.get("avoid_check")
+    if not isinstance(check, Mapping):
+        return False
+    return "error" in check or str(check.get("reason") or "").startswith(CHECK_FAILED)
+
+
 def exit_code(report: Mapping[str, Mapping]) -> int:
-    return 1 if any("error" in r for r in report.values()) else 0
+    """1 when a market failed to train, or its avoid check failed: the check alone turns US model Sells on.
+
+    The model is already saved and promoted by then; the red run is how the owner sees the failure.
+    """
+    return 1 if any("error" in r or _avoid_check_failed(r) for r in report.values()) else 0
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:

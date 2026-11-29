@@ -1,6 +1,12 @@
 from datetime import UTC, datetime
 
-from advisor.model.weekly import calibration_of, should_promote, usable_horizons, version_for
+from advisor.model.weekly import (
+    calibration_of,
+    exit_code,
+    should_promote,
+    usable_horizons,
+    version_for,
+)
 from advisor.models import Market, StoredModel
 
 NAN = float("nan")
@@ -58,3 +64,18 @@ def test_a_model_four_weeks_old_is_replaced_by_any_honest_one():
     assert should_promote({"mean_rank_ic": 0.01}, 3.0, old, later) == (True, "the active model is 28 days old (limit 28)")
     assert should_promote({"mean_rank_ic": 0.01}, 5.4, old, later)[0] is False  # still needs honest probabilities
     assert should_promote({"mean_rank_ic": float("nan")}, 3.0, old, later)[0] is False
+
+
+def test_the_job_fails_when_the_avoid_check_crashed_or_could_not_be_stored():
+    trained = {"version": "stock_us-1", "promoted": True}
+    crashed = {**trained, "avoid_check": {"enabled": False, "reason": "the check failed: RuntimeError: no screener"}}
+    unstored = {**trained, "avoid_check": {"error": "RuntimeError: database gone"}}
+    assert exit_code({"US": crashed, "TSX": trained}) == 1
+    assert exit_code({"US": unstored, "TSX": trained}) == 1
+
+
+def test_an_avoid_check_that_is_off_by_the_evidence_leaves_the_job_green():
+    off = {"enabled": False, "reason": "flagged stocks did -0.5% against the average over 21 sessions (needs -1.0% or lower)"}
+    on = {"enabled": True, "reason": "ok"}
+    assert exit_code({"US": {"promoted": True, "avoid_check": off}, "TSX": {"promoted": True}}) == 0
+    assert exit_code({"US": {"promoted": True, "avoid_check": on}, "crypto": {"skipped": "no crypto"}}) == 0

@@ -3,6 +3,7 @@
 Run as `python -m advisor.model.weekly --data DIR` after the training data is built. A model is
 stored every week; it only becomes the active one when its probabilities are honest and its
 ranking is no worse than the active model's. A market that fails is reported and the rest carry on.
+A market in `screen_rank.MARKETS` also has its avoid rule checked and stored every week.
 """
 
 import argparse
@@ -18,7 +19,9 @@ from typing import Any
 
 import psycopg
 
+from advisor import screen_rank
 from advisor.config import Settings
+from advisor.model import avoid_check
 from advisor.model.backtest import (
     MAX_CALIBRATION_PTS,
     gate,
@@ -27,8 +30,8 @@ from advisor.model.backtest import (
     simulate_picks,
 )
 from advisor.model.crypto import CRYPTO, CRYPTO_HORIZONS, load_crypto
-from advisor.model.dataset import load_market
-from advisor.model.train import TrainConfig, to_files
+from advisor.model.dataset import MarketData, load_market
+from advisor.model.train import Fold, TrainConfig, to_files
 from advisor.model.variants import BASELINE, ModelConfig, fit_variant, run_variant
 from advisor.models import Market, StoredModel
 from advisor.policy import DEFAULT_POLICY
@@ -44,6 +47,7 @@ TRAIN_ORDER = [Market.TSX, Market.US]
 REPORT = "model-report.json"
 TOP_FEATURES = 10
 MAX_MODEL_AGE = timedelta(days=28)  # after this, any honest model replaces the active one
+MAX_REASON = 200
 
 
 def version_for(market: Market, trained_at: datetime) -> str:
@@ -136,6 +140,30 @@ def config_for(conn: psycopg.Connection, market: Market | str) -> tuple[ModelCon
     return config, f"accepted configuration #{row.id} ({config.name})"
 
 
+def _avoid_check(
+    conn: psycopg.Connection, market: Market, now: datetime, data: MarketData, folds: Sequence[Fold],
+    config: TrainConfig, garch: bool,
+) -> dict:
+    """The weekly check of the avoid rule, stored whether or not the model was promoted (spec 2026-11-29).
+
+    It runs on the walk-forward's data and folds, so a garch model's volatility comes from its cache.
+    A check that fails is stored off; a store that fails is reported and the training result stands.
+    """
+    began = time.monotonic()
+    try:
+        enabled, reason, stats = avoid_check.run_check(data, folds, config, garch)
+    except Exception as e:  # the rule fails closed: off, with the reason
+        enabled, reason, stats = False, f"the check failed: {type(e).__name__}: {e}"[:MAX_REASON], {}
+    try:
+        repo.write_avoid_check(conn, market, now, enabled, reason, stats)
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+    return {
+        "enabled": enabled, "reason": reason, "rel_21": stats.get("rel_21"), "folds_21": stats.get("folds_21"),
+        "days": stats.get("days"), "seconds": round(time.monotonic() - began, 1),
+    }
+
+
 def _train_market(
     data_dir: Path, market: Market | str, conn: psycopg.Connection, now: datetime, config: TrainConfig
 ) -> dict:
@@ -193,13 +221,16 @@ def _train_market(
     if promoted:
         repo.activate_model(conn, kind, version)
     repo.prune_models(conn, kind)
-    return {
+    report = {
         "version": version, "promoted": promoted, "reason": reason, "picks_enabled": picks_enabled,
         "picks_reason": picks_reason, "calibration_pts": json_safe(calibration_pts),
         "mean_rank_ic": json_safe(mean_rank_ic), "seconds": seconds,
         "usable_horizons": list(usable), "funnel": metrics["backtest"]["funnel"],
         "config": model_config.name, "config_reason": config_reason,
     }
+    if market in screen_rank.MARKETS:
+        report["avoid_check"] = _avoid_check(conn, market, now, data, wf.folds, config, model_config.garch)
+    return report
 
 
 def run(

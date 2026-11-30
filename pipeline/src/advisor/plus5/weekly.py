@@ -2,7 +2,8 @@
 
 Run as `python -m advisor.plus5.weekly --data DIR` after the training data is built. It runs the walk-forward
 test, trains the chance and likely-high models on every row, and stores them with the test as one `plus5_models`
-row; the morning stage reads the newest. A failure is logged and exits 1; it never fails the training job.
+row, keeping the newest KEEP rows; the morning stage reads the newest. A failure is logged and exits 1; it never
+fails the training job.
 """
 
 import argparse
@@ -32,6 +33,8 @@ from advisor.store.db import connect
 
 log = logging.getLogger(__name__)
 
+KEEP = 4  # the newest model rows kept; the morning stage reads only the newest
+
 
 def run(conn: psycopg.Connection, data: Path, rounds: int = ROUNDS) -> dict:
     """Test, train and store one model row. Returns its row count, last data day and test."""
@@ -49,6 +52,7 @@ def run(conn: psycopg.Connection, data: Path, rounds: int = ROUNDS) -> dict:
     data_to = sessions[-1]
     repo.insert_plus5_model(conn, {"data_to": data_to, "settings": settings, "model": model,
                                    "high_model": high_model, "backtest": backtest})
+    repo.prune_plus5_models(conn, keep=KEEP)
     return {"rows": len(rows), "data_to": data_to.isoformat(), "backtest": backtest}
 
 

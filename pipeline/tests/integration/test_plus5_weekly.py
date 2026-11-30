@@ -50,6 +50,26 @@ def test_the_weekly_run_stores_a_model_and_its_test(db, tmp_path):
     assert lgb.Booster(model_str=row["high_model"]).num_feature() == 19
 
 
+def test_the_weekly_run_keeps_the_newest_4_models(db, tmp_path):
+    write_training_files(tmp_path)
+    for _ in range(5):
+        weekly.run(db, tmp_path, rounds=5)
+    ids = [r["id"] for r in db.execute("select id from plus5_models order by id").fetchall()]
+    assert len(ids) == 4
+    assert repo.latest_plus5_model(db)["id"] == max(ids)
+    assert db.execute("select count(*) as n from plus5_models where id < %s", (min(ids),)).fetchone()["n"] == 0
+
+
+def test_prune_plus5_models_keeps_the_newest_and_returns_how_many_went(db):
+    for k in range(3):
+        repo.insert_plus5_model(db, {"data_to": "2026-11-27", "settings": {"k": k}, "model": "m", "high_model": "h",
+                                     "backtest": {}})
+    newest = repo.latest_plus5_model(db)["id"]
+    assert repo.prune_plus5_models(db, keep=1) == 2
+    assert [r["id"] for r in db.execute("select id from plus5_models").fetchall()] == [newest]
+    assert repo.prune_plus5_models(db, keep=1) == 0
+
+
 def test_main_returns_1_and_stores_nothing_when_the_build_failed(db, tmp_path, monkeypatch):
     (tmp_path / "manifest.json").write_text(json.dumps({"failed": {"error": "boom"}}))
     monkeypatch.setattr(weekly, "connect", lambda url: nullcontext(db))  # main opens its own connection

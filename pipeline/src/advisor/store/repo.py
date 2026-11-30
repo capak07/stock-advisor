@@ -1419,6 +1419,15 @@ def latest_plus5_model(conn: psycopg.Connection) -> dict | None:
     return conn.execute("select * from plus5_models order by trained_at desc, id desc limit 1").fetchone()
 
 
+def prune_plus5_models(conn: psycopg.Connection, keep: int) -> int:
+    """Keep the newest `keep` +5% models (by trained_at, then id); delete the rest. Returns how many went."""
+    return conn.execute(
+        "delete from plus5_models where id not in ("
+        " select id from plus5_models order by trained_at desc, id desc limit %s)",
+        (keep,),
+    ).rowcount
+
+
 def plus5_listed(conn: psycopg.Connection, day: date) -> bool:
     """True once `day` has stored picks."""
     return conn.execute("select exists (select 1 from plus5_picks where day = %s) as ok", (day,)).fetchone()["ok"]

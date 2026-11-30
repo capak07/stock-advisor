@@ -1,4 +1,4 @@
-# Chance of +5%: a daily ranked list on the Day trade page — design
+# Chance of +5%: a daily ranked list on its own page — design
 
 **Status:** draft for the owner's approval, 2026-11-30.
 
@@ -114,8 +114,10 @@ what to trade. The app shows the list, the chances and an honest record, not adv
 - Row-level security and grants as the runner tables: the owner reads, the pipeline writes.
 - Rows older than 2 years are pruned, as Runners prunes.
 
-### Web (the Day trade page, its own section)
+### Web (its own page; the owner, 2026-11-30: not on the Runners or Day trade pages)
 
+- **A new page, "+5% Chance"** at `/chance`, in the navigation right after Runners (on a phone, under More, as
+  Runners is), with a `Target` icon from lucide-react.
 - **"Chance of +5% today":** the top 10 in rank order: symbol and name, chance (%), yesterday's close and move.
   Once a day is settled, each row shows "Reached +5%" or its close result, and the $100 result.
 - **Record:** for the top 3, top 5 and top 10, the hit count ("7 of 10 reached +5%") and the $100 total, before
@@ -143,7 +145,7 @@ Module and component names, how the section sits among the page's existing secti
 2. Results use the official open, because the data has no pre-market prices.
 3. `rev_splits_730` dropped from the tested features; the weekly test runs on the shipped feature set, so the
    numbers shown always match the model in use.
-4. Lives on the Day trade page, apart from Top Picks.
+4. Its own page, "+5% Chance" at /chance, after Runners in the menu (the owner asked for a page of its own).
 5. Results are settled the next morning, not live during the day.
 6. The first model comes from one hand-started training run; the page shows an empty state until then.
 7. The shipped model's own test is the baseline; a top-1 hit rate more than 5 points off the research stops the

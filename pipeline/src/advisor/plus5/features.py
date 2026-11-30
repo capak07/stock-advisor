@@ -1,7 +1,10 @@
 """The +5% model's features, universe and spread, shared by the weekly training job and the pre-open stage.
 
 Everything for bar D uses only bars dated D or earlier; bar counts are the stock's own bars. A window with too
-few bars gives NaN, LightGBM's missing value. The price band and `log_close` read `Series.raw_close` (the price
+few bars gives NaN, LightGBM's missing value, except `runner_days_20` and `up30_days_20`: they count the events in
+the bars there are, so a short window gives that count and the first bar gives 0. A value that cannot be computed
+(a zero price or volume) is NaN, never infinite, and a bar with any zero price leaves every 20-bar mean of the
+per-bar open ratios that holds it missing. The price band and `log_close` read `Series.raw_close` (the price
 as it traded); every other feature is a ratio of the adjusted columns, so training (raw_close rebuilt from later
 splits) and the live run (raw_close == close) compute the same values.
 """
@@ -39,6 +42,7 @@ def features(s: Series) -> dict[str, np.ndarray]:
         avg5 = v.rolling(5).mean().shift(1)
         runner = ((avg50 > 0) & (v >= 10 * avg50) & (r1 >= 0.30)).astype(float)
         up30 = (r1 >= 0.30).astype(float)
+        ok = (o > 0) & (h > 0) & (lo > 0) & (c > 0)  # a bar with a zero price is bad data: its terms are missing
 
         def before_20(x: pd.Series) -> pd.Series:
             """How many of the (up to) 20 bars before D count; 0 on the first bar."""
@@ -64,10 +68,10 @@ def features(s: Series) -> dict[str, np.ndarray]:
             "log_dollar_vol": _log_positive(np.asarray(s.close * s.volume, dtype=float)),
             "runner_days_20": before_20(runner),
             "up30_days_20": before_20(up30),
-            "touch5_20": mean_20((h >= TARGET * o).astype(float).where(o > 0)),
-            "up_open_20": mean_20(_ratio(h, o) - 1),
-            "down_open_20": mean_20(_ratio(lo, o) - 1),
-            "oc_20": mean_20(_ratio(c, o) - 1),
+            "touch5_20": mean_20((h >= TARGET * o).astype(float).where(ok)),
+            "up_open_20": mean_20((h / o - 1).where(ok)),
+            "down_open_20": mean_20((lo / o - 1).where(ok)),
+            "oc_20": mean_20((c / o - 1).where(ok)),
         }
     return {name: out[name].to_numpy(dtype=np.float32) for name in FEATURES}
 

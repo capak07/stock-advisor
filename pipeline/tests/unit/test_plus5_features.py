@@ -80,7 +80,8 @@ def test_a_zero_open_or_close_is_missing_never_infinite():
     f = features(s)
     assert not any(np.isinf(x).any() for x in f.values())
     for name in ("touch5_20", "up_open_20", "down_open_20", "oc_20"):
-        assert np.isnan(f[name][25:45]).all() and not np.isnan(f[name][24]), name
+        # every 20-bar window holding bar 25 or bar 27 (bars 25-46) is missing; bar 47's window holds neither
+        assert np.isnan(f[name][25:47]).all() and not np.isnan(f[name][[24, 47]]).any(), name
     assert np.isnan(f["ret_1"][28]) and np.isnan(f["ret_5"][32]) and np.isnan(f["gap_pct"][28])
 
 

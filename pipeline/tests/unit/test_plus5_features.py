@@ -91,3 +91,40 @@ def test_every_feature_is_float32_with_one_value_per_bar_and_nan_for_short_windo
     assert all(x.dtype == np.float32 and len(x) == 60 for x in f.values())
     for name, first in [("ret_20", 20), ("vol_x5", 5), ("dist_hi50", 49), ("volat_20", 20), ("oc_20", 19)]:
         assert np.isnan(f[name][first - 1]) and not np.isnan(f[name][first]), name
+
+
+def a_jumpy_cheap_series(n: int, seed: int) -> Series:
+    """A cheap random walk with a few +30% days on 15x the volume, so every feature (runner and +30% counts too)
+    takes varied values, and the universe test passes on some bars and fails on others."""
+    rng = np.random.default_rng(seed)
+    ret = rng.normal(0, 0.06, n)
+    ret[rng.integers(60, n, 6)] += 0.45
+    close = np.clip(2.0 * np.exp(np.cumsum(ret)), 0.3, 6.0)
+    prev = np.concatenate([[close[0]], close[:-1]])
+    opens = prev * np.exp(rng.normal(0, 0.03, n))
+    highs = np.maximum(opens, close) * (1 + np.abs(rng.normal(0, 0.05, n)))
+    lows = np.minimum(opens, close) * (1 - np.abs(rng.normal(0, 0.04, n)))
+    volumes = rng.uniform(2e5, 6e6, n)
+    volumes[np.flatnonzero(ret > 0.3)] *= 15
+    return series_of_bars(opens=opens, highs=highs, lows=lows, closes=close, volumes=np.round(volumes))
+
+
+def prefix(s: Series, k: int) -> Series:
+    return Series(days=s.days[:k], open=s.open[:k], high=s.high[:k], low=s.low[:k], close=s.close[:k],
+                  volume=s.volume[:k], raw_close=s.raw_close[:k])
+
+
+def test_no_value_for_bar_d_reads_a_later_bar():
+    """The look-ahead guard: every feature, spread and universe test on bar k-1 is the same computed from the
+    bars through k-1 only (the live stage's view of D) as from the whole series (the training rows' view)."""
+    s = a_jumpy_cheap_series(300, seed=11)
+    full_f, full_spread, full_universe = features(s), spreads(s), in_universe(s)
+    assert (full_f["runner_days_20"] > 0).any() and (full_f["up30_days_20"] > 0).any()
+    assert full_universe.any() and not full_universe.all()
+    for k in [1, 2, 5, 20, 21, 50, 51, *range(75, 301, 25)]:
+        cut = prefix(s, k)
+        f = features(cut)
+        for name in FEATURES:
+            np.testing.assert_array_equal(f[name][-1], full_f[name][k - 1], err_msg=f"{name} at bar {k - 1}")
+        assert spreads(cut)[-1] == full_spread[k - 1], k
+        assert in_universe(cut)[-1] == full_universe[k - 1], k

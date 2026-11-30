@@ -170,6 +170,15 @@ def test_the_runners_and_plus5_stages_share_one_split_source(db, tmp_path, monke
     assert callable(seen["plus5"]) and seen["plus5"] is seen["runners"]
 
 
+def test_a_pre_close_run_has_no_plus5_stage(db, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("the +5% stage runs before the open only")
+
+    monkeypatch.setattr(run, "plus5_stage", boom)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
+    assert "plus5" not in outcome.summary and "plus5_error" not in outcome.summary
+
+
 def test_only_the_pre_open_run_looks_for_runners(db, tmp_path):
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
     assert "runners" not in outcome.summary and "runners_error" not in outcome.summary

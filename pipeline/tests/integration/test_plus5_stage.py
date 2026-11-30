@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 
 from advisor.models import DailyBar
-from advisor.plus5.features import FEATURES
+from advisor.plus5.features import FEATURES, features
 from advisor.plus5.live import plus5_stage
+from advisor.runners.rule import series_of
 from advisor.store import repo
 from fakes import info
 
@@ -317,6 +318,34 @@ def test_no_split_check_runs_when_nothing_is_listed(db):
     plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
     got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1, splits=splits)
     assert got["listed"] == 0 and "splits_error" not in got  # already listed this morning
+
+
+def test_the_stored_models_feature_order_is_the_scoring_order(db):
+    # ret_1 and vol_x50 swap places; the model reads column 3, ret_1 in the stored order. Under FEATURES order
+    # column 3 is vol_x50, 1.0 for every stock here, so scoring in the wrong order would rank by symbol alone.
+    order = list(FEATURES)
+    order[0], order[3] = order[3], order[0]
+    rng = np.random.default_rng(5)
+    x = rng.normal(0, 0.2, size=(600, len(order))).astype(np.float32)
+    params = {"num_leaves": 4, "min_data_in_leaf": 20, "verbose": -1, "seed": 1}
+    chance = lgb.train({**params, "objective": "binary"}, lgb.Dataset(x, label=(x[:, 3] > 0).astype(int)), 20)
+    high = lgb.train({**params, "objective": "regression"}, lgb.Dataset(x, label=x[:, 3] * 10), 5)
+    repo.insert_plus5_model(db, {"data_to": D, "settings": {"features": order}, "model": chance.model_to_string(),
+                                 "high_model": high.model_to_string(), "backtest": {}})
+    bars = {f"S{k}": cheap_bars(f"S{k}", last_change=(k - 2) / 10) for k in range(5)}  # S4 gains most
+    plus5_stage(db, bars, infos(bars), NOW)
+
+    def expected(names):
+        x = np.array([[features(series_of(b))[n][-1] for n in names] for b in bars.values()], dtype=np.float32)
+        p = chance.predict(x)
+        return sorted(bars, key=lambda s: (-p[list(bars).index(s)], s)), dict(zip(bars, p, strict=True))
+
+    right, right_p = expected(order)
+    wrong, _ = expected(FEATURES)
+    assert right != wrong  # the test can tell the two orders apart
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == right
+    assert {r["symbol"]: float(r["chance"]) for r in rows} == pytest.approx(right_p)
 
 
 def test_old_lists_are_pruned(db):

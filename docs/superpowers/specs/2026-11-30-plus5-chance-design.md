@@ -25,6 +25,9 @@ what to trade. The app shows the list, the chances and an honest record, not adv
 - A running record on the page: for the top 3, top 5 and top 10, how many hit +5% and the $100 total, before
   costs and after the estimated spread, next to what the weekly test of the same model found.
 - Retrain weekly on the newest training data, so the chances stay current.
+- Beside each chance, a **likely high** (added by the owner, 2026-11-30): the model's middle estimate of how far
+  above the open the stock's high gets that day, so the owner can pick a sell level (for example +7% when the
+  likely high is +10%). The record shows how often the high really reached it.
 
 ## Non-goals and anti-goals
 
@@ -68,6 +71,10 @@ what to trade. The app shows the list, the chances and an honest record, not adv
   suspected unrecorded split on it (`rule.split_days`).
 - **LightGBM:** binary, num_leaves 31, learning_rate 0.05, 300 rounds, min_data_in_leaf 200,
   feature_fraction 0.8, no bagging, seed 19, deterministic.
+- **Likely high:** a second LightGBM model on the same rows and features, objective `quantile` with alpha 0.5
+  (the median), target the next session's (high / open - 1) x 100, otherwise the same settings. Its prediction,
+  floored at 0, is the likely high in percent. It is new (the research did not test it), so the weekly test
+  reports how often the real high reached it; a well-made median lands near 50%.
 - The research code (`pipeline/.cache/diag/day5_model.py`, `picks_model.py`, local only) is the reference. The
   shipped feature set's own walk-forward is the new baseline; as a sanity check, its top-1 share that reached +5%
   should land within 5 points of the research's (70.5% older, 74.7% newer). Further off than that: stop and
@@ -87,7 +94,8 @@ what to trade. The app shows the list, the chances and an honest record, not adv
   feature set.
 - Stores one row in a new table: the model as text, when trained, the data's last day, the settings, and the
   walk-forward record for the top 1, 3, 5 and 10 a day: picks, share that reached +5%, average result before
-  costs, average after the estimated spread (Corwin-Schultz, as `runners/cost.py`), and the misses' average close.
+  costs, average after the estimated spread (Corwin-Schultz, as `runners/cost.py`), the misses' average close,
+  the average likely high, and the share whose real high reached its likely high. Both models are stored.
   The newest row is the one used.
 - The same code runs as a command (`python -m advisor.plus5.weekly --data DIR`), so the first model row comes
   from one hand-started run of the training workflow; until then the page shows an empty state ("The first list
@@ -97,7 +105,8 @@ what to trade. The app shows the list, the chances and an honest record, not adv
 
 - D = the last US session before the run's date. From the bars already fetched (bars dated D or earlier only),
   compute the features for the universe on D and score them with the newest model.
-- Store the top 10 for today: rank, symbol, name, chance, D's close, D's change, the estimated spread. `day` is
+- Store the top 10 for today: rank, symbol, name, chance, likely high, D's close, D's change, the estimated
+  spread. The ranking stays by the chance of +5%. `day` is
   the session the list is for (the run's New York date); a run on a date that is not a US session lists nothing.
   A second run the same morning keeps the first list (insert, nothing on conflict), so a list once seen never
   changes; settling still runs.
@@ -108,9 +117,10 @@ what to trade. The app shows the list, the chances and an honest record, not adv
 
 ### Database (migration 0020)
 
-- `plus5_models`: id, trained_at, data_to, settings jsonb, model text, backtest jsonb.
-- `plus5_picks`: id, day, rank (1-10), symbol, name, chance, prev_close, prev_change, spread_pct, open, high,
-  close, status (open | hit | miss | no_price), result_pct, created_at; unique (day, symbol).
+- `plus5_models`: id, trained_at, data_to, settings jsonb, model text, high_model text, backtest jsonb.
+- `plus5_picks`: id, day, rank (1-10), symbol, name, chance, high_mid_pct (the likely high, percent), prev_close,
+  prev_change, spread_pct, open, high, close, status (open | hit | miss | no_price), result_pct, created_at;
+  unique (day, symbol).
 - Row-level security and grants as the runner tables: the owner reads, the pipeline writes.
 - Rows older than 2 years are pruned, as Runners prunes.
 
@@ -118,11 +128,14 @@ what to trade. The app shows the list, the chances and an honest record, not adv
 
 - **A new page, "+5% Chance"** at `/chance`, in the navigation right after Runners (on a phone, under More, as
   Runners is), with a `Target` icon from lucide-react.
-- **"Chance of +5% today":** the top 10 in rank order: symbol and name, chance (%), yesterday's close and move.
-  Once a day is settled, each row shows "Reached +5%" or its close result, and the $100 result.
+- **"Chance of +5% today":** the top 10 in rank order: symbol and name, chance (%), likely high ("Likely high
+  +9.2%"), yesterday's close and move. Once a day is settled, each row shows "Reached +5%" or its close result,
+  the $100 result, and whether the high reached the likely high. A note under the list: "Likely high is the
+  model's middle estimate of the day's high above the open: in testing, about half went higher and half did not."
 - **Record:** for the top 3, top 5 and top 10, the hit count ("7 of 10 reached +5%") and the $100 total, before
   costs and after the estimated spread, since the first list. Groups use the rank stored when the stock was
-  listed; only settled rows (hit or miss) count, so open and "no price" rows are left out. Beside it, one line
+  listed; only settled rows (hit or miss) count, so open and "no price" rows are left out. Each group also shows
+  how many reached their likely high ("5 of 10 reached the likely high"). Beside it, one line
   from the newest weekly test: "In testing since 2021 on stocks still listed today, the top 3 reached +5% on N% of
   picks; average after costs X% a pick" (the build has no delisted stocks, which flatters cheap stocks).
 - **The fixed line under the title:** "Ranked by the model's chance of reaching +5% above the open. Results assume

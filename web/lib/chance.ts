@@ -1,3 +1,5 @@
+import { longDay } from './dates'
+import { nyTime } from './daytrade'
 import { fmtPct } from './format'
 
 export type ChanceStatus = 'open' | 'hit' | 'miss' | 'no_price'
@@ -97,4 +99,33 @@ export function testLine(model: ChanceModel): string {
     `In testing since ${model.from.slice(0, 4)} on stocks still listed today, the top 3 reached +5% on ` +
     `${Math.round(reached * 100)}% of picks; average after costs ${fmtPct(avgNetPct)} a pick`
   )
+}
+
+/** "Model trained Nov 29, 2026, on data to Nov 27, 2026." (the training day on New York's clock) */
+export const modelLine = (model: ChanceModel): string =>
+  `Model trained ${longDay(nyTime(model.trainedAt).day)}, on data to ${longDay(model.dataTo)}.`
+
+/**
+ * The latest pre-open run's +5% stage: its New York day, its error (`plus5_error`) and why it listed nothing
+ * (`plus5.skipped`). Null before the first.
+ */
+export type ChanceCheck = { day: string; error: string | null; skipped: string | null } | null
+
+/** "Monday, Nov 30" */
+const listDay = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
+
+/**
+ * What the page says when the newest list is not `today`'s (New York): this morning's stage failed, or it was
+ * skipped and why, or else the list is not stored yet and which day the newest is from. Null when the newest
+ * list is today's, or when there is no list and nothing went wrong this morning (the page says "No list yet.").
+ * A failure or skip on an earlier morning reads as this morning's not stored yet.
+ */
+export function chanceNotice(newestDay: string | null, today: string, check: ChanceCheck): { failed: boolean; text: string } | null {
+  if (newestDay === today) return null
+  const thisMorning = check !== null && check.day === today ? check : null
+  if (thisMorning?.error) return { failed: true, text: `This morning's +5% check failed: ${thisMorning.error}` }
+  if (thisMorning?.skipped) return { failed: false, text: `This morning's list was skipped: ${thisMorning.skipped}` }
+  if (newestDay === null) return null
+  return { failed: false, text: `This morning's list isn't stored yet. The newest list is from ${listDay(newestDay)}.` }
 }

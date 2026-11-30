@@ -1,4 +1,4 @@
-import { testLine, type ChanceModel, type ChanceTally } from '@/lib/chance'
+import { modelLine, testLine, type ChanceModel, type ChanceTally } from '@/lib/chance'
 import { fmtMoney } from '@/lib/format'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
@@ -23,7 +23,7 @@ function Group({ t }: { t: ChanceTally }) {
 /**
  * The record of the settled picks by the rank stored at listing (top 3, 5 and 10): how many reached +5%
  * and their likely high, and the US$100-a-pick totals before and after the estimated spread; then the
- * newest weekly test's line when a model exists. Paper: nothing is ordered.
+ * newest weekly test's line and the model's age (trained on, data to) when a model exists. Paper: nothing is ordered.
  */
 export function ChanceRecord({ records, model }: { records: ChanceTally[]; model: ChanceModel | null }) {
   const line = model ? testLine(model) : ''
@@ -41,6 +41,11 @@ export function ChanceRecord({ records, model }: { records: ChanceTally[]; model
       {line && (
         <p className="sub" style={{ margin: '12px 0 0' }} data-testid="chance-test-line">
           {line}
+        </p>
+      )}
+      {model && (
+        <p className="sub" style={{ margin: line ? '4px 0 0' : '12px 0 0' }} data-testid="chance-model-line">
+          {modelLine(model)}
         </p>
       )}
     </section>

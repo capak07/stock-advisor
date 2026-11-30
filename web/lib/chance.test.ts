@@ -3,6 +3,8 @@ import {
   CHANCE_LINE,
   EMPTY_LINE,
   LIKELY_HIGH_NOTE,
+  chanceNotice,
+  modelLine,
   recordOf,
   reachedLikelyHigh,
   testLine,
@@ -98,6 +100,61 @@ describe('testLine', () => {
   it('gives no line when the top 3 reached or avgNetPct is null', () => {
     expect(testLine(model({ reached: null }))).toBe('')
     expect(testLine(model({ avgNetPct: null }))).toBe('')
+  })
+})
+
+describe('chanceNotice', () => {
+  const TODAY = '2026-12-01' // a Tuesday in New York
+  const ran = (over: { day?: string; error?: string | null; skipped?: string | null } = {}) => ({
+    day: TODAY,
+    error: null,
+    skipped: null,
+    ...over,
+  })
+
+  it("says nothing when the newest list is today's", () => {
+    expect(chanceNotice(TODAY, TODAY, ran())).toBeNull()
+    expect(chanceNotice(TODAY, TODAY, null)).toBeNull()
+  })
+  it("names the newest list's day when this morning's is not stored", () => {
+    const text = "This morning's list isn't stored yet. The newest list is from Monday, Nov 30."
+    expect(chanceNotice('2026-11-30', TODAY, ran({ day: '2026-11-30' }))).toEqual({ failed: false, text })
+    expect(chanceNotice('2026-11-30', TODAY, null)).toEqual({ failed: false, text })
+    expect(chanceNotice('2026-11-30', TODAY, ran())).toEqual({ failed: false, text }) // ran, listed nothing
+  })
+  it("says this morning's check failed, with its error, instead", () => {
+    expect(chanceNotice('2026-11-30', TODAY, ran({ error: 'RuntimeError: boom' }))).toEqual({
+      failed: true,
+      text: "This morning's +5% check failed: RuntimeError: boom",
+    })
+    expect(chanceNotice(null, TODAY, ran({ error: 'skipped: the universe did not load' }))?.text).toBe(
+      "This morning's +5% check failed: skipped: the universe did not load",
+    )
+  })
+  it("says this morning's list was skipped, with the reason", () => {
+    expect(chanceNotice('2026-11-30', TODAY, ran({ skipped: 'only 7 of 10 stocks priced for 2026-11-30' }))).toEqual({
+      failed: false,
+      text: "This morning's list was skipped: only 7 of 10 stocks priced for 2026-11-30",
+    })
+  })
+  it("reads an earlier morning's failure or skip as not run yet", () => {
+    const earlier = ran({ day: '2026-11-30', error: 'RuntimeError: boom', skipped: 'no model yet' })
+    expect(chanceNotice('2026-11-27', TODAY, earlier)?.text).toBe(
+      "This morning's list isn't stored yet. The newest list is from Friday, Nov 27.",
+    )
+  })
+  it('says nothing without any list and nothing wrong this morning (the page says "No list yet.")', () => {
+    expect(chanceNotice(null, TODAY, ran())).toBeNull()
+    expect(chanceNotice(null, TODAY, null)).toBeNull()
+  })
+})
+
+describe('modelLine', () => {
+  it("gives the model's training day in New York and its last data day", () => {
+    expect(modelLine(model())).toBe('Model trained Nov 29, 2026, on data to Nov 27, 2026.')
+    expect(modelLine({ ...model(), trainedAt: '2026-11-30T03:00:00Z' })).toBe(
+      'Model trained Nov 29, 2026, on data to Nov 27, 2026.', // 10 p.m. on the 29th in New York
+    )
   })
 })
 

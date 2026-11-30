@@ -1,5 +1,5 @@
 import 'server-only'
-import type { ChanceModel, ChancePick, ChanceStatus, ChanceTest } from '../chance'
+import type { ChanceCheck, ChanceModel, ChancePick, ChanceStatus, ChanceTest } from '../chance'
 import type { Supabase } from '../supabase/server'
 import { fetchAll, must } from './fetch'
 
@@ -17,6 +17,8 @@ export interface ChanceData {
   settled: ChancePick[]
   /** The newest weekly test; null before the first training run. */
   model: ChanceModel | null
+  /** The latest pre-open run's +5% stage: its New York day, its error and its skip reason. Null before the first. */
+  lastCheck: ChanceCheck
 }
 
 const num = (value: unknown): number | null => {
@@ -103,11 +105,12 @@ const toModel = (m: ModelDb): ChanceModel => ({
 })
 
 /**
- * The +5% Chance page: the newest days' lists, the settled record and the newest weekly test. The
+ * The +5% Chance page: the newest days' lists, the settled record, the newest weekly test and the latest
+ * pre-open run's +5% stage (read as the Runners loader reads its check). The
  * model columns (`model`, `high_model`) are large text and are never selected.
  */
 export async function loadChance(supabase: Supabase): Promise<ChanceData> {
-  const [listRows, settledRows, modelRows] = await Promise.all([
+  const [listRows, settledRows, modelRows, checkRows] = await Promise.all([
     supabase
       .from('plus5_picks')
       .select(PICK_COLUMNS)
@@ -129,6 +132,13 @@ export async function loadChance(supabase: Supabase): Promise<ChanceData> {
       .order('trained_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(1),
+    supabase
+      .from('runs')
+      .select('et_date, plus5_error:summary->>plus5_error, plus5_skipped:summary->plus5->>skipped')
+      .eq('kind', 'pre_open')
+      .or('summary->plus5.not.is.null,summary->plus5_error.not.is.null')
+      .order('id', { ascending: false })
+      .limit(1),
   ])
   const lists: ChanceData['lists'] = []
   for (const row of must(listRows) as PickDb[]) {
@@ -137,9 +147,11 @@ export async function loadChance(supabase: Supabase): Promise<ChanceData> {
     else if (lists.length < LIST_DAYS) lists.push({ day: row.day, picks: [toPick(row)] })
   }
   const model = (must(modelRows) as ModelDb[])[0]
+  const check = (must(checkRows) as { et_date: string; plus5_error: string | null; plus5_skipped: string | null }[])[0]
   return {
     lists,
     settled: (settledRows as PickDb[]).slice(0, SETTLED_ROWS).map(toPick),
     model: model ? toModel(model) : null,
+    lastCheck: check ? { day: check.et_date, error: check.plus5_error ?? null, skipped: check.plus5_skipped ?? null } : null,
   }
 }

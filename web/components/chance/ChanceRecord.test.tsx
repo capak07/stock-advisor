@@ -60,6 +60,7 @@ describe('ChanceRecord', () => {
     expect(html).toContain('1 of 3 reached the likely high')
     expect(html).toContain('−US$5.50')
     expect(html).toContain('In testing since 2021 on stocks still listed today')
+    expect(html).toContain('Model trained Nov 29, 2026, on data to Nov 27, 2026.')
   })
 
   it('shows the $100 totals before and after costs for every group', () => {
@@ -77,6 +78,7 @@ describe('ChanceRecord', () => {
 
   it('leaves the test line out without a model or without test numbers', () => {
     expect(renderToStaticMarkup(<ChanceRecord records={[tally()]} model={null} />)).not.toContain('In testing')
+    expect(renderToStaticMarkup(<ChanceRecord records={[tally()]} model={null} />)).not.toContain('Model trained')
     const blank: ChanceModel = { ...model, top: { ...model.top, '3': test({ reached: null, avgNetPct: null }) } }
     expect(renderToStaticMarkup(<ChanceRecord records={[tally()]} model={blank} />)).not.toContain('In testing')
   })

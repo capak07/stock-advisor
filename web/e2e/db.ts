@@ -1,6 +1,7 @@
 import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
+import type { ChancePick } from '../lib/chance'
 import type { Backtest, BacktestReport, Runner } from '../lib/runners'
 import { localStack } from './stack'
 
@@ -16,7 +17,7 @@ export async function resetData() {
   // runs cascades to source_health, features_live, predictions, picks, verdicts and screen ranks; models to model_files
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
-            avoid_checks, runner_signals, runner_backtests, runner_rules
+            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -620,5 +621,66 @@ export async function seedRunnerBacktest(over: Partial<Backtest> = {}) {
     rule_version: b.ruleVersion,
     frozen: b.frozen === null ? null : sql.json(b.frozen as unknown as JSONValue),
     pick: sql.json(b.pick as unknown as JSONValue),
+  })}`
+}
+
+/** One group of a +5% weekly test, as the pipeline stores it (snake case; fractions and percents). */
+const PLUS5_TEST = { picks: 1200, reached: 0.62, avg_gross_pct: 0.8, avg_net_pct: -0.4, miss_avg_pct: -6.1, avg_mid_pct: 8.4, reached_mid: 0.5 }
+
+/** A trained +5% model with its weekly test. Defaults: trained an hour ago on data to 3 days ago, tested since 2021. */
+export async function seedPlus5Model(over: { trainedAt?: string; dataTo?: string; backtest?: JSONValue } = {}) {
+  const backtest = over.backtest ?? {
+    from: '2021-01-04',
+    top: { '1': PLUS5_TEST, '3': PLUS5_TEST, '5': PLUS5_TEST, '10': PLUS5_TEST },
+  }
+  await sql`insert into plus5_models ${sql({
+    trained_at: over.trainedAt ?? new Date(Date.now() - 3_600_000).toISOString(),
+    data_to: over.dataTo ?? daysAgo(3),
+    settings: sql.json({ rounds: 300 }),
+    model: 'model',
+    high_model: 'high model',
+    backtest: sql.json(backtest),
+  })}`
+}
+
+/** One `plus5_picks` row. Defaults: AKAN, ranked 1st today with a 71% chance and a likely high of +9.2%, not settled
+ * (previous close US$1.36, +15.3%; spread 2.1%). A hit or miss gets an open of 2.00 and a high that reached +5%
+ * (and the likely high) on a hit, unless given. */
+export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
+  const status = over.status ?? 'open'
+  const settled = status === 'hit' || status === 'miss'
+  const p: ChancePick = {
+    id: 0,
+    day: today(),
+    rank: 1,
+    symbol: 'AKAN',
+    name: 'Akanda Corp.',
+    chance: 0.71,
+    highMidPct: 9.2,
+    prevClose: 1.36,
+    prevChange: 0.153,
+    spreadPct: 2.1,
+    open: settled ? 2 : null,
+    high: settled ? (status === 'hit' ? 2.2 : 2.06) : null,
+    close: settled ? (status === 'hit' ? 2.1 : 1.9) : null,
+    status,
+    resultPct: settled ? (status === 'hit' ? 5 : -5) : null,
+    ...over,
+  }
+  await sql`insert into plus5_picks ${sql({
+    day: p.day,
+    rank: p.rank,
+    symbol: p.symbol,
+    name: p.name,
+    chance: p.chance,
+    high_mid_pct: p.highMidPct,
+    prev_close: p.prevClose,
+    prev_change: p.prevChange,
+    spread_pct: p.spreadPct,
+    open: p.open,
+    high: p.high,
+    close: p.close,
+    status: p.status,
+    result_pct: p.resultPct,
   })}`
 }

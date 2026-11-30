@@ -117,6 +117,7 @@ def test_successful_run_is_published_with_a_per_market_summary(db, tmp_path):
         "runners": {
             "signals": 0, "split_suspect": 0, "entered": 0, "closed": 0, "open": 0, "unchecked": 0, "split_wait": 0,
         },
+        "plus5": {"skipped": "no model yet"},
     }
     assert outcome.summary["runners"]["signals"] == 0
     # The benchmarks and sector ETFs are priced with the holdings, then one call covers both markets.
@@ -140,6 +141,17 @@ def test_a_runners_failure_is_recorded_and_the_run_still_succeeds(db, tmp_path, 
     assert outcome.status is RunStatus.SUCCESS and "runners" not in outcome.summary
 
 
+def test_a_failing_plus5_stage_is_named_in_the_summary_and_the_run_carries_on(db, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom " + "x" * 300)
+
+    monkeypatch.setattr(run, "plus5_stage", boom)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert outcome.summary["plus5_error"] == f"RuntimeError: boom {'x' * 300}"[:200]
+    assert outcome.status is RunStatus.SUCCESS and "plus5" not in outcome.summary
+    assert "runners" in outcome.summary  # the stages fail alone
+
+
 def test_only_the_pre_open_run_looks_for_runners(db, tmp_path):
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
     assert "runners" not in outcome.summary and "runners_error" not in outcome.summary
@@ -149,6 +161,7 @@ def test_a_pre_open_run_without_its_universe_says_the_runners_check_was_skipped(
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe={Market.US: 3, Market.TSX: 300})
     assert outcome.summary["runners_error"] == "skipped: the universe did not load"
     assert "runners" not in outcome.summary
+    assert outcome.summary["plus5_error"] == "skipped: the universe did not load" and "plus5" not in outcome.summary
 
 
 def test_holdings_of_both_markets_are_priced_first_and_get_features(db, tmp_path):

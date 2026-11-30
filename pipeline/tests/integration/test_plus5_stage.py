@@ -1,0 +1,220 @@
+from datetime import UTC, date, datetime, timedelta
+
+import lightgbm as lgb
+import numpy as np
+import pytest
+
+from advisor.models import DailyBar
+from advisor.plus5.features import FEATURES
+from advisor.plus5.live import plus5_stage
+from advisor.store import repo
+from fakes import info
+
+NOW = datetime(2026, 12, 1, 13, 20, tzinfo=UTC)  # Tuesday 8:20 a.m. in New York: D is Mon 2026-11-30
+D = date(2026, 11, 30)
+TODAY = date(2026, 12, 1)
+# The biggest one-day gain ranks first; a fall scores 0, since a stored chance is between 0 and 1.
+BY_RET_1 = lambda x: np.clip(x[:, FEATURES.index("ret_1")], 0, 1)  # noqa: E731
+
+
+def cheap_bars(symbol: str = "X", last_day: date = D, n: int = 60, price: float = 2.0,
+               volume: float = 1_000_000.0, last_change: float = 0.0) -> list[DailyBar]:
+    """n weekdays ending `last_day` at `price` on `volume` shares; the last close moves by `last_change`."""
+    days = []
+    day = last_day
+    while len(days) < n:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= timedelta(days=1)
+    days.reverse()
+    bars = [DailyBar(symbol=symbol, day=d, open=price, high=price * 1.02, low=price * 0.98, close=price,
+                     volume=volume, source="yfinance") for d in days]
+    close = price * (1 + last_change)
+    last = bars[-1]
+    bars[-1] = DailyBar(symbol=symbol, day=last.day, open=price, high=max(price, close) * 1.02,
+                        low=min(price, close) * 0.98, close=close, volume=volume, source="yfinance")
+    return bars
+
+
+def infos(bars) -> list:
+    return [info(symbol) for symbol in bars]
+
+
+def with_bar(bars: list[DailyBar], day: date, open: float, high: float, low: float, close: float) -> list[DailyBar]:
+    return [*bars, DailyBar(symbol=bars[-1].symbol, day=day, open=open, high=high, low=low, close=close,
+                            volume=1_000_000.0, source="yfinance")]
+
+
+def picks(db, day: date = TODAY) -> list[dict]:
+    return db.execute("select * from plus5_picks where day = %s order by rank", (day,)).fetchall()
+
+
+def test_the_top_ten_are_stored_for_today_in_chance_order(db):
+    bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_day=D, last_change=k / 100) for k in range(12)}
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert got == {"scored": 12, "listed": 10, "settled": 0, "no_price": 0}
+    rows = db.execute("select rank, symbol from plus5_picks where day = '2026-12-01' order by rank").fetchall()
+    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(11, 1, -1)]
+    assert [r["rank"] for r in rows] == list(range(1, 11))
+    top = picks(db)[0]
+    assert (top["name"], top["status"], float(top["high_mid_pct"])) == (info("S11").name, "open", 0.0)
+    assert float(top["chance"]) == pytest.approx(0.11, abs=1e-6)
+    assert float(top["prev_close"]) == pytest.approx(2.22)
+    assert float(top["prev_change"]) == pytest.approx(0.11)
+    assert float(top["spread_pct"]) > 0
+
+
+def test_ties_rank_by_symbol(db):
+    bars = {s: cheap_bars(s) for s in ("CCC", "AAA", "BBB")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert [r["symbol"] for r in picks(db)] == ["AAA", "BBB", "CCC"]
+
+
+def test_running_the_same_morning_twice_keeps_the_first_list(db):
+    bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_change=k / 100) for k in range(12)}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    before = picks(db)
+    reversed_order = lambda x: 1 - BY_RET_1(x)  # noqa: E731 - a second run that would rank them the other way
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=reversed_order)
+    assert got["listed"] == 0
+    assert picks(db) == before
+
+
+def test_fewer_than_ten_candidates_lists_them_all(db):
+    bars = {f"S{k}": cheap_bars(f"S{k}", last_change=k / 100) for k in range(4)}
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert (got["scored"], got["listed"]) == (4, 4)
+    assert [(r["rank"], r["symbol"]) for r in picks(db)] == [(1, "S3"), (2, "S2"), (3, "S1"), (4, "S0")]
+
+
+def test_a_stock_without_a_bar_on_d_is_not_listed(db):
+    bars = {"LIVE": cheap_bars("LIVE"), "STALE": cheap_bars("STALE", last_day=date(2026, 11, 27), last_change=0.5)}
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert (got["scored"], got["listed"]) == (1, 1)
+    assert [r["symbol"] for r in picks(db)] == ["LIVE"]
+
+
+def test_a_bar_dated_today_is_not_read(db):
+    early = with_bar(cheap_bars("EARLY"), TODAY, 2.0, 3.0, 2.0, 3.0)  # today's bar, in the run before the open
+    got = plus5_stage(db, {"EARLY": early}, [info("EARLY")], NOW, scorer=BY_RET_1)
+    assert got["listed"] == 1
+    [row] = picks(db)
+    assert float(row["prev_close"]) == 2.0 and float(row["chance"]) == 0.0  # D's bar, not today's
+
+
+def test_a_stock_outside_the_price_band_or_under_a_million_traded_is_not_listed(db):
+    bars = {
+        "OK": cheap_bars("OK"),
+        "DEAR": cheap_bars("DEAR", price=5.5),
+        "PENNY": cheap_bars("PENNY", price=0.4, volume=5_000_000.0),
+        "THIN": cheap_bars("THIN", volume=400_000.0),  # $800,000 traded on D
+    }
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert (got["scored"], got["listed"]) == (1, 1)
+    assert [r["symbol"] for r in picks(db)] == ["OK"]
+
+
+def test_a_symbol_outside_the_universe_is_not_listed(db):
+    bars = {"IN": cheap_bars("IN"), "OUT": cheap_bars("OUT", last_change=0.5)}
+    got = plus5_stage(db, bars, [info("IN")], NOW, scorer=BY_RET_1)
+    assert got["scored"] == 1 and [r["symbol"] for r in picks(db)] == ["IN"]
+
+
+def test_a_young_stock_with_missing_features_still_scores(db):
+    bars = {"YOUNG": cheap_bars("YOUNG", n=25, last_change=0.1)}
+    seen = []
+
+    def scorer(x):
+        seen.append(x)
+        return BY_RET_1(x)
+
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=scorer)
+    assert (got["scored"], got["listed"]) == (1, 1)
+    assert np.isnan(seen[0][0, FEATURES.index("dist_hi50")])  # 25 bars: the 50-bar features are missing
+    assert [r["symbol"] for r in picks(db)] == ["YOUNG"]
+
+
+def test_the_next_morning_settles_a_hit_and_a_miss(db):
+    bars = {"HIT": cheap_bars("HIT", last_change=0.02), "MISS": cheap_bars("MISS", last_change=0.01)}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    after = {
+        "HIT": with_bar(bars["HIT"], TODAY, 2.00, 2.10, 1.95, 2.02),
+        "MISS": with_bar(bars["MISS"], TODAY, 2.00, 2.05, 1.75, 1.80),
+    }
+    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=1), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (2, 0)
+    hit, miss = picks(db)
+    assert (hit["symbol"], hit["status"], float(hit["result_pct"])) == ("HIT", "hit", 5.0)
+    assert (float(hit["open"]), float(hit["high"]), float(hit["close"])) == (2.00, 2.10, 2.02)
+    assert (miss["symbol"], miss["status"]) == ("MISS", "miss")
+    assert float(miss["result_pct"]) == pytest.approx(-10.0)
+    assert (float(miss["open"]), float(miss["high"]), float(miss["close"])) == (2.00, 2.05, 1.80)
+    assert repo.unsettled_plus5_picks(db) == [*picks(db, date(2026, 12, 2))]  # only the 12-02 list is open
+
+
+def test_a_listed_stock_with_no_bar_that_day_is_no_price(db):
+    bars = {"HALT": cheap_bars("HALT", last_change=0.02), "LIVE": cheap_bars("LIVE")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    after = {"HALT": bars["HALT"], "LIVE": with_bar(bars["LIVE"], TODAY, 2.0, 2.0, 1.9, 1.9)}
+    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=1), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (1, 1)
+    halt = next(r for r in picks(db) if r["symbol"] == "HALT")
+    assert (halt["status"], halt["open"], halt["result_pct"]) == ("no_price", None, None)
+
+
+def test_todays_list_is_not_settled_by_the_same_morning(db):
+    bars = {"A": cheap_bars("A")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(hours=1), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (0, 0)
+    assert picks(db)[0]["status"] == "open"
+
+
+def test_a_holiday_run_lists_nothing_but_settles(db):
+    bars = {"A": cheap_bars("A"), "B": cheap_bars("B")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    later = {s: cheap_bars(s, last_day=date(2026, 12, 24)) for s in bars}  # bars through Thu 12-24
+    christmas = datetime(2026, 12, 25, 13, 20, tzinfo=UTC)
+    got = plus5_stage(db, later, infos(later), christmas, scorer=BY_RET_1)
+    assert got["listed"] == 0 and got["settled"] > 0
+    assert not repo.plus5_listed(db, date(2026, 12, 25))
+    assert {r["status"] for r in picks(db)} == {"miss"}
+
+
+def test_with_no_model_the_stage_is_skipped_but_settles(db):
+    bars = {"A": cheap_bars("A")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    after = {"A": with_bar(bars["A"], TODAY, 2.0, 2.2, 2.0, 2.1)}
+    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=1))
+    assert got == {"skipped": "no model yet"}
+    assert picks(db)[0]["status"] == "hit"
+    assert not repo.plus5_listed(db, date(2026, 12, 2))
+
+
+def test_the_stored_models_score_the_list(db):
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(400, len(FEATURES))).astype(np.float32)
+    params = {"num_leaves": 4, "min_data_in_leaf": 20, "verbose": -1, "seed": 1}
+    chance = lgb.train({**params, "objective": "binary"}, lgb.Dataset(x, label=(x[:, 0] > 0).astype(int)), 5)
+    high = lgb.train({**params, "objective": "regression"}, lgb.Dataset(x, label=x[:, 0] * 10), 5)
+    repo.insert_plus5_model(db, {"data_to": D, "settings": {"features": FEATURES}, "model": chance.model_to_string(),
+                                 "high_model": high.model_to_string(), "backtest": {}})
+    bars = {f"S{k}": cheap_bars(f"S{k}", last_change=(k - 2) / 5) for k in range(5)}
+    got = plus5_stage(db, bars, infos(bars), NOW)
+    assert (got["scored"], got["listed"]) == (5, 5)
+    rows = picks(db)
+    chances = [float(r["chance"]) for r in rows]
+    assert all(0 <= c <= 1 for c in chances) and chances == sorted(chances, reverse=True)
+    assert all(float(r["high_mid_pct"]) >= 0 for r in rows)
+    by = {r["symbol"]: float(r["chance"]) for r in rows}
+    assert by["S4"] > by["S0"] and by["S3"] > by["S1"]  # under this model a one-day gain has the higher chance
+    assert float(next(r for r in rows if r["symbol"] == "S4")["high_mid_pct"]) > 0
+
+
+def test_old_lists_are_pruned(db):
+    old = date(2024, 11, 1)
+    repo.insert_plus5_picks(db, [{"day": old, "rank": 1, "symbol": "OLD", "chance": 0.5, "high_mid_pct": 1.0,
+                                  "prev_close": 2.0, "spread_pct": 1.0}])
+    db.execute("update plus5_picks set status = 'hit' where day = %s", (old,))
+    plus5_stage(db, {}, [], NOW, scorer=BY_RET_1)
+    assert not repo.plus5_listed(db, old)

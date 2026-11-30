@@ -61,6 +61,7 @@ from advisor.monitor.stage import monitor_stage
 from advisor.news.mapping import TickerMap
 from advisor.news.sentiment import Scorer, load_finbert
 from advisor.news.stage import RECENT, WINDOW, process_news
+from advisor.plus5.live import plus5_stage
 from advisor.policy import DEFAULT_POLICY, policy_of
 from advisor.portfolio.stage import advise_stage
 from advisor.prices import PriceFetch, fetch_daily_bars, group_bars
@@ -660,6 +661,16 @@ def execute_run(
         elif kind is RunKind.PRE_OPEN:  # the page must not take a skipped check for one that found nothing
             runners_error = "skipped: the universe did not load"
 
+        # +5% Chance: today's top 10 by the newest model and the settling of earlier lists (display only).
+        plus5_summary, plus5_error = None, None
+        if kind is RunKind.PRE_OPEN and universe_ok:
+            try:
+                plus5_summary = plus5_stage(conn, bars, universes[Market.US], now_utc)
+            except Exception as exc:  # display-only: recorded, never fails or degrades the run
+                plus5_error = f"{type(exc).__name__}: {exc}"[:200]
+        elif kind is RunKind.PRE_OPEN:
+            plus5_error = "skipped: the universe did not load"
+
         passes = {
             m: check_market(m, universes[m], limits[m], priority, bars, floors[m]) for m in Market
         }
@@ -876,6 +887,10 @@ def execute_run(
             summary["runners"] = runners_summary
         if runners_error is not None:
             summary["runners_error"] = runners_error
+        if plus5_summary is not None:
+            summary["plus5"] = plus5_summary
+        if plus5_error is not None:
+            summary["plus5_error"] = plus5_error
         model_version = ",".join(m["version"] for m in model_summary.values() if "version" in m)
         held_crypto = {ref.symbol for ref in held if ref.asset_type is AssetType.CRYPTO}
         status = decide_status(

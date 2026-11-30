@@ -14,11 +14,14 @@ import psycopg
 from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
+from advisor.runners.live import Splits
 from advisor.runners.rule import Series, series_of
 from advisor.schedule import market_close_et, previous_sessions, sessions_between
 from advisor.store import repo
 
 TOP_N = 10
+CHECKED = 30  # the top this many by chance are checked for a split after D
+MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothing is listed (a partial fetch)
 KEPT = timedelta(days=730)
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
 
@@ -81,15 +84,31 @@ def _candidates(
     return rows, np.asarray(x, dtype=np.float32).reshape(len(rows), len(names))
 
 
-def _listed(rows: list[dict], x: np.ndarray, today: date, scorer: Scorer, high_scorer: Scorer) -> list[dict]:
-    """The top TOP_N rows by chance (ties: symbol A-Z), ranked, for `today`."""
+def _ranked(rows: list[dict], x: np.ndarray, scorer: Scorer, high_scorer: Scorer) -> list[dict]:
+    """Every row with its chance and likely high, by chance (ties: symbol A-Z)."""
     if not rows:
         return []
     chance = np.asarray(scorer(x), dtype=float)
     high = likely_high(high_scorer(x))
     scored = [{**row, "chance": float(c), "high_mid_pct": float(h)} for row, c, h in zip(rows, chance, high, strict=True)]
     scored.sort(key=lambda row: (-row["chance"], row["symbol"]))
-    return [{"day": today, "rank": rank, **row} for rank, row in enumerate(scored[:TOP_N], start=1)]
+    return scored
+
+
+def _without_splits(scored: list[dict], d: date, splits: Splits | None) -> tuple[list[dict], str | None]:
+    """`scored` less the stocks among its top CHECKED with a split dated after D, and the split fetch's error.
+
+    Such a split may already be applied to D's close by the data source (a $0.10 stock after a 1-for-25 split
+    reads $2.50), which training never sees. With no `splits`, or a failed fetch, nothing is dropped.
+    """
+    if splits is None or not scored:
+        return scored, None
+    try:
+        recorded = splits([row["symbol"] for row in scored[:CHECKED]])
+    except Exception as exc:  # noqa: BLE001 - Yahoo throttling must not lose the day's list
+        return scored, f"{type(exc).__name__}: {exc}"[:200]
+    split = {symbol for symbol, events in recorded.items() if any(day > d for day, _ in events)}
+    return [row for row in scored if row["symbol"] not in split], None
 
 
 def plus5_stage(
@@ -100,17 +119,40 @@ def plus5_stage(
     *,
     scorer: Scorer | None = None,
     high_scorer: Scorer | None = None,
+    splits: Splits | None = None,
 ) -> dict[str, int | str]:
     """Settle every earlier list from its day's bar, then store today's top TOP_N by the newest model.
 
     D is the last US session before the run's New York date; no bar after D is read. Nothing is listed on a
     day that is not a US session or that already has a list. Without a stored model (and no `scorer`) the
-    listing is skipped; settling still runs. Every write happens in one transaction.
+    listing is skipped; settling still runs. With fewer than MIN_PRICED of the universe priced for D (a
+    throttled fetch) nothing is listed and the summary says so under `skipped`, so a later run that morning
+    lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
+    write); a failed check lists as is and is named under `splits_error`. Every write happens in one
+    transaction.
     """
     today = now_utc.astimezone(ET).date()
     d = previous_sessions(today - timedelta(days=1), 1)[0]
     series = _upto(bars, d)
     counts: dict[str, int | str] = {"scored": 0, "listed": 0, "settled": 0, "no_price": 0}
+    model = repo.latest_plus5_model(conn)
+    skipped = model is None and scorer is None
+    listing: list[dict] = []
+    if not skipped and market_close_et(today) is not None and not repo.plus5_listed(conn, today):
+        symbols = {info.symbol for info in universe}  # a symbol listed twice counts once
+        priced = sum(1 for symbol in symbols if symbol in series and series[symbol].days[-1] == d)
+        counts.update(priced=priced, universe=len(symbols))
+        if priced < MIN_PRICED * len(symbols):
+            counts["skipped"] = f"only {priced} of {len(symbols)} stocks priced for {d.isoformat()}"
+        else:
+            names = FEATURES if model is None else model["settings"]["features"]
+            rows, x = _candidates(series, universe, d, names)
+            chance, high = _scorers(model, scorer, high_scorer)
+            counts["scored"] = len(rows)
+            kept, error = _without_splits(_ranked(rows, x, chance, high), d, splits)
+            if error is not None:
+                counts["splits_error"] = error
+            listing = [{"day": today, "rank": rank, **row} for rank, row in enumerate(kept[:TOP_N], start=1)]
     with conn.transaction():
         due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet
         sessions = sessions_between(min(row["day"] for row in due), d) if due else []
@@ -121,13 +163,6 @@ def plus5_stage(
                 continue
             repo.update_plus5_pick(conn, row["id"], **fields)
             counts["no_price" if fields["status"] == "no_price" else "settled"] += 1
-        model = repo.latest_plus5_model(conn)
-        skipped = model is None and scorer is None
-        if not skipped and market_close_et(today) is not None and not repo.plus5_listed(conn, today):
-            names = FEATURES if model is None else model["settings"]["features"]
-            rows, x = _candidates(series, universe, d, names)
-            chance, high = _scorers(model, scorer, high_scorer)
-            counts["scored"] = len(rows)
-            counts["listed"] = repo.insert_plus5_picks(conn, _listed(rows, x, today, chance, high))
+        counts["listed"] = repo.insert_plus5_picks(conn, listing)
         repo.prune_plus5_picks(conn, today - KEPT)
     return {"skipped": "no model yet"} if skipped else counts

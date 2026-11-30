@@ -152,6 +152,24 @@ def test_a_failing_plus5_stage_is_named_in_the_summary_and_the_run_carries_on(db
     assert "runners" in outcome.summary  # the stages fail alone
 
 
+def test_the_runners_and_plus5_stages_share_one_split_source(db, tmp_path, monkeypatch):
+    seen = {}
+
+    def runners(*args, splits=None, **kwargs):
+        seen["runners"] = splits
+        return {}
+
+    def plus5(*args, splits=None, **kwargs):
+        seen["plus5"] = splits
+        return {}
+
+    monkeypatch.setattr(run, "runners_stage", runners)
+    monkeypatch.setattr(run, "plus5_stage", plus5)
+    deps = dataclasses.replace(make_deps(db, tmp_path), split_download=lambda tickers, start, end: None)
+    execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert callable(seen["plus5"]) and seen["plus5"] is seen["runners"]
+
+
 def test_only_the_pre_open_run_looks_for_runners(db, tmp_path):
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
     assert "runners" not in outcome.summary and "runners_error" not in outcome.summary

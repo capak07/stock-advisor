@@ -82,7 +82,11 @@ what to trade. The app shows the list, the chances and an honest record, not adv
 - **Prices.** Training uses the build's adjusted bars with the price as it traded rebuilt from later splits
   (`Series.raw_close`, as `runners/backtest.load_series`); live uses the pre-open run's bars, where D's own close
   is the price as it traded (adjusting only rewrites bars before a later split). So the $0.50-$5 band and
-  `log_close` mean the same thing in both; the other features are ratios of adjusted bars in both.
+  `log_close` mean the same thing in both; the other features are ratios of adjusted bars in both. The one
+  exception: when a split takes effect on the list's day and the data source has already applied it by the
+  pre-open run, D's close arrives rescaled (a $0.10 stock after a 1-for-25 split reads $2.50), a row training
+  never has. Those stocks are left out: the stage asks the run's split source once about its top 30 by chance
+  and drops any with a split dated after D (a failed check lists as before and is named in the summary).
 - **Universe membership.** The live list is the pre-open run's US universe as is: it comes from the same
   `symbols` source as the training build, which keeps only common stock (ETFs, funds, warrants, units and notes are
   dropped at collection).
@@ -114,6 +118,10 @@ what to trade. The app shows the list, the chances and an honest record, not adv
   high and close, whether high >= 1.05 x open, and the result (+5%, else close / open - 1). A stock with no bar on
   E is marked "no price" and leaves the record.
 - No model row, or a failure: the stage is skipped and named in the run summary; the run carries on (as Runners).
+- Too few prices: the stage counts the universe stocks whose last bar is D. With fewer than 80% of the universe
+  priced for D (a throttled fetch returns part of it), nothing is listed, settling still runs, and the summary
+  says `skipped: only N of M stocks priced for D` with both counts; a later run that morning with full prices
+  then lists.
 
 ### Database (migration 0020)
 

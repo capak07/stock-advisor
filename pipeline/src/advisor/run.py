@@ -649,10 +649,11 @@ def execute_run(
             flagged = {**second.flagged, **flagged}
 
         # Runners: yesterday's ignitions and every unsettled signal, from the US bars just fetched.
+        # Yahoo's split events, one source for both display stages (Runners' warnings, +5%'s split check).
+        splits = runner_splits(deps.split_download, now_utc.astimezone(ET).date())
         runners_summary, runners_error = None, None
         if kind is RunKind.PRE_OPEN and universe_ok:
             try:
-                splits = runner_splits(deps.split_download, now_utc.astimezone(ET).date())
                 runners_summary = runners_stage(
                     conn, bars, universes[Market.US], now_utc, sec=deps.sec, splits=splits
                 )
@@ -665,7 +666,7 @@ def execute_run(
         plus5_summary, plus5_error = None, None
         if kind is RunKind.PRE_OPEN and universe_ok:
             try:
-                plus5_summary = plus5_stage(conn, bars, universes[Market.US], now_utc)
+                plus5_summary = plus5_stage(conn, bars, universes[Market.US], now_utc, splits=splits)
             except Exception as exc:  # display-only: recorded, never fails or degrades the run
                 plus5_error = f"{type(exc).__name__}: {exc}"[:200]
         elif kind is RunKind.PRE_OPEN:

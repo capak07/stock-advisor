@@ -52,7 +52,7 @@ def picks(db, day: date = TODAY) -> list[dict]:
 def test_the_top_ten_are_stored_for_today_in_chance_order(db):
     bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_day=D, last_change=k / 100) for k in range(12)}
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
-    assert got == {"scored": 12, "listed": 10, "settled": 0, "no_price": 0}
+    assert got == {"scored": 12, "listed": 10, "settled": 0, "no_price": 0, "priced": 12, "universe": 12}
     rows = db.execute("select rank, symbol from plus5_picks where day = '2026-12-01' order by rank").fetchall()
     assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(11, 1, -1)]
     assert [r["rank"] for r in rows] == list(range(1, 11))
@@ -88,10 +88,29 @@ def test_fewer_than_ten_candidates_lists_them_all(db):
 
 
 def test_a_stock_without_a_bar_on_d_is_not_listed(db):
-    bars = {"LIVE": cheap_bars("LIVE"), "STALE": cheap_bars("STALE", last_day=date(2026, 11, 27), last_change=0.5)}
-    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
-    assert (got["scored"], got["listed"]) == (1, 1)
-    assert [r["symbol"] for r in picks(db)] == ["LIVE"]
+    bars = {f"LIVE{k}": cheap_bars(f"LIVE{k}") for k in range(4)}
+    bars["STALE"] = cheap_bars("STALE", last_day=date(2026, 11, 27), last_change=0.5)
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)  # 4 of 5 priced: exactly MIN_PRICED lists
+    assert (got["scored"], got["listed"], got["priced"], got["universe"]) == (4, 4, 4, 5)
+    assert "skipped" not in got
+    assert [r["symbol"] for r in picks(db)] == [f"LIVE{k}" for k in range(4)]
+
+
+def test_a_morning_with_most_prices_missing_lists_nothing_and_a_later_run_lists(db):
+    bars = {f"S{k}": cheap_bars(f"S{k}", last_change=k / 100) for k in range(10)}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    full = {s: with_bar(b, TODAY, 2.0, 2.0, 1.9, 1.9) for s, b in bars.items()}
+    partial = {s: full[s] if s in ("S0", "S1", "S2", "S3", "S4", "S5", "S6") else b for s, b in bars.items()}
+    wed = NOW + timedelta(days=1)  # D = Tue 12-01: 7 of 10 have its bar (a throttled fetch)
+    got = plus5_stage(db, partial, infos(partial), wed, scorer=BY_RET_1)
+    assert got == {"scored": 0, "listed": 0, "settled": 7, "no_price": 0, "priced": 7, "universe": 10,
+                   "skipped": "only 7 of 10 stocks priced for 2026-12-01"}
+    assert not repo.plus5_listed(db, date(2026, 12, 2))
+    assert [r["symbol"] for r in repo.unsettled_plus5_picks(db)] == ["S9", "S8", "S7"]  # settled as they came
+
+    got = plus5_stage(db, full, infos(full), wed + timedelta(minutes=40), scorer=BY_RET_1)  # the retry: full prices
+    assert got == {"scored": 10, "listed": 10, "settled": 3, "no_price": 0, "priced": 10, "universe": 10}
+    assert len(picks(db, date(2026, 12, 2))) == 10
 
 
 def test_a_bar_dated_today_is_not_read(db):
@@ -249,6 +268,55 @@ def test_the_stored_models_score_the_list(db):
     by = {r["symbol"]: float(r["chance"]) for r in rows}
     assert by["S4"] > by["S0"] and by["S3"] > by["S1"]  # under this model a one-day gain has the higher chance
     assert float(next(r for r in rows if r["symbol"] == "S4")["high_mid_pct"]) > 0
+
+
+def ten_by_gain(n: int = 12) -> dict[str, list[DailyBar]]:
+    """S00 .. S{n-1}: the higher the number, the bigger D's gain, so the higher the chance."""
+    return {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_change=k / 100) for k in range(n)}
+
+
+def test_a_stock_with_a_split_after_d_is_left_out_and_the_next_moves_up(db):
+    bars = ten_by_gain(35)
+    asked = []
+
+    def splits(symbols):
+        asked.append(list(symbols))
+        return {s: [] for s in symbols} | {"S34": [(TODAY, 0.04)], "S30": [(date(2026, 12, 2), 0.1)]}
+
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, splits=splits)
+    assert asked == [[f"S{k:02d}" for k in range(34, 4, -1)]]  # the top 30 by chance, asked once
+    assert (got["scored"], got["listed"]) == (35, 10) and "splits_error" not in got
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in (33, 32, 31, 29, 28, 27, 26, 25, 24, 23)]
+    assert [r["rank"] for r in rows] == list(range(1, 11))
+
+
+def test_a_split_on_or_before_d_keeps_the_stock(db):
+    bars = ten_by_gain()
+    splits = lambda symbols: {"S11": [(D, 0.04)], "S10": [(date(2026, 11, 2), 2.0)]}  # noqa: E731
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, splits=splits)
+    assert [r["symbol"] for r in picks(db)] == [f"S{k:02d}" for k in range(11, 1, -1)]
+
+
+def test_a_failed_split_check_lists_as_before_and_is_named(db):
+    def splits(symbols):
+        raise RuntimeError("Yahoo said no " + "x" * 300)
+
+    bars = ten_by_gain()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, splits=splits)
+    assert got["splits_error"] == f"RuntimeError: Yahoo said no {'x' * 300}"[:200]
+    assert got["listed"] == 10
+    assert [r["symbol"] for r in picks(db)] == [f"S{k:02d}" for k in range(11, 1, -1)]
+
+
+def test_no_split_check_runs_when_nothing_is_listed(db):
+    def splits(symbols):
+        raise AssertionError("not asked")
+
+    bars = ten_by_gain()
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1, splits=splits)
+    assert got["listed"] == 0 and "splits_error" not in got  # already listed this morning
 
 
 def test_old_lists_are_pruned(db):

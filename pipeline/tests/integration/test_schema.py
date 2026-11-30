@@ -715,12 +715,12 @@ def test_runners_tables_are_owner_read_pipeline_write(owned_db):
 
 
 PLUS5_MODEL = (
-    "insert into plus5_models (data_to, settings, model, backtest)"
-    " values ('2026-11-27', '{}', 'weights', '{}')"
+    "insert into plus5_models (data_to, settings, model, high_model, backtest)"
+    " values ('2026-11-27', '{}', 'weights', 'high weights', '{}')"
 )
 PLUS5_PICK = (
-    "insert into plus5_picks (day, rank, symbol, chance, prev_close, spread_pct)"
-    " values ('2026-12-01', 1, 'AAA', 0.7, 1.2, 2.0)"
+    "insert into plus5_picks (day, rank, symbol, chance, high_mid_pct, prev_close, spread_pct)"
+    " values ('2026-12-01', 1, 'AAA', 0.7, 8.5, 1.2, 2.0)"
 )
 
 
@@ -755,12 +755,15 @@ def test_plus5_picks_are_owner_read_pipeline_write(owned_db):
 
 
 def test_plus5_picks_keep_one_row_per_day_and_symbol_and_per_day_and_rank(db):
-    row = {"day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "prev_close": 1.2, "spread_pct": 2.0}
+    row = {"day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "high_mid_pct": 8.5,
+           "prev_close": 1.2, "spread_pct": 2.0}
     assert repo.insert_plus5_picks(db, [row]) == 1
     assert repo.insert_plus5_picks(db, [row | {"rank": 2}]) == 0  # same day and symbol
     assert repo.insert_plus5_picks(db, [row | {"symbol": "BBB"}]) == 0  # same day and rank
     with pytest.raises(psycopg.errors.CheckViolation):
         repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "rank": 11}])
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "high_mid_pct": -0.1}])
 
 
 def test_runners_max_loss_defaults_to_50(owned_db):

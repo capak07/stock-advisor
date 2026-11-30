@@ -8,6 +8,7 @@ create table plus5_models (
   data_to date not null,           -- the last session the training data covers
   settings jsonb not null,
   model text not null,
+  high_model text not null,        -- the model that estimates the day's high above the open
   backtest jsonb not null
 );
 
@@ -18,6 +19,8 @@ create table plus5_picks (
   symbol text not null,
   name text,
   chance numeric not null check (chance between 0 and 1),   -- a fraction: 0.71 is 71%
+  high_mid_pct numeric not null check (high_mid_pct >= 0),  -- percent: the model's middle estimate of the
+                                   -- day's high above the open, 8.5 is +8.5%
   prev_close numeric not null,
   prev_change numeric,             -- the previous session's change as a fraction: 0.153 is +15.3%
   spread_pct numeric not null,     -- percent: 2.1 is 2.1%

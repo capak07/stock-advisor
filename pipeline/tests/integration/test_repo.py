@@ -1227,7 +1227,8 @@ def test_a_runner_backtest_round_trips_its_reports(db):
 
 def plus5_pick(**over):
     row = {
-        "day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "prev_close": 1.2, "spread_pct": 2.0,
+        "day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "high_mid_pct": 8.5,
+        "prev_close": 1.2, "spread_pct": 2.0,
     }
     row.update(over)
     return row
@@ -1236,7 +1237,7 @@ def plus5_pick(**over):
 def plus5_model(**over):
     row = {
         "data_to": date(2026, 11, 27), "settings": {"threshold": 0.05}, "model": "weights-1",
-        "backtest": {"hit_rate": 0.4},
+        "high_model": "high-1", "backtest": {"hit_rate": 0.4},
     }
     row.update(over)
     return row
@@ -1248,8 +1249,8 @@ def test_latest_plus5_model_is_the_newest(db):
     second = repo.insert_plus5_model(db, plus5_model(model="weights-2", settings={"threshold": 0.06}))
     assert second > first
     latest = repo.latest_plus5_model(db)
-    assert (latest["id"], latest["model"], latest["settings"], latest["backtest"]) == (
-        second, "weights-2", {"threshold": 0.06}, {"hit_rate": 0.4},
+    assert (latest["id"], latest["model"], latest["high_model"], latest["settings"], latest["backtest"]) == (
+        second, "weights-2", "high-1", {"threshold": 0.06}, {"hit_rate": 0.4},
     )
 
 

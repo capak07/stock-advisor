@@ -1407,8 +1407,9 @@ def prune_runner_signals(conn: psycopg.Connection, before: date) -> int:
 def insert_plus5_model(conn: psycopg.Connection, row: Mapping[str, Any]) -> int:
     """Store a trained +5% model with its settings and backtest. Returns its id."""
     r = conn.execute(
-        "insert into plus5_models (data_to, settings, model, backtest) values (%s, %s, %s, %s) returning id",
-        (row["data_to"], Jsonb(row["settings"]), row["model"], Jsonb(row["backtest"])),
+        "insert into plus5_models (data_to, settings, model, high_model, backtest)"
+        " values (%s, %s, %s, %s, %s) returning id",
+        (row["data_to"], Jsonb(row["settings"]), row["model"], row["high_model"], Jsonb(row["backtest"])),
     ).fetchone()
     return r["id"]
 
@@ -1424,7 +1425,9 @@ def plus5_listed(conn: psycopg.Connection, day: date) -> bool:
 
 
 # Every column the pipeline may set when it stores a pick; the SQL names come only from here.
-_PLUS5_PICK_COLUMNS = ("day", "rank", "symbol", "name", "chance", "prev_close", "prev_change", "spread_pct")
+_PLUS5_PICK_COLUMNS = (
+    "day", "rank", "symbol", "name", "chance", "high_mid_pct", "prev_close", "prev_change", "spread_pct",
+)
 # The columns update_plus5_pick may change; its SQL names come only from here.
 PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")
 
@@ -1432,7 +1435,7 @@ PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")
 def insert_plus5_picks(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any]]) -> int:
     """Store a day's picks; a pick whose day and symbol or day and rank is taken is ignored.
 
-    `name` and `prev_change` may be left out (stored as null). Returns how many rows went in.
+    `name` and `prev_change` may be left out (stored as null); `high_mid_pct` is required. Returns how many rows went in.
     """
     inserted = 0
     for row in rows:

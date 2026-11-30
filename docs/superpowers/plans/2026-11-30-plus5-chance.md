@@ -320,8 +320,8 @@ git commit -m "feat(plus5): the pre-open stage lists the top 10 and settles earl
   - `interface ChancePick { id: number; day: string; rank: number; symbol: string; name: string | null; chance: number; prevClose: number; prevChange: number | null; spreadPct: number; open: number | null; high: number | null; close: number | null; status: ChanceStatus; resultPct: number | null }`
   - `interface ChanceTest { picks: number; reached: number; avgGrossPct: number; avgNetPct: number; missAvgPct: number }`
   - `interface ChanceModel { trainedAt: string; dataTo: string; from: string; top: Record<'1' | '3' | '5' | '10', ChanceTest> }`
-  - `interface ChanceRecord { top: 3 | 5 | 10; settled: number; hits: number; dollars: number; dollarsNet: number }`
-  - `recordOf(picks: ChancePick[], top: 3 | 5 | 10): ChanceRecord` — rank <= top and status hit/miss only; `dollars` = sum of `resultPct` ($100 each), `dollarsNet` = sum of `resultPct - spreadPct`
+  - `interface ChanceTally { top: 3 | 5 | 10; settled: number; hits: number; dollars: number; dollarsNet: number }`
+  - `recordOf(picks: ChancePick[], top: 3 | 5 | 10): ChanceTally` — rank <= top and status hit/miss only; `dollars` = sum of `resultPct` ($100 each), `dollarsNet` = sum of `resultPct - spreadPct`
   - `testLine(model: ChanceModel): string`, `CHANCE_LINE`, `EMPTY_LINE` (Global Constraints copy)
 - Produces (`web/lib/data/chance.ts`, `import 'server-only'`): `loadChance(supabase: Supabase): Promise<ChanceData>` with `interface ChanceData { lists: { day: string; picks: ChancePick[] }[]; settled: ChancePick[]; model: ChanceModel | null }` — `lists` = the 6 newest days, newest first, picks by rank; `settled` = up to 5000 hit/miss rows; `model` = the newest `plus5_models` row's `trained_at`, `data_to`, `backtest.from`, `backtest.top` (the `model` text column is never selected). Numerics through `num` as `web/lib/data/runners.ts`; failures through `must`.
 
@@ -365,7 +365,7 @@ git commit -m "feat(web): +5% Chance data loader and record logic"
 
 **Interfaces:**
 - Consumes: Task 6 (`loadChance`, `recordOf`, `testLine`, `CHANCE_LINE`, `EMPTY_LINE`, types); `ownerClient` from `@/lib/auth`; `fmtPct`, `fmtMoney` from `@/lib/format`.
-- Produces: `ChanceList({ day, picks }: { day: string; picks: ChancePick[] })`, `ChanceRecord({ records, model }: { records: ChanceRecord[]; model: ChanceModel | null })`, default export `ChancePage`, `metadata = { title: '+5% Chance' }`.
+- Produces: `ChanceList({ day, picks }: { day: string; picks: ChancePick[] })`, `ChanceRecord({ records, model }: { records: ChanceTally[]; model: ChanceModel | null })`, default export `ChancePage`, `metadata = { title: '+5% Chance' }`.
 
 Page layout (classes as the Runners page: `page`, `page-head enter`, `label`): the label line "Under $5 · ranked before the open", `<h1>+5% Chance</h1>`, `CHANCE_LINE` under it; with no model and no lists, `EMPTY_LINE` only. Then the newest list (`ChanceList`), the record (`ChanceRecord` with `recordOf` for 3, 5, 10), and the 5 earlier lists (`ChanceList` each). A `ChanceList` row: rank, symbol and name, chance as a whole percent ("71%"), the previous close in US$ and its move (`fmtPct`), and the result: `open` -> "Not settled yet", `hit` -> "Reached +5%" and "+US$5.00", `miss` -> `fmtPct(resultPct)` and its US$ amount on $100, `no_price` -> "No price". `ChanceRecord` shows per group "Top 3: 2 of 3 reached +5%", the $100 total before costs and after the estimated spread (`fmtMoney(..., { prefix: 'US$', digits: 2, signed: true })`), and `testLine(model)` when a model exists.
 

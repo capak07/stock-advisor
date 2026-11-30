@@ -3,7 +3,7 @@
 Display only: nothing here places an order or feeds the model, Picks, Invest or the holdings advice.
 """
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 
@@ -15,12 +15,13 @@ from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
 from advisor.runners.rule import Series, series_of
-from advisor.schedule import market_close_et, previous_sessions
+from advisor.schedule import market_close_et, previous_sessions, sessions_between
 from advisor.store import repo
 
 TOP_N = 10
 KEPT = timedelta(days=730)
 HIT_PCT = 5.0  # a hit's result: sold at +5%, stated exactly rather than as (TARGET - 1) * 100
+GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
 
 Scorer = Callable[[np.ndarray], np.ndarray]
 
@@ -31,11 +32,16 @@ def _upto(bars: Mapping[str, Sequence[DailyBar]], day: date) -> dict[str, Series
     return {symbol: series_of(history) for symbol, history in kept.items() if history}
 
 
-def _settled(row: Mapping, s: Series | None) -> dict:
-    """The fields that grade one pick from its stock's bar on the pick's day: no usable bar is `no_price`."""
+def _settled(row: Mapping, s: Series | None, gave_up: bool) -> dict:
+    """The fields that grade one pick from its stock's bar on the pick's day E; {} leaves it open.
+
+    No bar on E is `no_price` once the stock has a bar after E or `gave_up` (GIVE_UP sessions have passed
+    since E); before that a stock missing from this run's prices waits for the next run.
+    """
     i = bisect_left(s.days, row["day"]) if s is not None else 0
     if s is None or i == len(s.days) or s.days[i] != row["day"]:
-        return {"status": "no_price"}
+        later = s is not None and i < len(s.days)  # a bar after E: E's bar will never come
+        return {"status": "no_price"} if later or gave_up else {}
     o, h, c = float(s.open[i]), float(s.high[i]), float(s.close[i])
     if not (np.isfinite([o, h, c]).all() and o > 0):  # a bar without a usable open cannot be graded
         return {"status": "no_price"}
@@ -107,10 +113,13 @@ def plus5_stage(
     series = _upto(bars, d)
     counts: dict[str, int | str] = {"scored": 0, "listed": 0, "settled": 0, "no_price": 0}
     with conn.transaction():
-        for row in repo.unsettled_plus5_picks(conn):
-            if row["day"] > d:  # today's list (or a later one) has no bar yet
+        due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet
+        sessions = sessions_between(min(row["day"] for row in due), d) if due else []
+        for row in due:
+            gave_up = bisect_right(sessions, row["day"]) + GIVE_UP - 1 < len(sessions)  # the 5th session after is <= D
+            fields = _settled(row, series.get(row["symbol"]), gave_up)
+            if not fields:  # missing from this run's prices: tried again next run
                 continue
-            fields = _settled(row, series.get(row["symbol"]))
             repo.update_plus5_pick(conn, row["id"], **fields)
             counts["no_price" if fields["status"] == "no_price" else "settled"] += 1
         model = repo.latest_plus5_model(conn)

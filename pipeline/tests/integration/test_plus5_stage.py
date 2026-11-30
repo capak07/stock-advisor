@@ -152,14 +152,54 @@ def test_the_next_morning_settles_a_hit_and_a_miss(db):
     assert repo.unsettled_plus5_picks(db) == [*picks(db, date(2026, 12, 2))]  # only the 12-02 list is open
 
 
-def test_a_listed_stock_with_no_bar_that_day_is_no_price(db):
+def test_a_listed_stock_with_no_bar_that_day_is_no_price(db):  # halted on E, trading again on the day after
     bars = {"HALT": cheap_bars("HALT", last_change=0.02), "LIVE": cheap_bars("LIVE")}
     plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
-    after = {"HALT": bars["HALT"], "LIVE": with_bar(bars["LIVE"], TODAY, 2.0, 2.0, 1.9, 1.9)}
-    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=1), scorer=BY_RET_1)
+    wed = date(2026, 12, 2)
+    after = {"HALT": with_bar(bars["HALT"], wed, 2.0, 2.0, 1.9, 1.9),  # no bar on Tue 12-01
+             "LIVE": with_bar(with_bar(bars["LIVE"], TODAY, 2.0, 2.0, 1.9, 1.9), wed, 1.9, 1.9, 1.9, 1.9)}
+    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=2), scorer=BY_RET_1)
     assert (got["settled"], got["no_price"]) == (1, 1)
     halt = next(r for r in picks(db) if r["symbol"] == "HALT")
     assert (halt["status"], halt["open"], halt["result_pct"]) == ("no_price", None, None)
+
+
+def test_a_stock_missing_from_the_next_mornings_prices_stays_open(db):
+    bars = {"GONE": cheap_bars("GONE", last_change=0.02), "LIVE": cheap_bars("LIVE")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    after = {"LIVE": with_bar(bars["LIVE"], TODAY, 2.0, 2.0, 1.9, 1.9)}  # GONE's fetch failed this run
+    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=1), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (1, 0)
+    assert next(r for r in picks(db) if r["symbol"] == "GONE")["status"] == "open"
+
+
+def test_a_stock_whose_bars_stop_before_its_day_stays_open(db):  # its last bar is D-1: E's bar may still come
+    bars = {"SLOW": cheap_bars("SLOW", last_change=0.02)}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(days=1), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (0, 0)
+    assert picks(db)[0]["status"] == "open"
+
+
+def test_a_pick_missed_by_one_run_is_settled_when_its_bar_arrives(db):
+    bars = {"GONE": cheap_bars("GONE", last_change=0.02)}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    plus5_stage(db, {}, [], NOW + timedelta(days=1), scorer=BY_RET_1)  # GONE's fetch failed
+    back = {"GONE": with_bar(with_bar(bars["GONE"], TODAY, 2.0, 2.2, 2.0, 2.1), date(2026, 12, 2), 2.1, 2.1, 2.1, 2.1)}
+    got = plus5_stage(db, back, infos(back), NOW + timedelta(days=2), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (1, 0)
+    row = picks(db)[0]
+    assert (row["status"], float(row["result_pct"]), float(row["open"])) == ("hit", 5.0, 2.0)
+
+
+def test_a_pick_without_prices_for_5_sessions_is_no_price(db):
+    bars = {"GONE": cheap_bars("GONE", last_change=0.02)}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    # Tue 12-01's 5th session after is Tue 12-08: Tuesday's run (D = Mon 12-07, 4 sessions) still waits
+    got = plus5_stage(db, {}, [], datetime(2026, 12, 8, 13, 20, tzinfo=UTC), scorer=BY_RET_1)
+    assert (got["no_price"], picks(db)[0]["status"]) == (0, "open")
+    got = plus5_stage(db, {}, [], datetime(2026, 12, 9, 13, 20, tzinfo=UTC), scorer=BY_RET_1)
+    assert (got["no_price"], picks(db)[0]["status"]) == (1, "no_price")
 
 
 def test_todays_list_is_not_settled_by_the_same_morning(db):

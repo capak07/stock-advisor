@@ -12,7 +12,7 @@ import numpy as np
 import psycopg
 
 from advisor.models import ET, DailyBar, SymbolInfo
-from advisor.plus5.features import FEATURES, TARGET, features, in_universe, spreads
+from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
 from advisor.runners.rule import Series, series_of
 from advisor.schedule import market_close_et, previous_sessions, sessions_between
@@ -20,7 +20,6 @@ from advisor.store import repo
 
 TOP_N = 10
 KEPT = timedelta(days=730)
-HIT_PCT = 5.0  # a hit's result: sold at +5%, stated exactly rather than as (TARGET - 1) * 100
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
 
 Scorer = Callable[[np.ndarray], np.ndarray]

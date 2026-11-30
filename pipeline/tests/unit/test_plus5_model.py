@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from advisor.plus5 import live
 from advisor.plus5 import model as m
-from advisor.plus5.features import FEATURES
+from advisor.plus5.features import FEATURES, HIT_PCT
 from advisor.plus5.model import (
     HIGH_PARAMS,
     PARAMS,
@@ -74,9 +75,13 @@ def n_test_days(rows: pd.DataFrame, first_year: int = 2021) -> int:
 def test_a_row_needs_the_next_session_and_labels_its_high_against_its_open():
     rows = training_rows({"AAA": two_day_series(next_open=2.0, next_high=2.1, next_close=1.9)}, SESSIONS)
     [row] = rows.to_dict("records")
-    assert row["label"] == 1 and row["result_pct"] == pytest.approx(5.0)
+    assert row["label"] == 1 and row["result_pct"] == 5.0  # exactly, as the live stage settles a hit
     assert row["symbol"] == "AAA" and row["day"] == SESSIONS[0] and row["session"] == 0
     assert row["high_pct"] == pytest.approx(5.0)
+
+
+def test_training_and_the_live_stage_share_one_hit_result():
+    assert HIT_PCT == 5.0 and m.HIT_PCT is HIT_PCT and live.HIT_PCT is HIT_PCT
 
 
 def test_a_miss_records_the_close_against_the_open():

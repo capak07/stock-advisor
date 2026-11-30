@@ -1,9 +1,9 @@
 """The +5% model's training rows, its two LightGBM models and the walk-forward test.
 
 A row is a stock-day D in the universe whose next bar E is the next market session, is not a suspected unrecorded
-split (`rule.split_days`) and has an open. Its label: E's high reached `TARGET` x E's open. Its result: +5% if so,
-else E's close against E's open; `high_pct` is E's high against E's open, the likely-high model's target. The
-spread is `cost.spread_pct` at D, as the research (`.cache/diag/day5_model.py`) measured it.
+split (`rule.split_days`) and has an open. Its label: E's high reached `TARGET` x E's open. Its result: `HIT_PCT`
+(exactly 5.0) if so, else E's close against E's open; `high_pct` is E's high against E's open, the likely-high
+model's target. The spread is `cost.spread_pct` at D, as the research (`.cache/diag/day5_model.py`) measured it.
 """
 
 from bisect import bisect_left
@@ -14,7 +14,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
-from advisor.plus5.features import FEATURES, TARGET, features, in_universe, spreads
+from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.runners.backtest import cutoff_of
 from advisor.runners.rule import Series, split_days
 
@@ -53,7 +53,7 @@ def training_rows(series: Mapping[str, Series], sessions: Sequence[date]) -> pd.
         nxt = at + 1
         with np.errstate(all="ignore"):
             hit = h[nxt] >= TARGET * o[nxt]
-            result = np.where(hit, (TARGET - 1) * 100, (c[nxt] / o[nxt] - 1) * 100)
+            result = np.where(hit, HIT_PCT, (c[nxt] / o[nxt] - 1) * 100)
             high = (h[nxt] / o[nxt] - 1) * 100
         f = features(s)
         part = {"symbol": np.full(len(at), symbol, dtype=object), "session": sess[at].astype(np.int32)}

@@ -20,6 +20,7 @@ FEATURES = ["ret_1", "ret_5", "ret_20", "vol_x50", "vol_x5", "close_pos", "range
             "dist_hi50", "volat_20", "log_close", "log_dollar_vol", "runner_days_20", "up30_days_20", "touch5_20",
             "up_open_20", "down_open_20", "oc_20"]
 TARGET = 1.05  # the next session's high must reach this multiple of its open
+HIT_PCT = 5.0  # a hit's result: sold at +5%, stated exactly rather than as (TARGET - 1) * 100 (5.000000000000004)
 PRICE_MIN, PRICE_MAX = 0.5, 5.0  # the price as it traded on D
 MIN_DOLLAR_VOLUME = 1_000_000.0  # close x volume on D
 

@@ -6,6 +6,7 @@ name: train
 # an actions cache earlier on Saturday and this job only restores. A failed build or market fails
 # the job (GitHub emails the owner) while that market's active model stays in use. The Runners
 # backtest step cannot fail the job, so its failure sends no email: the Runners page shows its run date.
+# The +5% Chance step cannot fail it either; the morning stage keeps using the newest stored model.
 on:
   schedule:
     - cron: "0 10 * * 6"  # Saturday 10:00 UTC
@@ -46,6 +47,12 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.runners.weekly --data "$RUNNER_TEMP/training"
+      - name: +5% Chance model (never fails the training job)
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run python -m advisor.plus5.weekly --data "$RUNNER_TEMP/training"
       - name: Train, backtest and promote the stock models
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

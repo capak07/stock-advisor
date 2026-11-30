@@ -57,11 +57,24 @@ describe('ChanceList', () => {
     expect(html).not.toContain('Below the likely high')
   })
 
-  it('heads the list with its day, links each symbol and ends with the likely-high note', () => {
+  it('heads the list with its day and links each symbol', () => {
     const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={[open]} />)
     expect(html).toContain('Tuesday, Dec 1')
     expect(html).toContain('href="/ticker/MULN"')
     expect(html).toContain('Akanda Corp.')
-    expect(html).toContain(LIKELY_HIGH_NOTE.replaceAll("'", '&#x27;'))
+  })
+
+  it('ends with the likely-high note only when asked, so a page of several lists shows it once', () => {
+    const note = LIKELY_HIGH_NOTE.replaceAll("'", '&#x27;')
+    const page = renderToStaticMarkup(
+      <>
+        <ChanceList day="2026-12-01" picks={[open]} note />
+        <ChanceList day="2026-11-30" picks={[hit]} />
+        <ChanceList day="2026-11-27" picks={[miss]} />
+      </>,
+    )
+    expect(page.split(note).length - 1).toBe(1)
+    expect(page.indexOf(note)).toBeLessThan(page.indexOf('Monday, Nov 30'))
+    expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={[open]} />)).not.toContain(note)
   })
 })

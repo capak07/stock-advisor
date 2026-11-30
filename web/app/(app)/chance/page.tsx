@@ -14,7 +14,7 @@ const GROUPS = [3, 5, 10] as const
  * +5% Chance: each morning before the open, the pipeline ranks the cheap US stocks by the model's chance of
  * reaching +5% above the open and stores the top 10 with each one's likely high; the next morning it settles
  * each pick. The page shows the newest list, the record of the settled picks (top 3, 5 and 10, US$100 each),
- * the newest weekly test, and the 5 earlier lists. Display only: nothing here places an order or links to a
+ * the newest weekly test, and the 5 earlier lists; the likely-high note shows once, under the newest list. Display only: nothing here places an order or links to a
  * broker. Before the first training run there is no model and no list, and the page says when the first one comes.
  */
 export default async function ChancePage() {
@@ -36,7 +36,7 @@ export default async function ChancePage() {
       {!empty && (
         <>
           {newest ? (
-            <ChanceList day={newest.day} picks={newest.picks} />
+            <ChanceList day={newest.day} picks={newest.picks} note />
           ) : (
             <div className="banner info enter">
               <Info />

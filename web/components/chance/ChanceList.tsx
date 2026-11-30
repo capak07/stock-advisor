@@ -53,10 +53,11 @@ function Row({ p }: { p: ChancePick }) {
 
 /**
  * One morning's list: the picks by rank with the model's chance of reaching +5% above the open, its
- * likely high, the previous close and its move, and, once settled, what US$100 at the open did. Display
- * only: nothing is ordered.
+ * likely high, the previous close and its move, and, once settled, what US$100 at the open did. With `note`,
+ * the likely-high note follows the table (the page shows it once, under the newest list). Display only:
+ * nothing is ordered.
  */
-export function ChanceList({ day, picks }: { day: string; picks: ChancePick[] }) {
+export function ChanceList({ day, picks, note = false }: { day: string; picks: ChancePick[]; note?: boolean }) {
   const id = `chance-${day}-h`
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="chance-list">
@@ -83,9 +84,11 @@ export function ChanceList({ day, picks }: { day: string; picks: ChancePick[] })
           </tbody>
         </table>
       </div>
-      <p className="sub" style={{ margin: '12px 0 0' }}>
-        {LIKELY_HIGH_NOTE}
-      </p>
+      {note && (
+        <p className="sub" style={{ margin: '12px 0 0' }} data-testid="chance-note">
+          {LIKELY_HIGH_NOTE}
+        </p>
+      )}
     </section>
   )
 }

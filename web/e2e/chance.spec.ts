@@ -29,6 +29,7 @@ test('the menu opens +5% Chance after Runners and the page shows the list and it
   await expect(newest).toContainText('Likely high +9.2%')
   await expect(newest).toContainText('Not settled yet')
   await expect(newest).toContainText(LIKELY_HIGH_NOTE)
+  await expect(page.getByText(LIKELY_HIGH_NOTE)).toHaveCount(1) // once, under the newest list only
   const earlier = lists(page).last()
   await expect(earlier).toContainText('JAGX')
   await expect(earlier).toContainText('Reached +5%')

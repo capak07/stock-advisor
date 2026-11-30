@@ -1225,6 +1225,86 @@ def test_a_runner_backtest_round_trips_its_reports(db):
     assert (row["frozen"], row["pick"], row["rule_version"], row["split_suspect"]) == (None, pick, None, 3)
 
 
+def plus5_pick(**over):
+    row = {
+        "day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "prev_close": 1.2, "spread_pct": 2.0,
+    }
+    row.update(over)
+    return row
+
+
+def plus5_model(**over):
+    row = {
+        "data_to": date(2026, 11, 27), "settings": {"threshold": 0.05}, "model": "weights-1",
+        "backtest": {"hit_rate": 0.4},
+    }
+    row.update(over)
+    return row
+
+
+def test_latest_plus5_model_is_the_newest(db):
+    assert repo.latest_plus5_model(db) is None
+    first = repo.insert_plus5_model(db, plus5_model(model="weights-1"))
+    second = repo.insert_plus5_model(db, plus5_model(model="weights-2", settings={"threshold": 0.06}))
+    assert second > first
+    latest = repo.latest_plus5_model(db)
+    assert (latest["id"], latest["model"], latest["settings"], latest["backtest"]) == (
+        second, "weights-2", {"threshold": 0.06}, {"hit_rate": 0.4},
+    )
+
+
+def test_insert_plus5_picks_accepts_rows_without_the_optional_keys(db):
+    assert repo.insert_plus5_picks(db, [plus5_pick(), plus5_pick(rank=2, symbol="BBB", name="B Corp", prev_change=0.153)]) == 2
+    rows = db.execute("select symbol, name, prev_change, status from plus5_picks order by rank").fetchall()
+    assert rows[0]["name"] is None and rows[0]["prev_change"] is None and rows[0]["status"] == "open"
+    assert (rows[1]["name"], float(rows[1]["prev_change"])) == ("B Corp", 0.153)
+    assert repo.insert_plus5_picks(db, []) == 0
+
+
+def test_unsettled_plus5_picks_are_the_open_ones_in_day_and_rank_order(db):
+    repo.insert_plus5_picks(db, [
+        plus5_pick(day=date(2026, 12, 2), rank=1, symbol="CCC"),
+        plus5_pick(day=date(2026, 12, 1), rank=2, symbol="BBB"),
+        plus5_pick(day=date(2026, 12, 1), rank=1, symbol="AAA"),
+        plus5_pick(day=date(2026, 12, 1), rank=3, symbol="DDD"),
+    ])
+    done = next(p for p in repo.unsettled_plus5_picks(db) if p["symbol"] == "DDD")
+    repo.update_plus5_pick(db, done["id"], status="hit", result_pct=5.2)
+    assert [(p["day"], p["rank"]) for p in repo.unsettled_plus5_picks(db)] == [
+        (date(2026, 12, 1), 1), (date(2026, 12, 1), 2), (date(2026, 12, 2), 1),
+    ]
+
+
+def test_update_plus5_pick_rejects_unknown_columns(db):
+    repo.insert_plus5_picks(db, [plus5_pick()])
+    [stored] = repo.unsettled_plus5_picks(db)
+    repo.update_plus5_pick(db, stored["id"], open=1.25, high=1.4, close=1.3, status="miss", result_pct=-8.4)
+    row = db.execute("select * from plus5_picks").fetchone()
+    assert (float(row["open"]), float(row["high"]), float(row["close"]), row["status"], float(row["result_pct"])) == (
+        1.25, 1.4, 1.3, "miss", -8.4,
+    )
+    with pytest.raises(ValueError):
+        repo.update_plus5_pick(db, stored["id"], symbol="X")
+    with pytest.raises(ValueError):
+        repo.update_plus5_pick(db, stored["id"], status="hit", rank=9)
+
+
+def test_prune_plus5_picks_drops_days_before_the_cutoff(db):
+    repo.insert_plus5_picks(db, [
+        plus5_pick(day=date(2026, 11, 30), symbol="AAA"),
+        plus5_pick(day=date(2026, 12, 1), symbol="BBB"),
+    ])
+    assert repo.prune_plus5_picks(db, date(2026, 12, 1)) == 1
+    assert [p["symbol"] for p in db.execute("select symbol from plus5_picks").fetchall()] == ["BBB"]
+
+
+def test_plus5_listed_is_true_once_a_day_has_rows(db):
+    assert repo.plus5_listed(db, date(2026, 12, 1)) is False
+    repo.insert_plus5_picks(db, [plus5_pick()])
+    assert repo.plus5_listed(db, date(2026, 12, 1)) is True
+    assert repo.plus5_listed(db, date(2026, 12, 2)) is False
+
+
 def test_holding_actions_round_trip_their_exit_plan(db):
     run_id = repo.create_run(db, RunKind.PRE_OPEN, DAY)
     plan = {"version": 1, "basis": "volatility", "horizon": 21, "sell_at": [{"price": 25.5, "chance": 0.33}]}

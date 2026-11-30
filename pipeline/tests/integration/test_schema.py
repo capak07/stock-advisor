@@ -1,9 +1,11 @@
 import uuid
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import psycopg
 import pytest
+
+from advisor.store import repo
 
 OWNER = uuid.UUID("00000000-0000-0000-0000-000000000001")
 STRANGER = uuid.UUID("00000000-0000-0000-0000-000000000002")
@@ -710,6 +712,55 @@ def test_runners_tables_are_owner_read_pipeline_write(owned_db):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             owned_db.execute(RUNNER_SIGNAL.replace("'AKAN'", "'MULN'"))
     assert owned_db.execute("select count(*) as n from runner_signals").fetchone()["n"] == 1
+
+
+PLUS5_MODEL = (
+    "insert into plus5_models (data_to, settings, model, backtest)"
+    " values ('2026-11-27', '{}', 'weights', '{}')"
+)
+PLUS5_PICK = (
+    "insert into plus5_picks (day, rank, symbol, chance, prev_close, spread_pct)"
+    " values ('2026-12-01', 1, 'AAA', 0.7, 1.2, 2.0)"
+)
+
+
+def test_plus5_models_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(PLUS5_MODEL)
+        assert owned_db.execute("update plus5_models set model = 'newer'").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert owned_db.execute("select count(*) as n from plus5_models").fetchone()["n"] == 1
+        assert owned_db.execute("delete from plus5_models").rowcount == 0
+        assert owned_db.execute("update plus5_models set model = 'mine'").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(PLUS5_MODEL)
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from plus5_models").fetchall() == []
+    assert owned_db.execute("select model from plus5_models").fetchone()["model"] == "newer"
+
+
+def test_plus5_picks_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(PLUS5_PICK)  # status defaults to 'open'
+        assert owned_db.execute("update plus5_picks set status = 'hit'").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert owned_db.execute("select count(*) as n from plus5_picks").fetchone()["n"] == 1
+        assert owned_db.execute("delete from plus5_picks").rowcount == 0
+        assert owned_db.execute("update plus5_picks set status = 'miss'").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(PLUS5_PICK.replace("'AAA'", "'BBB'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from plus5_picks").fetchall() == []
+    assert owned_db.execute("select status from plus5_picks").fetchone()["status"] == "hit"
+
+
+def test_plus5_picks_keep_one_row_per_day_and_symbol_and_per_day_and_rank(db):
+    row = {"day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "prev_close": 1.2, "spread_pct": 2.0}
+    assert repo.insert_plus5_picks(db, [row]) == 1
+    assert repo.insert_plus5_picks(db, [row | {"rank": 2}]) == 0  # same day and symbol
+    assert repo.insert_plus5_picks(db, [row | {"symbol": "BBB"}]) == 0  # same day and rank
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "rank": 11}])
 
 
 def test_runners_max_loss_defaults_to_50(owned_db):

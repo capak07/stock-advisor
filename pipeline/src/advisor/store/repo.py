@@ -1402,3 +1402,68 @@ def insert_runner_backtest(conn: psycopg.Connection, row: Mapping[str, Any]) -> 
 def prune_runner_signals(conn: psycopg.Connection, before: date) -> int:
     """Delete signals from days before `before`. Returns how many went."""
     return conn.execute("delete from runner_signals where signal_day < %s", (before,)).rowcount
+
+
+def insert_plus5_model(conn: psycopg.Connection, row: Mapping[str, Any]) -> int:
+    """Store a trained +5% model with its settings and backtest. Returns its id."""
+    r = conn.execute(
+        "insert into plus5_models (data_to, settings, model, backtest) values (%s, %s, %s, %s) returning id",
+        (row["data_to"], Jsonb(row["settings"]), row["model"], Jsonb(row["backtest"])),
+    ).fetchone()
+    return r["id"]
+
+
+def latest_plus5_model(conn: psycopg.Connection) -> dict | None:
+    """The newest +5% model; None before one is trained."""
+    return conn.execute("select * from plus5_models order by trained_at desc, id desc limit 1").fetchone()
+
+
+def plus5_listed(conn: psycopg.Connection, day: date) -> bool:
+    """True once `day` has stored picks."""
+    return conn.execute("select exists (select 1 from plus5_picks where day = %s) as ok", (day,)).fetchone()["ok"]
+
+
+# Every column the pipeline may set when it stores a pick; the SQL names come only from here.
+_PLUS5_PICK_COLUMNS = ("day", "rank", "symbol", "name", "chance", "prev_close", "prev_change", "spread_pct")
+# The columns update_plus5_pick may change; its SQL names come only from here.
+PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")
+
+
+def insert_plus5_picks(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Store a day's picks; a pick whose day and symbol or day and rank is taken is ignored.
+
+    `name` and `prev_change` may be left out (stored as null). Returns how many rows went in.
+    """
+    inserted = 0
+    for row in rows:
+        unknown = sorted(set(row) - set(_PLUS5_PICK_COLUMNS))
+        if unknown:
+            raise ValueError(f"unknown plus5_picks columns: {', '.join(unknown)}")
+        cols = [c for c in _PLUS5_PICK_COLUMNS if c in row]
+        inserted += conn.execute(
+            f"insert into plus5_picks ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))})"
+            " on conflict do nothing",
+            [row[c] for c in cols],
+        ).rowcount
+    return inserted
+
+
+def unsettled_plus5_picks(conn: psycopg.Connection) -> list[dict]:
+    """Picks not yet graded, oldest day first, best rank first."""
+    return conn.execute("select * from plus5_picks where status = 'open' order by day, rank").fetchall()
+
+
+def update_plus5_pick(conn: psycopg.Connection, id: int, **fields: Any) -> None:
+    unknown = sorted(set(fields) - set(PLUS5_PICK_FIELDS))
+    if unknown:
+        raise ValueError(f"unknown plus5_picks columns: {', '.join(unknown)}")
+    cols = [c for c in PLUS5_PICK_FIELDS if c in fields]
+    if not cols:
+        return
+    sets = ", ".join(f"{c} = %s" for c in cols)
+    conn.execute(f"update plus5_picks set {sets} where id = %s", (*(fields[c] for c in cols), id))
+
+
+def prune_plus5_picks(conn: psycopg.Connection, before: date) -> int:
+    """Delete picks from days before `before`. Returns how many went."""
+    return conn.execute("delete from plus5_picks where day < %s", (before,)).rowcount

@@ -21,8 +21,9 @@ PRICE_MIN, PRICE_MAX = 0.5, 5.0  # the price as it traded on D
 MIN_DOLLAR_VOLUME = 1_000_000.0  # close x volume on D
 
 
-def _finite(x: pd.Series) -> pd.Series:
-    return x.replace([np.inf, -np.inf], np.nan)
+def _ratio(a: pd.Series, b: pd.Series) -> pd.Series:
+    """a / b, missing (NaN) where b is 0: a zero price or volume is bad data, never an infinite ratio."""
+    return (a / b).replace([np.inf, -np.inf], np.nan)
 
 
 def _log_positive(x: np.ndarray) -> pd.Series:
@@ -33,7 +34,7 @@ def features(s: Series) -> dict[str, np.ndarray]:
     """One float32 array per name in FEATURES, one value per bar, as of each bar's close."""
     c, o, h, lo, v = (pd.Series(x, dtype=float) for x in (s.close, s.open, s.high, s.low, s.volume))
     with np.errstate(all="ignore"):
-        r1 = c / c.shift(1) - 1
+        r1 = _ratio(c, c.shift(1)) - 1
         avg50 = v.rolling(50).mean().shift(1)  # the 50 bars before D
         avg5 = v.rolling(5).mean().shift(1)
         runner = ((avg50 > 0) & (v >= 10 * avg50) & (r1 >= 0.30)).astype(float)
@@ -44,29 +45,29 @@ def features(s: Series) -> dict[str, np.ndarray]:
             return x.rolling(20, min_periods=1).sum().shift(1).fillna(0.0)
 
         def mean_20(x: pd.Series) -> pd.Series:
-            """The mean over the 20 bars through D."""
+            """The mean over the 20 bars through D; missing if any of them is."""
             return x.rolling(20, min_periods=20).mean()
 
         out = {
             "ret_1": r1,
-            "ret_5": c / c.shift(5) - 1,
-            "ret_20": c / c.shift(20) - 1,
-            "vol_x50": _finite(v / avg50),
-            "vol_x5": _finite(v / avg5),
+            "ret_5": _ratio(c, c.shift(5)) - 1,
+            "ret_20": _ratio(c, c.shift(20)) - 1,
+            "vol_x50": _ratio(v, avg50),
+            "vol_x5": _ratio(v, avg5),
             "close_pos": pd.Series(_close_pos(s.high, s.low, s.close)),
-            "range_pct": _finite(h / lo - 1),
-            "gap_pct": o / c.shift(1) - 1,
-            "dist_hi20": c / h.rolling(20).max() - 1,
-            "dist_hi50": c / h.rolling(50).max() - 1,
+            "range_pct": _ratio(h, lo) - 1,
+            "gap_pct": _ratio(o, c.shift(1)) - 1,
+            "dist_hi20": _ratio(c, h.rolling(20).max()) - 1,
+            "dist_hi50": _ratio(c, h.rolling(50).max()) - 1,
             "volat_20": r1.rolling(20).std(),
             "log_close": _log_positive(np.asarray(s.raw_close, dtype=float)),
             "log_dollar_vol": _log_positive(np.asarray(s.close * s.volume, dtype=float)),
             "runner_days_20": before_20(runner),
             "up30_days_20": before_20(up30),
-            "touch5_20": mean_20((h >= TARGET * o).astype(float)),
-            "up_open_20": mean_20(h / o - 1),
-            "down_open_20": mean_20(lo / o - 1),
-            "oc_20": mean_20(c / o - 1),
+            "touch5_20": mean_20((h >= TARGET * o).astype(float).where(o > 0)),
+            "up_open_20": mean_20(_ratio(h, o) - 1),
+            "down_open_20": mean_20(_ratio(lo, o) - 1),
+            "oc_20": mean_20(_ratio(c, o) - 1),
         }
     return {name: out[name].to_numpy(dtype=np.float32) for name in FEATURES}
 

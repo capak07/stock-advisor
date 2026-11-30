@@ -73,6 +73,17 @@ def test_features_has_the_19_names_in_order():
     assert list(features(series_of_bars(opens=[1.0] * 3))) == FEATURES and len(FEATURES) == 19
 
 
+def test_a_zero_open_or_close_is_missing_never_infinite():
+    s = a_noisy_series(60, seed=3)
+    s.open[25] = 0.0  # bad bars: a zero open, and a zero close two bars later
+    s.close[27] = s.low[27] = s.raw_close[27] = 0.0
+    f = features(s)
+    assert not any(np.isinf(x).any() for x in f.values())
+    for name in ("touch5_20", "up_open_20", "down_open_20", "oc_20"):
+        assert np.isnan(f[name][25:45]).all() and not np.isnan(f[name][24]), name
+    assert np.isnan(f["ret_1"][28]) and np.isnan(f["ret_5"][32]) and np.isnan(f["gap_pct"][28])
+
+
 def test_every_feature_is_float32_with_one_value_per_bar_and_nan_for_short_windows():
     s = a_noisy_series(60, seed=7)
     f = features(s)

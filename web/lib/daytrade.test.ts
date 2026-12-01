@@ -426,8 +426,38 @@ describe('trackRecord', () => {
     expect(trackRecord([old as RecordRow], days).passed.last20.count).toBe(0)
   })
 
+  it("splits the skill's top 3 by replay: no replay (too little history) and with a replay", () => {
+    const t = trackRecord(
+      [
+        row(days[0], 'target', 2, 1.98, { skillRank: 1, bestRank: null, noReplay: true }),
+        row(days[0], 'stop', -1, -1.03, { skillRank: 2, bestRank: null, noReplay: true }),
+        row(days[1], 'flat', 0.4, 0.35, { skillRank: 1, bestRank: null }), // no flag: replayed
+        row(days[1], 'stop', -1, -1.1, { skillRank: 2, bestRank: null, noReplay: false }),
+        row(days[2], 'stop', -1, -1, { skillRank: null, bestRank: null, noReplay: true }), // not a skill pick
+        row(days[3], 'open', null, null, { skillRank: 3, bestRank: null, noReplay: true }), // never finished
+      ],
+      days,
+    )
+    expect(t.skillNoReplay.last20).toEqual({
+      days: 20,
+      count: 2,
+      target: 1,
+      stop: 1,
+      flat: 0,
+      avgGrossR: 0.5,
+      avgNetR: expect.closeTo(0.475, 9),
+      sumNetR: expect.closeTo(0.95, 9),
+    })
+    expect(t.skillReplay.last20).toMatchObject({ count: 2, target: 0, stop: 1, flat: 1 })
+    expect(t.skillNoReplay.last20.count + t.skillReplay.last20.count).toBe(t.skill.last20.count)
+    expect(t.passed.last20.count).toBe(1) // a no-replay signal outside the skill's list stays "not picked"
+    expect(t.skillNoReplay.last60.days).toBe(25)
+  })
+
   it('is empty without finished days', () => {
     const t = trackRecord([], [])
+    expect(t.skillNoReplay.last60).toEqual({ days: 0, ...EMPTY })
+    expect(t.skillReplay.last20).toEqual({ days: 0, ...EMPTY })
     expect(t.passed.last60).toEqual({ days: 0, ...EMPTY })
     expect(t.skill.last60).toEqual({ days: 0, ...EMPTY })
     expect(t.costs.last20).toEqual({ days: 0, ...EMPTY })

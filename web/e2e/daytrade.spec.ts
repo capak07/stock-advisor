@@ -365,6 +365,8 @@ test('the track record counts each list of finished days, before and after costs
   await past(1, 'FIS', 'stop', -1.36, null, 2)
   await past(2, 'ERAS', 'target', 0.64, null, 1)
   await past(4, 'AFRM', 'target', 0.64, null, 1) // not a finished day: left out
+  // FIS had too little history to replay: the "No replay" row (owner 2026-12-01)
+  await sql`update daytrade_signals set replay = '{"skipped": "only 9 full past session(s); need at least 20"}'::jsonb where symbol = 'FIS'`
 
   await page.goto('/daytrade')
   const record = page.getByRole('region', { name: 'Track record' })
@@ -377,6 +379,10 @@ test('the track record counts each list of finished days, before and after costs
   const cells = (name: RegExp) => last20.getByRole('row', { name }).getByRole('cell')
   // skill: 2.0, −1.36, 0.64 after costs (sum 1.28, average 0.43); 2.1, −1.26, 0.74 before (average 0.53)
   await expect(cells(/The skill's top 3/)).toHaveText(["The skill's top 3", '3', '2 / 1 / 0', '+0.53R', '+0.43R', '+1.28R'])
+  // split by replay: FIS had none; AAA and ERAS were replayed (2.0 and 0.64 after costs, 2.1 and 0.74 before)
+  await expect(cells(/No replay \(under 20/)).toHaveText(['No replay (under 20 days of history)', '1', '0 / 1 / 0', '−1.26R', '−1.36R', '−1.36R'])
+  await expect(cells(/With a replay/)).toHaveText(['With a replay', '2', '2 / 0 / 0', '+1.42R', '+1.32R', '+2.64R'])
+  await expect(record.getByText(/^No replay: the stock had fewer than 20 full days/)).toBeVisible()
   // after costs: 2.0, −1.0, 0.2, 1.0, −1.0 → average +0.24R, sum +1.20R; +0.34R before costs
   await expect(cells(/Top 3 after your costs/)).toHaveText(['Top 3 after your costs', '5', '2 / 2 / 1', '+0.34R', '+0.24R', '+1.20R'])
   // not picked: DDD only (HHH never finished, FFF's day is not finished)

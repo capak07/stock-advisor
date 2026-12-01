@@ -417,6 +417,9 @@ export interface ListRecord {
  */
 export interface TrackRecordData {
   skill: ListRecord
+  /** The skill's top 3 split by replay (owner 2026-12-01): whether the "OMH-type" picks beat the rest. */
+  skillNoReplay: ListRecord
+  skillReplay: ListRecord
   costs: ListRecord
   passed: ListRecord
 }
@@ -428,7 +431,15 @@ export interface RecordRow {
   netR: number | null
   skillRank: number | null
   bestRank: number | null
+  /** The replay was skipped (too little 5-minute history); absent counts as replayed. */
+  noReplay?: boolean
 }
+
+export const NO_REPLAY_ROW = 'No replay (under 20 days of history)'
+export const WITH_REPLAY_ROW = 'With a replay'
+export const NO_REPLAY_NOTE =
+  'No replay: the stock had fewer than 20 full days of 5-minute history, so its 10,000 replays could not run.'
+export const NO_REPLAY_CHIP = 'No replay'
 
 const average = (values: readonly number[]): number | null => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null)
 
@@ -477,8 +488,11 @@ const windows = (rows: readonly RecordRow[], doneDays: readonly string[]): ListR
  * pick, so it never counts as not picked.
  */
 export function trackRecord(rows: readonly RecordRow[], doneDays: readonly string[]): TrackRecordData {
+  const skill = rows.filter((r) => r.skillRank != null)
   return {
-    skill: windows(rows.filter((r) => r.skillRank != null), doneDays),
+    skill: windows(skill, doneDays),
+    skillNoReplay: windows(skill.filter((r) => r.noReplay === true), doneDays),
+    skillReplay: windows(skill.filter((r) => r.noReplay !== true), doneDays),
     costs: windows(rows.filter((r) => r.bestRank !== null), doneDays),
     passed: windows(rows.filter((r) => r.skillRank === null && r.bestRank === null), doneDays),
   }

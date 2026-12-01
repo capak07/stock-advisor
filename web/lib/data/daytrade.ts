@@ -81,8 +81,20 @@ type SignalDb = {
   net_r: unknown
 }
 
-/** A track-record row; `skill_rank` is missing before migration 0014. */
-type RecordDb = { day: string; status: Signal['status']; gross_r: unknown; net_r: unknown; skill_rank?: number | null; best_rank: number | null }
+/** A track-record row; `skill_rank` is missing before migration 0014 (and `replay` in that fallback). */
+type RecordDb = {
+  day: string
+  status: Signal['status']
+  gross_r: unknown
+  net_r: unknown
+  skill_rank?: number | null
+  best_rank: number | null
+  replay?: unknown
+}
+
+/** A skipped replay (too little history): `{ skipped: reason }`. */
+const replaySkipped = (replay: unknown): boolean =>
+  typeof replay === 'object' && replay !== null && 'skipped' in replay
 
 const toSignal = (r: SignalDb): Signal => ({
   id: r.id,
@@ -146,7 +158,7 @@ export async function loadDaytrade(supabase: Supabase, day: string): Promise<Day
           (await fetchAll((from, to) =>
             supabase
               .from('daytrade_signals')
-              .select('day, status, gross_r, net_r, skill_rank, best_rank')
+              .select('day, status, gross_r, net_r, skill_rank, best_rank, replay')
               .in('day', doneDays) // every signal: the ones in neither list are the "Not picked" row
               .order('day')
               .order('id')
@@ -190,6 +202,7 @@ export async function loadDaytrade(supabase: Supabase, day: string): Promise<Day
         netR: num(r.net_r),
         skillRank: r.skill_rank ?? null,
         bestRank: r.best_rank,
+        noReplay: replaySkipped(r.replay),
       })),
       doneDays,
     ),

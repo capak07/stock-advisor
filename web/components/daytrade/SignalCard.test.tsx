@@ -97,6 +97,15 @@ describe('SignalCard', () => {
     expect(text(render(signal()))).not.toContain('above the range high') // only a skill card has the strength
   })
 
+  it('a card whose replay could not run says No replay in its header, with the reason on hover', () => {
+    const skipped = render(signal({ replay: { skipped: 'only 9 full past session(s); need at least 20' } }), { list: 'skill' })
+    const head = skipped.split('class="answer')[0]
+    expect(head).toContain('data-testid="no-replay-chip"')
+    expect(text(head)).toContain('No replay')
+    expect(head).toContain('title="No replay: only 9 full past session(s); need at least 20"')
+    expect(render(signal())).not.toContain('no-replay-chip')
+  })
+
   it('a late open signal says so with the last price, and its chip reads Late', () => {
     const t = text(render(signal({ lastPrice: 68.4, lastAt: at('10:40') }), { fresh: false }))
     expect(t).toContain('Late: the price has moved since the signal')

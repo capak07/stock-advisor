@@ -7,11 +7,13 @@ import { shortDay } from '@/lib/dates'
 import {
   LATE_LINE,
   LATE_SHARES,
+  NO_REPLAY_CHIP,
   answerOf,
   costLine,
   etClock,
   fmtR,
   historyLine,
+  isSkipped,
   nyTime,
   oddsLine,
   outcomeLine,
@@ -60,6 +62,14 @@ function Head({
             <span className="chip" data-market={s.market}>
               {s.market}
             </span>
+            {isSkipped(s.replay) && (
+              <>
+                {' '}
+                <span className="chip" data-testid="no-replay-chip" title={oddsLine(s.replay)}>
+                  {NO_REPLAY_CHIP}
+                </span>
+              </>
+            )}
             {rank !== null && (
               <>
                 {' '}

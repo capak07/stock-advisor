@@ -1,10 +1,13 @@
 import { TriangleAlert } from 'lucide-react'
 import {
   COSTS_TITLE,
+  NO_REPLAY_NOTE,
+  NO_REPLAY_ROW,
   PASSED_SUB,
   PASSED_TITLE,
   SKILL_TITLE,
   TRACK_LABEL,
+  WITH_REPLAY_ROW,
   fmtR,
   recordEmptyLine,
   shortRecordLine,
@@ -15,12 +18,13 @@ import {
 const DASH = '—'
 const r = (value: number | null) => (value === null ? DASH : fmtR(value))
 
-/** One list's figures for a window; a list with no finished trade is a dash row with 0 trades. */
-function Row({ name, summary: t }: { name: string; summary: RecordSummary }) {
+/** One list's figures for a window; a list with no finished trade is a dash row with 0 trades. A `sub` row is part
+ * of the list above it (the skill's top 3 split by replay), indented under it. */
+function Row({ name, summary: t, sub = false }: { name: string; summary: RecordSummary; sub?: boolean }) {
   const none = t.count === 0
   return (
-    <tr>
-      <td>{name}</td>
+    <tr data-sub={sub || undefined}>
+      <td style={sub ? { paddingLeft: 20 } : undefined}>{name}</td>
       <td className="r num">{t.count}</td>
       <td className="num">{none ? DASH : `${t.target} / ${t.stop} / ${t.flat}`}</td>
       <td className="r num">{none ? DASH : r(t.avgGrossR)}</td>
@@ -32,6 +36,8 @@ function Row({ name, summary: t }: { name: string; summary: RecordSummary }) {
 
 function Window({ span, record }: { span: 20 | 60; record: TrackRecordData }) {
   const skill = span === 20 ? record.skill.last20 : record.skill.last60
+  const noReplay = span === 20 ? record.skillNoReplay.last20 : record.skillNoReplay.last60
+  const withReplay = span === 20 ? record.skillReplay.last20 : record.skillReplay.last60
   const costs = span === 20 ? record.costs.last20 : record.costs.last60
   const passed = span === 20 ? record.passed.last20 : record.passed.last60
   const id = `dt-record-${span}`
@@ -54,6 +60,8 @@ function Window({ span, record }: { span: 20 | 60; record: TrackRecordData }) {
           </thead>
           <tbody>
             <Row name={SKILL_TITLE} summary={skill} />
+            <Row name={NO_REPLAY_ROW} summary={noReplay} sub />
+            <Row name={WITH_REPLAY_ROW} summary={withReplay} sub />
             <Row name={COSTS_TITLE} summary={costs} />
             <Row name={PASSED_TITLE} summary={passed} />
           </tbody>
@@ -78,8 +86,11 @@ export function TrackRecord({ record }: { record: TrackRecordData }) {
       <p className="sub" style={{ margin: '0 0 4px' }}>
         {TRACK_LABEL}
       </p>
-      <p className="sub" style={{ margin: '0 0 12px' }}>
+      <p className="sub" style={{ margin: '0 0 4px' }}>
         {PASSED_SUB}
+      </p>
+      <p className="sub" style={{ margin: '0 0 12px' }}>
+        {NO_REPLAY_NOTE}
       </p>
       {empty !== null ? (
         <p className="sub" style={{ margin: 0 }}>

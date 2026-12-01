@@ -10,8 +10,13 @@ import {
   seedPrediction,
   seedRun,
   seedVerdict,
+  seedWeekly5Model,
+  seedWeekly5Pick,
   sql,
+  today,
 } from './db'
+import { addDays } from '../lib/dates'
+import { TOP5_EMPTY, TOP5_LINE, TOP5_TITLE, weekStart, type Weekly5Status } from '../lib/weekly5'
 
 test.beforeEach(async () => {
   await resetData()
@@ -83,6 +88,120 @@ test('picks page before any run says there is no run yet (Review Focus 2)', asyn
   await expect(page.getByText(/^Picks appear after the first published run\./)).toBeVisible()
   await expect(page.getByText(/best chance/i)).toHaveCount(0)
   await expect(page.locator('article.pick')).toHaveCount(0)
+})
+
+const top5 = (page: Page) => page.getByTestId('weekly5')
+
+/** This week's five (made-up symbols), bought at 51.00 on Monday: AAA reached +10% that day, the rest are open. */
+async function seedThisWeek() {
+  const monday = weekStart(today())
+  for (const [i, symbol] of ['AAA', 'BBB', 'CCC', 'DDD', 'EEE'].entries()) {
+    const target = i === 0
+    await seedWeekly5Pick({
+      weekOf: monday,
+      rank: i + 1,
+      symbol,
+      name: `${symbol} Corp`,
+      pUp: 0.31 - i / 100,
+      pDrop: 0.12,
+      entry: 51,
+      target: 56.1,
+      stop: 48.45,
+      lastDay: monday,
+      lastClose: target ? 56.4 : 52.53,
+      exitDay: target ? monday : null,
+      exitPrice: target ? 56.1 : null,
+      status: target ? 'target' : 'open',
+      resultPct: target ? 10 : null,
+    })
+  }
+}
+
+/** Last week's five, settled: two reached +10%, two stopped at −5%, one closed at the end up 2.4%. */
+async function seedLastWeek() {
+  const monday = addDays(weekStart(today()), -7)
+  const outcomes: [Weekly5Status, number][] = [['target', 10], ['target', 10], ['stop', -5], ['stop', -5], ['closed', 2.4]]
+  for (const [i, [status, resultPct]] of outcomes.entries()) {
+    await seedWeekly5Pick({
+      weekOf: monday,
+      rank: i + 1,
+      symbol: `ZQ${i + 1}`,
+      name: null,
+      entry: 51,
+      target: 56.1,
+      stop: 48.45,
+      lastDay: addDays(monday, 2),
+      lastClose: 52,
+      exitDay: addDays(monday, status === 'closed' ? 4 : 2),
+      status,
+      resultPct,
+    })
+  }
+}
+
+test("the Picks page leads with this week's top 5 and its record", async ({ page }) => {
+  await seedWeekly5Model()
+  await seedThisWeek()
+  await seedLastWeek()
+  await page.goto('/picks')
+
+  // above the picks (no picks run: their empty state)
+  const section = top5(page)
+  const empty = page.getByRole('region', { name: 'No run yet' })
+  await expect(section).toBeVisible()
+  await expect(empty).toBeVisible()
+  const [sectionBox, emptyBox] = [await section.boundingBox(), await empty.boundingBox()]
+  expect(sectionBox!.y).toBeLessThan(emptyBox!.y)
+
+  await expect(section.getByRole('heading', { name: TOP5_TITLE, level: 2 })).toBeVisible()
+  await expect(section).toContainText(TOP5_LINE)
+  const rows = section.getByTestId('weekly5-pick')
+  await expect(rows).toHaveCount(5)
+  await expect(rows.first()).toContainText('AAA')
+  await expect(rows.first()).toContainText('Chance of +10%: 31%')
+  await expect(rows.first()).toContainText('Drop risk: 12%')
+  await expect(rows.first()).toContainText('Target $56.10 · Stop $48.45')
+  await expect(rows.first()).toContainText('Reached +10% on')
+  await expect(rows.first()).toContainText('+10.0% before costs')
+  await expect(rows.nth(1)).toContainText('BBB')
+  await expect(rows.nth(1)).toContainText('Open · last close $52.53 (+3.0% on the entry)')
+
+  // the record: this week's AAA and last week's five
+  const record = section.getByTestId('weekly5-record')
+  await expect(record).toContainText('6 finished picks: 3 reached +10%')
+  await expect(record).toContainText('2 stopped')
+  await expect(record).toContainText('1 closed at the end')
+  await expect(record).toContainText('+3.7% a pick before costs, +3.5% after costs')
+  await expect(record).toContainText('Misses averaged −2.7% after costs')
+  await expect(section.getByTestId('weekly5-test-line')).toHaveText(
+    'In testing 2021–2026 on stocks still listed today, the top 5 reached +10% on 24% of picks; average after costs +0.4% a pick (2021–2023) and +0.9% (2024–2026); misses averaged −1.9%.',
+  )
+
+  const earlier = section.getByTestId('weekly5-earlier')
+  await expect(earlier.getByRole('heading', { level: 3 })).toHaveText(/^Week of \w{3}, \w{3} \d{1,2}$/)
+  await expect(earlier).toContainText('ZQ1')
+  await expect(earlier).toContainText('Stopped on')
+  await expect(earlier).toContainText('Closed at the end, ')
+  // display only: the section has no button
+  await expect(section.getByRole('button')).toHaveCount(0)
+})
+
+test('with no runs yet the Picks page says when the first list comes', async ({ page }) => {
+  await page.goto('/picks')
+  await expect(top5(page)).toContainText(TOP5_EMPTY)
+  await expect(top5(page)).not.toContainText(TOP5_LINE)
+  await expect(top5(page).getByTestId('weekly5-pick')).toHaveCount(0)
+})
+
+test("a skipped weekly stage says why there is no list this week", async ({ page }) => {
+  await seedWeekly5Model()
+  await seedLastWeek()
+  const skipped = 'only 3 of 7 stocks priced for 2026-12-04'
+  await seedRun({ kind: 'pre_open', status: 'success', published: true, finished: new Date().toISOString(), summary: { weekly5: { skipped } } })
+  await page.goto('/picks')
+  await expect(top5(page).getByTestId('weekly5-no-list')).toHaveText(`No list this week: ${skipped}`)
+  await expect(top5(page).getByTestId('weekly5-pick')).toHaveCount(0)
+  await expect(top5(page).getByTestId('weekly5-earlier')).toContainText('ZQ1')
 })
 
 const TSX_BASIS = 'Price and sector only: TSX stocks have no company filings in this model, so weigh this call accordingly.'

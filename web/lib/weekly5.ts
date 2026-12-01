@@ -128,7 +128,7 @@ export function planOf(p: Weekly5Pick): { exact: boolean; target: number; stop: 
 }
 
 /** "Mon, Dec 7" */
-const weekDay = (day: string): string =>
+export const weekDay = (day: string): string =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 /** Where the pick stands, in one line. */

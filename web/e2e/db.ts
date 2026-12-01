@@ -2,6 +2,7 @@ import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
 import type { ChancePick } from '../lib/chance'
+import { weekStart, type Weekly5Pick } from '../lib/weekly5'
 import type { Backtest, BacktestReport, Runner } from '../lib/runners'
 import { localStack } from './stack'
 
@@ -17,7 +18,7 @@ export async function resetData() {
   // runs cascades to source_health, features_live, predictions, picks, verdicts and screen ranks; models to model_files
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
-            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks
+            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -701,5 +702,76 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     premarket_price: p.premarketPrice,
     premarket_move: p.premarketMove,
     premarket_at: p.premarketAt,
+  })}`
+}
+
+/** One group of a weekly top 5 walk-forward test, as the pipeline stores it (snake case; fractions and percents). */
+const WEEKLY5_TEST = { picks: 1500, reached: 0.24, stopped: 0.41, avg_gross_pct: 0.8, avg_net_pct: 0.6, miss_net_pct: -1.9, worst_net_pct: -32 }
+
+/** A trained weekly top 5 model with its walk-forward test. Defaults: trained an hour ago on data to 3 days ago,
+ * tested 2021-01-04 to 2026-11-23, an average after costs of +0.4% a pick before 2024 and +0.9% from it. */
+export async function seedWeekly5Model(over: { trainedAt?: string; dataTo?: string; backtest?: JSONValue } = {}) {
+  const backtest = over.backtest ?? {
+    from: '2021-01-04',
+    to: '2026-11-23',
+    cut: '2024-01-01',
+    all: WEEKLY5_TEST,
+    older: { ...WEEKLY5_TEST, avg_net_pct: 0.4 },
+    newer: { ...WEEKLY5_TEST, avg_net_pct: 0.9 },
+  }
+  await sql`insert into weekly5_models ${sql({
+    trained_at: over.trainedAt ?? new Date(Date.now() - 3_600_000).toISOString(),
+    data_to: over.dataTo ?? daysAgo(3),
+    settings: sql.json({ rounds: 300 }),
+    up_model: 'up model',
+    drop_model: 'drop model',
+    backtest: sql.json(backtest),
+  })}`
+}
+
+/** One `weekly5_picks` row. Defaults: AAA (a made-up stock), ranked 1st on this week's list (its Monday) with a 31%
+ * chance of +10% and a 12% drop risk, listed at a US$50.00 close with a 0.2% spread, not yet bought. */
+export async function seedWeekly5Pick(over: Partial<Weekly5Pick> = {}) {
+  const p: Weekly5Pick = {
+    id: 0,
+    weekOf: weekStart(today()),
+    rank: 1,
+    symbol: 'AAA',
+    name: 'Aaa Corp',
+    pUp: 0.31,
+    pDrop: 0.12,
+    prevClose: 50,
+    spreadPct: 0.2,
+    entry: null,
+    target: null,
+    stop: null,
+    lastDay: null,
+    lastClose: null,
+    exitDay: null,
+    exitPrice: null,
+    status: 'open',
+    skipReason: null,
+    resultPct: null,
+    ...over,
+  }
+  await sql`insert into weekly5_picks ${sql({
+    week_of: p.weekOf,
+    rank: p.rank,
+    symbol: p.symbol,
+    name: p.name,
+    p_up: p.pUp,
+    p_drop: p.pDrop,
+    prev_close: p.prevClose,
+    spread_pct: p.spreadPct,
+    entry: p.entry,
+    target: p.target,
+    stop: p.stop,
+    last_day: p.lastDay,
+    last_close: p.lastClose,
+    exit_day: p.exitDay,
+    exit_price: p.exitPrice,
+    status: p.status,
+    skip_reason: p.skipReason,
+    result_pct: p.resultPct,
   })}`
 }

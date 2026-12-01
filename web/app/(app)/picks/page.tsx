@@ -4,11 +4,14 @@ import { OrderDisclaimer } from '@/components/OrderGuide'
 import { MarketPicks, PicksEmpty } from '@/components/picks/MarketPicks'
 import { PicksTabs } from '@/components/picks/PicksTabs'
 import { ExitEarlyCard, VerdictList } from '@/components/picks/VerdictList'
+import { WeeklyTop5 } from '@/components/picks/WeeklyTop5'
 import { ownerClient } from '@/lib/auth'
 import { loadBestChances } from '@/lib/data/best-chance'
 import { loadPicks } from '@/lib/data/picks'
 import { loadPortfolio } from '@/lib/data/portfolio'
+import { loadWeekly5 } from '@/lib/data/weekly5'
 import { todayInToronto } from '@/lib/dates'
+import { nyTime } from '@/lib/daytrade'
 import { pickGuide } from '@/lib/guidance'
 import { pickCount } from '@/lib/picks'
 import type { Market } from '@/lib/portfolio/types'
@@ -18,14 +21,20 @@ import { KIND_LABEL, runTime } from '@/lib/runs'
 export const metadata: Metadata = { title: "Today's Picks" }
 
 /**
- * Today's Picks (spec §7.4, mockup picks_2.html): each market's Swing and Position picks from the
+ * Today's Picks (spec §7.4, mockup picks_2.html): This week's top 5 first (its own weekly list, record
+ * and test; components/picks/WeeklyTop5), then each market's Swing and Position picks from the
  * latest published run under a US | TSX control; when neither market picked anything, one empty
  * state with the run's best chance against the 58% bar; before any run, "No run yet".
  */
 export default async function PicksPage() {
   const supabase = await ownerClient()
   if (!supabase) return null // the layout is showing the not-the-owner notice
-  const [{ run, markets, verdicts, check }, data] = await Promise.all([loadPicks(supabase), loadPortfolio(supabase)])
+  const today = nyTime(new Date().toISOString()).day
+  const [{ run, markets, verdicts, check }, data, weekly5] = await Promise.all([
+    loadPicks(supabase),
+    loadPortfolio(supabase),
+    loadWeekly5(supabase, today),
+  ])
   const total = markets.reduce((sum, m) => sum + pickCount(m), 0)
   const chances = run && total === 0 ? await loadBestChances(supabase, run.id) : []
 
@@ -39,6 +48,9 @@ export default async function PicksPage() {
     </div>
   )
 
+  // This week's top 5 leads the page, above the run's picks
+  const top5 = <WeeklyTop5 data={weekly5} today={today} />
+
   // a run's exit-early advice is never behind a tab: each market's card, always on screen
   const exits = markets.map((m) => <ExitEarlyCard key={m.market} market={m.market} exits={m.exitedEarly} />)
 
@@ -46,6 +58,7 @@ export default async function PicksPage() {
     return (
       <main className="page">
         {head}
+        {top5}
         <PicksEmpty run={run} chances={chances} markets={markets} />
         {exits}
       </main>
@@ -85,6 +98,7 @@ export default async function PicksPage() {
     <main className="page">
       <PickBuyDrawer rates={[...data.fx.rates]} today={todayInToronto()}>
         {head}
+        {top5}
         {exits}
         <PicksTabs
           counts={{ US: pickCount(byMarket('US')), TSX: pickCount(byMarket('TSX')) }}

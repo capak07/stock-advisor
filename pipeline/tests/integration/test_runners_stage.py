@@ -3,6 +3,8 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from advisor.models import ET
+from advisor.premarket import Quote
 from advisor.runners.live import runners_stage
 from advisor.runners.rule import STARTING, Bar
 from advisor.store import repo
@@ -224,3 +226,88 @@ def test_an_unadjusted_reverse_split_bar_does_not_book_a_fake_target(db):  # the
     row = db.execute("select status, entry, stop, exit_price, gross_r from runner_signals").fetchone()
     assert (row["status"], float(row["entry"]), float(row["stop"]), float(row["exit_price"])) == ("target", 19.2, 14.4, 28.8)
     assert float(row["gross_r"]) == pytest.approx(2.0)
+
+
+AT = datetime(2026, 11, 16, 8, 20, tzinfo=ET)
+FOUR = ("AKAN", "UP", "QUIET", "DOWN")
+
+
+def four_signals():
+    """Four stocks that all ignited on D, each closing at $1.36."""
+    bars = {s: then(quiet(price=0.672, symbol=s), **AKAN) for s in FOUR}
+    return bars, [info(s) for s in FOUR]
+
+
+def premarket_four(asked=None):
+    def fetch(symbols):
+        if asked is not None:
+            asked.append(list(symbols))
+        return {
+            "AKAN": Quote("priced", 1.19, 1.36, AT),  # below the close: fading
+            "UP": Quote("priced", 1.63, 1.36, AT),
+            "QUIET": Quote("no_trades", prev_close=1.36),
+            "DOWN": Quote("failed"),
+        }
+
+    return fetch
+
+
+def premarket_rows(db):
+    return {r["symbol"]: r for r in db.execute(
+        "select symbol, premarket_status, premarket_price, premarket_move, premarket_at from runner_signals"
+    ).fetchall()}
+
+
+def test_each_new_signal_stores_its_premarket_status_price_move_and_time(db):
+    bars, universe = four_signals()
+    asked: list = []
+    got = runners_stage(db, bars, universe, NOW, premarket=premarket_four(asked))
+    assert got["signals"] == 4 and got["premarket"] == {"priced": 2, "no_trades": 1, "failed": 1}
+    assert len(asked) == 1 and sorted(asked[0]) == sorted(FOUR)
+    rows = premarket_rows(db)
+    assert (rows["AKAN"]["premarket_status"], float(rows["AKAN"]["premarket_price"]), rows["AKAN"]["premarket_at"]) == (
+        "priced", 1.19, AT)
+    assert float(rows["AKAN"]["premarket_move"]) == pytest.approx(1.19 / 1.36 - 1)
+    assert float(rows["UP"]["premarket_move"]) == pytest.approx(1.63 / 1.36 - 1) and float(rows["UP"]["premarket_move"]) > 0
+    for symbol, status in (("QUIET", "no_trades"), ("DOWN", "failed")):
+        assert (rows[symbol]["premarket_status"], rows[symbol]["premarket_price"], rows[symbol]["premarket_move"],
+                rows[symbol]["premarket_at"]) == (status, None, None, None)
+
+
+def test_without_a_fetcher_the_premarket_fields_stay_null(db):
+    bars, universe = four_signals()
+    got = runners_stage(db, bars, universe, NOW)
+    assert "premarket" not in got
+    assert {tuple(r.values())[1:] for r in premarket_rows(db).values()} == {(None, None, None, None)}
+
+
+def test_a_raising_fetcher_marks_every_signal_failed_and_still_stores_them(db):
+    def boom(symbols):
+        raise RuntimeError("Yahoo fell over")
+
+    bars, universe = four_signals()
+    got = runners_stage(db, bars, universe, NOW, premarket=boom)
+    assert got["signals"] == 4 and got["premarket"] == {"priced": 0, "no_trades": 0, "failed": 4}
+    assert {r["premarket_status"] for r in premarket_rows(db).values()} == {"failed"}
+
+
+def test_a_symbol_left_out_or_a_non_quote_counts_as_failed(db):
+    bars, universe = four_signals()
+    got = runners_stage(db, bars, universe, NOW, premarket=lambda symbols: {"AKAN": None, "UP": "oops"})
+    assert got["premarket"] == {"priced": 0, "no_trades": 0, "failed": 4}
+    assert {r["premarket_status"] for r in premarket_rows(db).values()} == {"failed"}
+
+
+def test_no_request_without_new_signals_and_the_fields_are_written_once(db):
+    asked: list = []
+    runners_stage(db, {"AKAN": akan()}, [info("AKAN")], NOW, premarket=premarket_four(asked))
+    assert len(asked) == 1
+    day2 = [*akan(), daily("AKAN", AKAN_AFTER[0])]
+    got = runners_stage(db, {"AKAN": day2}, [info("AKAN")], NOW + timedelta(days=1), premarket=premarket_four(asked))
+    assert len(asked) == 1 and "premarket" not in got  # D+1 has no new signal: nothing asked
+    got = runners_stage(db, {"AKAN": akan()}, [info("AKAN")], NOW, premarket=lambda s: {"AKAN": Quote("priced", 9.0, 1.36, AT)})
+    assert got["signals"] == 0 and "premarket" not in got  # a re-run the same morning asks nothing and keeps the first
+    row = premarket_rows(db)["AKAN"]
+    assert (row["premarket_status"], float(row["premarket_price"])) == ("priced", 1.19)
+    [open_row] = repo.unsettled_runner_signals(db)
+    assert (open_row["status"], float(open_row["entry"])) == ("open", 1.92)  # tracking is unchanged

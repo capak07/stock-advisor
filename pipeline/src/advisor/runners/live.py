@@ -12,6 +12,7 @@ import psycopg
 
 from advisor.collectors.sec import SecEdgar
 from advisor.models import ET, DailyBar, Market, SymbolInfo
+from advisor.premarket import FAILED, Premarket, Quote
 from advisor.runners.cost import cost_r, spread_pct
 from advisor.runners.plan import Outcome, Plan, plan_for
 from advisor.runners.rule import STARTING, Rule, Series, ignitions, series_of, stats_at
@@ -95,6 +96,24 @@ def _add_warnings(
     return error
 
 
+def _add_premarket(rows: list[dict], premarket: Premarket | None) -> dict[str, int] | None:
+    """Each row's pre-market status, price, move and time, and the counts by status; None when nothing was asked.
+
+    One fetch for all the rows. A fetcher that raises fails every row; a symbol it leaves out, or answers
+    with anything but a Quote, counts as failed, so nothing here raises into the stage.
+    """
+    if premarket is None or not rows:
+        return None
+    try:
+        got = premarket([row["symbol"] for row in rows])
+        quotes = [q if isinstance(q := got.get(row["symbol"]), Quote) else FAILED for row in rows]
+    except Exception:  # noqa: BLE001 - display only: a failed fetch must not lose the day's signals
+        quotes = [FAILED] * len(rows)
+    for row, q in zip(rows, quotes, strict=True):
+        row.update(premarket_status=q.status, premarket_price=q.price, premarket_move=q.move, premarket_at=q.at)
+    return {status: sum(q.status == status for q in quotes) for status in ("priced", "no_trades", "failed")}
+
+
 def _signal_bar(row: Mapping, s: Series | None) -> tuple[float, float]:
     """D's close and low on the same price scale as the entry.
 
@@ -150,12 +169,15 @@ def runners_stage(
     sec: SecEdgar | None = None,
     splits: Splits | None = None,
     clock: Callable[[], float] = time.monotonic,
-) -> dict[str, int | str]:
+    premarket: Premarket | None = None,
+) -> dict[str, int | str | dict[str, int]]:
     """Store D's ignitions, then track every unsettled signal by its own rule version.
 
     D is the last US session before the run's New York date; no bar after D is read. The filings and
     splits are fetched first; every write happens in one transaction, so a failure changes nothing.
-    A failed split fetch is named under `splits_error`.
+    A failed split fetch is named under `splits_error`. Each new signal (not already stored) also gets its
+    pre-market status, price, move and time from one `premarket` fetch, before any write; they are written
+    once, with the signal, and the counts by status go under `premarket`. With no fetcher they stay null.
     """
     today = now_utc.astimezone(ET).date()
     d = previous_sessions(today - timedelta(days=1), 1)[0]
@@ -164,7 +186,9 @@ def runners_stage(
     version, rule = (0, STARTING) if live is None else (live[0], Rule.from_settings(live[1]))
     found, suspect = _signals(series, universe, d, version, rule)
     splits_error = _add_warnings(found, today, sec, splits, clock)
-    counts: dict[str, int | str] = {
+    stored = repo.stored_runner_symbols(conn, d)
+    tally = _add_premarket([row for row in found if row["symbol"] not in stored], premarket)
+    counts: dict[str, int | str | dict[str, int]] = {
         "signals": 0, "split_suspect": suspect, "entered": 0, "closed": 0, "open": 0, "unchecked": 0,
         "split_wait": 0,
     }
@@ -185,6 +209,8 @@ def runners_stage(
             counts["open"] += status == "open"
             counts["split_wait"] += split_wait
         repo.prune_runner_signals(conn, today - KEPT)
+    if tally is not None:
+        counts["premarket"] = tally
     if splits_error is not None:
         counts["splits_error"] = splits_error
     return counts

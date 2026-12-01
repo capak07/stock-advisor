@@ -1363,6 +1363,12 @@ def insert_runner_signal(conn: psycopg.Connection, row: Mapping[str, Any]) -> bo
     return cur.rowcount == 1
 
 
+def stored_runner_symbols(conn: psycopg.Connection, signal_day: date) -> set[str]:
+    """The symbols already stored as signals for `signal_day`."""
+    rows = conn.execute("select symbol from runner_signals where signal_day = %s", (signal_day,)).fetchall()
+    return {row["symbol"] for row in rows}
+
+
 def unsettled_runner_signals(conn: psycopg.Connection) -> list[dict]:
     """Signals still waiting for their entry or still open, oldest first."""
     return conn.execute(

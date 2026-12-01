@@ -13,7 +13,7 @@
 - **`web/lib/orders.ts`:** `isMarketHours(now)`, `planBuy`, `planSell`, `planTrim`, `planStop` and `planRecurring`.
   - Each returns an `OrderPlan { steps: { text, kind, … }[]; notes: string[] }`. Show `steps[].text` in order, then `notes` as small print.
   - An `Instrument` is `{ assetType, currency, price, atrPct, dollarVolume20 }`.
-  - **Coins trade in CAD in Wealthsimple:** for a coin, pass `currency: 'CAD'` and a CAD price, and convert any USD stop with the latest USD/CAD rate.
+  - **Coins trade in CAD at the broker:** for a coin, pass `currency: 'CAD'` and a CAD price, and convert any USD stop with the latest USD/CAD rate.
 - **The data on each item:**
   - `PickView.atrPct`, `PickView.dollarVolume20` (`web/lib/data/picks.ts`). The price is `entry`, the stop is `stop`, and the currency is US→USD, TSX→CAD.
   - `HoldingAction.refPrice`, `atrPct`, `dollarVolume20` and `previousStop` (`web/lib/portfolio/actions.ts`). A coin's `refPrice`, `trailingStop` and `previousStop` are USD (Coinbase): convert them to CAD.
@@ -49,7 +49,7 @@
    - each stock line gets `planBuy` for its `amount` (no stop);
    - the BTC line gets `planBuy` for the crypto instrument at `crypto.priceCad`, and `planRecurring({ amountCad, symbol: 'BTC' })` under it;
    - without a BTC price, show only the recurring line.
-6. **A disclaimer line, once per page** where guidance shows: "Order guidance is a rule of thumb for Wealthsimple's order types, not a price forecast."
+6. **A disclaimer line, once per page** where guidance shows: "Order guidance is a rule of thumb for the broker's order types, not a price forecast."
 7. **Tests:**
    - **Playwright:** extend the existing specs (`picks.spec.ts`, `watchlist-settings.spec.ts`, `portfolio.spec.ts`, `invest.spec.ts`). Assert:
      - a pick card shows "Limit buy" and "stop-limit sell";

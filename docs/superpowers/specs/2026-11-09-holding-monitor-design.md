@@ -6,7 +6,7 @@ Claude ("go with recommended approach and what suits best"). Calls Claude made a
 
 ## Why
 
-The owner holds stocks for weeks to months. Between runs they want to know what happened to the stocks
+Holdings are kept for weeks to months. Between runs the owner wants to know what happened to the stocks
 they own or watch: news, company filings, earnings, insiders trading, and whether a price they care
 about was reached. Today the pipeline already fetches almost all of this on every run (8-Ks, XBRL
 financials, earnings dates, Form 4 insider trades), but apart from news it keeps none of it and the app

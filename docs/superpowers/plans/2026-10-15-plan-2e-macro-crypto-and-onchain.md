@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add nine keyless sources and price the owner's crypto in the holdings phase:
+**Goal:** Add nine keyless sources and price held crypto in the holdings phase:
 - **Macro:**
   - FRED series (#20, core);
   - FOMC statements, minutes and meeting dates (#21);
@@ -55,7 +55,7 @@ The research behind this plan is in `.superpowers/research/plan-2e/` (`macro.md`
 ## Plan-level decisions
 
 - **The roadmap's 2e is split in two.** It named 16 sources.
-  - This plan keeps the nine that describe the market as a whole or the owner's crypto.
+  - This plan keeps the nine that describe the market as a whole or held crypto.
   - Options, catalysts and Canadian short positions move to a new Plan 2h. Each of them needs a company-name → symbol map, or a PDF and file format still to be confirmed, which is a different shape of work.
 - **FRED (core): one request per series.**
   - Several series in one request come back as a ZIP when their dates differ, and a multi-series start date (`cosd`) is silently ignored.
@@ -116,8 +116,8 @@ The research behind this plan is in `.superpowers/research/plan-2e/` (`macro.md`
 The five conditions most likely to hurt the owner that the per-source tests alone wouldn't catch. Each has a test in the task that owns it.
 
 1. **CoinGecko is rate-limited at the moment the crypto is priced.** GitHub's runners share IPs. The holding must still be valued from its last quote (2-day freshness), and the run is degraded rather than failed. Task 8: `test_a_failing_coingecko_values_holdings_from_its_last_quote`.
-2. **The owner holds MATIC and POL at once.** Both must be priced from POL's quote, with one ticker in the request. Task 6: `test_matic_and_pol_held_together_are_both_priced_from_one_ticker`.
-3. **A coin one exchange doesn't list.** Wealthsimple lists coins that Coinbase or Kraken may not. Its 404, or Kraken's "Unknown asset pair", means no candles, not a failure, and the coin still gets a features row from its quote.
+2. **A portfolio holds MATIC and POL at once.** Both must be priced from POL's quote, with one ticker in the request. Task 6: `test_matic_and_pol_held_together_are_both_priced_from_one_ticker`.
+3. **A coin one exchange doesn't list.** The broker lists coins that Coinbase or Kraken may not. Its 404, or Kraken's "Unknown asset pair", means no candles, not a failure, and the coin still gets a features row from its quote.
    - Task 7: `test_a_coin_coinbase_does_not_list_has_no_candles` and `test_a_coin_kraken_does_not_list_has_no_candles`.
    - Task 8: `test_a_coin_with_only_a_quote_or_old_candles_still_gets_a_row`.
 4. **FRED answers a page that is not the series' CSV**, such as a bot challenge sent with HTTP 200. Only that series fails; the rest of the macro data still arrives. Task 1: `test_anything_but_the_series_csv_is_an_error` and `test_a_failing_series_is_a_partial_result`.

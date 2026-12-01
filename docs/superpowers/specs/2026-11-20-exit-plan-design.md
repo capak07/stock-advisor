@@ -70,7 +70,7 @@ What the research found (sources at the end):
 
 - **A. Formula from the model's range.** Fit a normal curve to q10/q50/q90 and read touch chances from
   the reflection formula. Cheap, but real stocks jump and gap more than the formula assumes, most of
-  all the small caps and coins the owner holds, so the chances would run confident.
+  all the small caps and coins in a portfolio, so the chances would run confident.
 - **B. Simulated price paths.** Replay possible paths built from the asset's own past daily moves,
   scaled to the model's range, and count how many touch each level. One method gives every number,
   keeps the asset's jumpiness, and works without a forecast. **Chosen** by the owner ("go with the best
@@ -229,8 +229,8 @@ WXYZ        US$1.02         Range by Dec 19: US$0.95 – 1.20 – 1.55 (0%)     
 - Currency is the asset's own, as stops are (`stopCurrency`).
 
 **"How to place it"** (`web/lib/orders.ts`): a sell-at line, "Limit sell {qty} sh at {sell_at}, expiry
-90 days", only for whole shares (Wealthsimple fills fractions as market orders only). **To verify
-before building:** whether Wealthsimple accepts a limit sell and a stop-limit sell on the same shares
+90 days", only for whole shares (the broker fills fractions as market orders only). **To verify
+before building:** whether the broker accepts a limit sell and a stop-limit sell on the same shares
 at once (shares already owned can't carry a bracket). If it doesn't, the line is not shown for a
 holding with a stop; the price alert below does the job instead and the stop stays in place. The stop
 always wins that conflict.
@@ -272,7 +272,7 @@ always wins that conflict.
   A holding sold or exited before then is left out of the stated-against-realised figures.
 - **Alert:** "Alert me at {sell_at}" opens the existing alert form prefilled (direction above, the
   plan's price, note "exit plan sell-at"); the owner saves it, so the insert stays the owner's.
-- **Limit sell beside a stop:** hidden by default for a holding with a stop, until the Wealthsimple
+- **Limit sell beside a stop:** hidden by default for a holding with a stop, until the broker
   check says both orders can stand on the same shares.
 - **2026-11-20, controller rulings R5 and R3** *(calls)*: the re-check date is the feature day plus the plan's own horizon, also for a holding linked to an open pick (the pick's later exit-by stays only in `exit_by`), replacing §1's last sentence on the horizon; coin plans are volatility-only for now, and §2's coin-with-forecast path is deferred.
 - **2026-11-20, controller ruling R12** *(call)*: the simulated stop trails along each path as `trailing_stop` moves it (today's ATR fraction held fixed; the highest close starts at today's price), replacing §3's "held fixed" and the fixed-stop note above. Reason: the benchmark check walks a trailing stop, and against it the fixed-stop chance was 24 points off on driftless random walks (9.6 after the change, inside the 10-point tolerance). Without an ATR or a trail multiple the stop stays fixed.
@@ -284,7 +284,7 @@ always wins that conflict.
 ## Constraints
 
 - The stage must stay inside the run's time budget: 4,000 × ≤126 steps per holding is vectorised numpy,
-  a few milliseconds each. The owner holds a handful of positions.
+  a few milliseconds each. A portfolio holds a handful of positions.
 - Point-in-time: the benchmark variant reads nothing dated on or after the sample day's next session.
 - Full-US walk-forward runs out of memory in Docker; the variant samples pairs and must run within
   `benchmark.yml`'s limits (the "80% rule" on timings applies).
@@ -299,7 +299,7 @@ always wins that conflict.
 - How many (stock, day) pairs the variant samples, chosen from measured timings.
 - Where the latest benchmark result per class is read from at run time (the stored benchmark report is
   the intended source).
-- The Wealthsimple check in §7, recorded in the order-guidance design's Sources.
+- The broker check in §7, recorded in the order-guidance design's Sources.
 
 ## Sources
 

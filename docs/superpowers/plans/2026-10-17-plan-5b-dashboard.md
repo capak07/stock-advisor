@@ -500,7 +500,7 @@ export const isValidSymbol = (symbol: string, assetType: AssetType): boolean =>
 
 export const marketOf = (symbol: string): Market => (symbol.endsWith('.TO') ? 'TSX' : 'US')
 
-/** Wealthsimple trades US stocks in USD and everything else, coins included, in CAD (spec rev 2). */
+/** The broker trades US stocks in USD and everything else, coins included, in CAD (spec rev 2). */
 export const tradeCurrency = (assetType: AssetType, symbol: string): Currency =>
   assetType === 'stock' && marketOf(symbol) === 'US' ? 'USD' : 'CAD'
 ```
@@ -5637,7 +5637,7 @@ End the message with your `Co-Authored-By:` trailer.
 - **The trade's account and currency** come from the symbol:
   - the crypto account means a coin;
   - a US stock trades in USD, everything else in CAD (spec rev 2).
-- **A USD trade's rate** defaults to the Bank of Canada rate on or before its day; the owner can type Wealthsimple's rate instead. A blank rate is filled in by the server.
+- **A USD trade's rate** defaults to the Bank of Canada rate on or before its day; the owner can type the broker's rate instead. A blank rate is filled in by the server.
 - **A stock missing from the lists** (`symbols`) asks "save it anyway?". A held stock Yahoo can't price leaves every run degraded, and ETFs aren't listed.
 - **A sell** must come from an open position, be no more than is held, and be dated no earlier than the position's opening.
 - **The sell form previews the gain** at average cost, with the account's tax note.
@@ -6294,7 +6294,7 @@ function BuyForm({ rates, today, onDone, onCancel }: FormProps) {
             <Field
               label="USD/CAD rate"
               error={error('fxRate')}
-              hint={boc.from ? `Bank of Canada, ${shortDay(boc.from)}. Enter Wealthsimple's rate to include its fee.` : 'Enter the rate you paid.'}
+              hint={boc.from ? `Bank of Canada, ${shortDay(boc.from)}. Enter the broker's rate to include its fee.` : 'Enter the rate you paid.'}
             >
               <input
                 className="input num-input"
@@ -7245,7 +7245,7 @@ const FIELDS: { name: keyof SettingsValues; title: string; help: string; unit: s
   {
     name: 'crypto_fee_pct',
     title: 'Crypto spread',
-    help: "Wealthsimple's crypto spread, paid on the way in and out.",
+    help: "The broker's crypto spread, paid on the way in and out.",
     unit: '% each way',
     mode: 'decimal',
     section: 'costs',

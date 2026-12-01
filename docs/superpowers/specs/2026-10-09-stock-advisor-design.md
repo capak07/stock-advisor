@@ -10,7 +10,7 @@
 - **Rev 2 (2026-10-13):** owner decisions:
   1. **Keyless data:** no data source may need an API key or an account. Alpaca, FMP, Finnhub, Alpha Vantage, the Reddit API and Etherscan are removed. Yahoo becomes the only stock price source, and unconfirmed price jumps are flagged instead of dropped.
   2. **Canadian market:** all **TSX** stocks are scanned for picks alongside US stocks.
-  3. **Accounts:** the owner holds stocks in a Wealthsimple **TFSA** and crypto in a Wealthsimple **Crypto account**, and US trades are converted from CAD each time. Canadian tax rules replace the US ones, and the portfolio is shown in CAD.
+  3. **Accounts:** stocks are held in Canadian brokerage accounts and crypto in a crypto account, and US trades are converted from CAD each time. Canadian tax rules replace the US ones, and the portfolio is shown in CAD.
 
   Rev 2 also records the design refinements Plans 1 and 2a settled: the collector protocol, the least-privilege database role, tracked migrations and the health check.
 - **2026-10-26:** owner decisions on the weekly model: (1) a horizon whose calibration is unmeasured or over 5 points is unusable and the model is promoted on its usable horizons; (2) once the active model is 28 days old, any model passing calibration replaces it; (3) the backtest's 30 picks are separate holdings.
@@ -56,7 +56,7 @@ A personal decision-support app for **real investing**. Twice each trading day i
 - R8. Output is a **web dashboard only**, with no push, email or chat notifications.
 - R9. Hosting: GitHub Actions + Supabase + Vercel (option A). These hosting accounts are allowed; they aren't data sources.
 - R10. A **My Portfolio** section for assets the owner has bought. These get **higher priority** for prediction, with a clear action for each (Sell / Trim / Add / Hold).
-- R11. **Accounts:** stocks sit in a Wealthsimple **TFSA**; crypto sits in a Wealthsimple **Crypto account**. The portfolio is shown in **CAD**.
+- R11. **Accounts:** stocks sit in Canadian brokerage accounts (registered and non-registered); crypto sits in a crypto account. The portfolio is shown in **CAD**.
 - R12. **US trades are converted from CAD** on each buy and each sell, at about 1.5% each way. This is a setting.
 
 ### Assumptions (confirmed during brainstorming)
@@ -69,12 +69,12 @@ A personal decision-support app for **real investing**. Twice each trading day i
   - risk level and hold time, with an exit-by date;
   - stop-loss and a suggested max position size;
   - its market.
-- Wealthsimple has no public API. Holdings are entered by hand or imported from a file the owner downloads.
+- The broker has no public API. Holdings are entered by hand or imported from a file the owner downloads.
 - The app starts in a **paper period** (see §6.6).
 
 ### Non-goals
 
-- Automated trade execution or broker integration, including connecting to Wealthsimple with the owner's credentials.
+- Automated trade execution or broker integration, including connecting to the broker with the owner's credentials.
 - Shorting, options trading and intraday/day-trading signals, apart from the display-only Day trade tab (see `docs/superpowers/specs/2026-11-10-day-trade-design.md`) and the display-only Runners list for stocks under $5 (see `docs/superpowers/specs/2026-11-24-runners-design.md`); they place no orders and send no notifications.
 - Notifications of any kind, apart from GitHub's built-in failure email for failed jobs.
 - Paid data sources, paid LLMs, and any data source that needs an API key or an account.
@@ -454,7 +454,7 @@ The score is a weighted sum of percentile ranks within the symbol's market. Plan
   - account, symbol, quantity, price, currency, date;
   - the exchange rate for USD sells.
 - **Cost basis:** **average cost** (adjusted cost base) per (account, symbol), as Canadian tax rules require. A sell reduces quantity at average cost, and realized gain is proceeds minus average cost × quantity, in CAD.
-- **File import:** imports a broker's activity file, for example one downloaded from Wealthsimple, through a column-mapping step.
+- **File import:** imports a broker's activity file, for example one downloaded from the broker, through a column-mapping step.
 - **"I bought this":** a button on a pick pre-fills a buy and links it to the pick.
 
 ### 7.2 Priority
@@ -588,7 +588,7 @@ Informational only, labeled "not tax advice". These rules add warnings and never
 - **Past picks** (the last 10 for the symbol): date, style, horizon, P(beat) from that run, exit by, and the result: "open", "exited early" with its return, or the return "vs {benchmark}" with the excess and ✓ or ✗.
 - **"I bought this"** opens the buy drawer with the symbol, the TFSA and the pick's entry price, and the buy saves `lots.pick_id`. Changing the symbol drops the link.
 
-**How to place it (2026-10-28, `docs/superpowers/specs/2026-10-28-order-guidance-design.md`):** each suggested trade says which Wealthsimple order to place, for how many shares, at what price in the asset's own currency, and for how long. Each page that shows guidance also says once: "Order guidance is a rule of thumb for Wealthsimple's order types, not a price forecast."
+**How to place it (2026-10-28, `docs/superpowers/specs/2026-10-28-order-guidance-design.md`):** each suggested trade says which order type to place at the broker, for how many shares, at what price in the asset's own currency, and for how long. Each page that shows guidance also says once: "Order guidance is a rule of thumb for the broker's order types, not a price forecast."
 - **Today's Picks:** each card shows "How to place it" for a buy at its max size (C$1,000 when nothing is held, and it says so), then the 90-day stop-limit at the pick's stop.
 - **Watchlist:** each Buy shows "How to place it" under its why, sized like a pick.
 - **My Portfolio:** Sell, Trim and Add cards show "How to place it" for their order. Every card but a Sell's, and every held stock's note in the holdings table, also shows the stop-limit to keep at the trailing stop, with "raise it from {old}" when the previous published run's stop was lower. A coin gets a price-alert line instead.

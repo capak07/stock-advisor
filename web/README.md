@@ -14,7 +14,7 @@ page's forecast: the cone on the price chart, horizon tabs, top factors, catalys
 with their results. Only Track record is still to come.
 
 Every suggested trade (pick cards, watchlist Buys, My Portfolio's Sell, Trim and Add cards and
-holdings, and Invest lines) shows "How to place it": the Wealthsimple order type, quantity, price
+holdings, and Invest lines) shows "How to place it": the broker's order type, quantity, price
 and duration, from the rules in `lib/orders.ts` (spec `2026-10-28-order-guidance-design.md`).
 
 ## Run it locally
@@ -58,7 +58,7 @@ sell would then exceed what was held.
 
 ## Import a broker file
 
-My Portfolio → Import file takes a CSV of the broker's activity (in Wealthsimple: Activity →
+My Portfolio → Import file takes a CSV of the broker's activity (for example: Activity →
 Export). Match each column to its meaning (the usual names are recognised), say how the file
 writes dates, then review every row: buys and sells are imported, dividends and transfers are left
 out, and trades already recorded are skipped, so importing the same file twice adds nothing. A

@@ -90,7 +90,7 @@ The owner wants to type an amount (say C$1,000) and get a concrete split. In the
 - The stock amount is split in proportion to `1 / vol_60`, with each stock capped at 40% of the stock amount. A missing or zero `vol_60` takes the median of the stocks shown. Anything over the cap is spread over the others, repeated until nothing is over.
 - With fewer than 3 stocks the cap can't hold. Say so, and split evenly.
 - Amounts are rounded to whole dollars. The rounding difference goes to the largest line, so the totals match exactly.
-- **Shares** are the amount ÷ the latest price in CAD (USD prices × the latest USD/CAD rate). Show 2 decimals marked "≈", with a note that Wealthsimple allows fractional shares for many stocks.
+- **Shares** are the amount ÷ the latest price in CAD (USD prices × the latest USD/CAD rate). Show 2 decimals marked "≈", with a note that the broker allows fractional shares for many stocks.
 - **The BTC line:**
   - shows its price only when the run has one (that is, when BTC is held or watched);
   - otherwise it shows the amount and "add BTC to your watchlist to see its price".

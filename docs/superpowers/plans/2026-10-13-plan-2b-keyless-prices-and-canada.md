@@ -5,7 +5,7 @@
 **Goal:** Make the pipeline keyless and two-market:
 - Yahoo becomes the only stock price source, and Alpaca is removed;
 - TSX stocks are scanned beside US stocks;
-- the database records Wealthsimple accounts, currencies and owner-editable settings.
+- the database records brokerage accounts, currencies and owner-editable settings.
 
 **Architecture:**
 - **`advisor.markets`** holds spec §3's Markets table as data (calendar, universe source, minimum universe, shortlist size), plus `market_of(symbol)`: Yahoo's `.TO` suffix marks a TSX symbol.
@@ -537,7 +537,7 @@ def info(symbol: str, exchange: str | None = None) -> SymbolInfo:
 Create `supabase/migrations/0004_markets_and_accounts.sql`. This SQL was checked against a database holding rows from before rev 2.
 
 ```sql
--- Plan 2b (spec rev 2): TSX stocks beside US stocks, Wealthsimple accounts, per-market models,
+-- Plan 2b (spec rev 2): TSX stocks beside US stocks, brokerage accounts, per-market models,
 -- and owner-editable settings.
 
 -- Every stock belongs to one market; crypto belongs to none. Rows before rev 2 are US stocks.

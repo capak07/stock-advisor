@@ -1813,7 +1813,7 @@ test.beforeEach(async () => {
   await seedFx([daysAgo(40)], 1.37)
 })
 
-/** A Wealthsimple-style activity export: RY in CAD is the TSX listing. */
+/** A broker-style activity export: RY in CAD is the TSX listing. */
 const csv = (...rows: string[]) =>
   ['Date,Activity Type,Symbol,Quantity,Price,Currency,Account', ...rows].join('\r\n')
 
@@ -2150,7 +2150,7 @@ function ImportForm({ existing, today, onDone }: { existing: Trade[]; today: str
             <label className={`field ${fileError ? 'invalid' : ''}`}>
               <span>Activity file (CSV)</span>
               <input className="input" type="file" accept=".csv,text/csv" onChange={(e) => load(e.target.files?.[0])} />
-              <span className="hint">Export your activity from the broker as CSV, for example in Wealthsimple: Activity → Export.</span>
+              <span className="hint">Export your activity from the broker as CSV (for example: Activity → Export).</span>
               <span className="error">{fileError}</span>
             </label>
           </>
@@ -4849,7 +4849,7 @@ with:
 ```markdown
 ## Import a broker file
 
-My Portfolio → Import file takes a CSV of the broker's activity (in Wealthsimple: Activity →
+My Portfolio → Import file takes a CSV of the broker's activity (for example: Activity →
 Export). Match each column to its meaning (the usual names are recognised), say how the file
 writes dates, then review every row: buys and sells are imported, dividends and transfers are left
 out, and trades already recorded are skipped, so importing the same file twice adds nothing. A

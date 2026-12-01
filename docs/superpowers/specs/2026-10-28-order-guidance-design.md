@@ -4,7 +4,7 @@
 
 ## Why
 
-The app says what to buy or sell but not how to place the order in Wealthsimple. A wrong order type costs money:
+The app says what to buy or sell but not how to place the order at the broker. A wrong order type costs money:
 - a market buy of a small cap at the open can fill far above the last price;
 - a fractional quantity can't be a limit order;
 - a stop-limit can fail to fill in a gap.
@@ -23,14 +23,14 @@ The owner asked for the best approach to market, limit, stop-limit and recurring
   - Watchlist Buy verdicts;
   - My Portfolio action cards (Sell, Trim, Add);
   - Invest lines, including BTC.
-- **Each held stock shows its protective stop** as a stop-limit sell to keep in Wealthsimple. When the trailing stop has risen since the previous published run, it says "raise it from {old}".
-- **The rules are Wealthsimple's real ones** (checked 2026-10-28, see Sources), and no line names an order the owner can't place.
+- **Each held stock shows its protective stop** as a stop-limit sell to keep at the broker. When the trailing stop has risen since the previous published run, it says "raise it from {old}".
+- **The rules are the broker's real ones** (checked 2026-10-28, see Sources), and no line names an order the owner can't place.
 
 ## Non-goals
 
-- Placing, changing or reading orders in Wealthsimple. There is no broker connection (spec non-goal).
+- Placing, changing or reading orders at the broker. There is no broker connection (spec non-goal).
 - Intraday price forecasts. These are execution rules of thumb, and the page says so.
-- Trailing-stop orders, which Wealthsimple doesn't offer. The app's trailing stop is kept by moving a stop-limit.
+- Trailing-stop orders, which the broker doesn't offer. The app's trailing stop is kept by moving a stop-limit.
 
 ## Anti-goals
 
@@ -38,12 +38,12 @@ The owner asked for the best approach to market, limit, stop-limit and recurring
 - A price in the wrong currency.
 - Presenting a stop-limit as guaranteed protection.
 
-## Wealthsimple's rules this design relies on (2026-10-28)
+## The broker's rules this design relies on (2026-10-28)
 
 - **Stocks and ETFs:** market, limit, stop-market and stop-limit orders. Fractional quantities are market orders only.
 - **A stop-limit expires at the close** by default. The expiry can be extended to 90 days.
 - **Crypto:** market and limit orders. A limit order cancels after 24 hours unless extended, up to 90 days.
-  - Stop orders appear only for some crypto accounts, and the help articles disagree, so the app says "if Wealthsimple offers it for this coin".
+  - Stop orders appear only for some crypto accounts, and the help articles disagree, so the app says "if the broker offers it for this coin".
 - **Recurring investments:** stocks, ETFs and crypto; daily, weekly, every two weeks or monthly.
   - Crypto is per the help centre's summary, not confirmed in the app, so the line hedges.
 - **Bracket orders** (checked 2026-11-02, rolling out in phases):
@@ -62,7 +62,7 @@ Inputs per line: side and kind (buy, add, sell, trim, stop, recurring), the last
   - **Whole shares** = floor(amount ÷ price). When there's at least one: "**Limit buy {n} sh at {price × (1 + b)}**".
     - During market hours, "Day order"; in the evening, "set it to expire end of next trading day".
     - For a liquid stock, add "(a market buy is fine too, but avoid the first 15 minutes)".
-  - **When the amount buys less than one share,** or a fractional remainder over C$25 ★ is left: "**Market buy C${amount}** (fractional: Wealthsimple fills fractions only as market orders; place it after the first 15 minutes)".
+  - **When the amount buys less than one share,** or a fractional remainder over C$25 ★ is left: "**Market buy C${amount}** (fractional: the broker fills fractions only as market orders; place it after the first 15 minutes)".
 - **After a stock buy,** the protective stop: "**Then a stop-limit sell {n} sh: stop {stop}, limit {stop × (1 − s)}, expiry 90 days**", where `s = clamp(0.5 × atr, 1%, 5%)` ★.
   - It adds: "It won't fill if the price gaps below the limit. A stop-market sells in a gap at whatever price comes."
   - The stop is the pick's `stop`. For an Add it is the holding's trailing stop.
@@ -79,7 +79,7 @@ Inputs per line: side and kind (buy, add, sell, trim, stop, recurring), the last
   - A stock holding with an exit plan (any status: an earlier run may have offered the order) has its Sell, Trim and stop orders note: "Cancel any resting limit sell on these shares first." (R20c).
 - **Coins:**
   - Buy: "**Limit buy {amount} at {price × (1 + b)}**; it cancels after 24 hours unless you extend it". The ATR comes from candles where stored.
-  - Stop: "If Wealthsimple offers a stop order for this coin: stop {trailing stop}…", otherwise "set a price alert at {stop}".
+  - Stop: "If the broker offers a stop order for this coin: stop {trailing stop}…", otherwise "set a price alert at {stop}".
 - **Bracket** (added 2026-11-02; picks, watched Buys, Adds and Invest stock lines, as an alternative after the steps above):
   - "**Or as one bracket order: limit buy {n} sh at {price × (1 + b)}**, {Day order or next trading day}, **take profit {price × (1 + q90)} ({+x%}), stop loss {stop} ({−y%})**". The percentages are against the limit price.
   - `n` is the same whole shares as the limit buy. Under one share, or for a coin, there is no bracket.
@@ -90,10 +90,10 @@ Inputs per line: side and kind (buy, add, sell, trim, stop, recurring), the last
     - a bracket can't be edited and lapses after 90 days, so to raise a trailing stop, cancel the bracket's stop-loss and place a stop-limit sell instead;
     - "It lapses before the {exit-by} exit-by; place a new stop then", when the exit-by is more than 90 days away;
     - when a fractional remainder is bought at market, the bracket covers whole shares only.
-  - **An Add's bracket covers only the shares it buys.** Wealthsimple can't bracket shares already owned, so the held ones keep their stop-limit, and a note says so (the owner's choice, 2026-11-02). An Add with no trailing stop or exit-by gets no bracket.
+  - **An Add's bracket covers only the shares it buys.** The broker can't bracket shares already owned, so the held ones keep their stop-limit, and a note says so (the owner's choice, 2026-11-02). An Add with no trailing stop or exit-by gets no bracket.
   - **An Invest stock line's bracket** (the owner's ask, 2026-11-02): the line keeps no separate stop order, but its bracket's stop-loss is the picks' rule for its hold (`swing_atr` daily ranges under the price for 5, 10 or 20 sessions, else `position_atr`, at most 15% under). The market's active model's tuned policy is used when it stores one, else today's 2 and 3, and a note names the rule. With no daily range there is no stop, so no bracket. With no exit-by date, the lapse note fires when the hold's sessions × 7/5 exceed 90 days.
-  - Not for coins (Wealthsimple brackets stocks and ETFs only), and not for plain Holds (no new buy to attach it to).
-- **Recurring** (the Invest page's BTC share only): "**Or a recurring buy:** C${amount ÷ 4} weekly for 4 weeks ★ (Wealthsimple: daily, weekly, every two weeks or monthly)".
+  - Not for coins (the broker brackets stocks and ETFs only), and not for plain Holds (no new buy to attach it to).
+- **Recurring** (the Invest page's BTC share only): "**Or a recurring buy:** C${amount ÷ 4} weekly for 4 weeks ★ (the broker: daily, weekly, every two weeks or monthly)".
 - **Prices** round to the cent at C$/US$1 or more, and to 4 significant figures below that, never in scientific notation (the existing `fmtPrice`).
 
 ## Where data comes from
@@ -115,9 +115,9 @@ Inputs per line: side and kind (buy, add, sell, trim, stop, recurring), the last
 
 ## Sources
 
-- Wealthsimple Help Centre, "Understanding order types" (stocks and ETFs): https://help.wealthsimple.com/hc/en-ca/sections/5624814354075-Understanding-order-types
-- Wealthsimple, stop-limit orders and their expiry: https://help.wealthsimple.com/hc/en-ca/articles/4413542667675
-- Wealthsimple, crypto order types: https://help.wealthsimple.com/hc/en-ca/articles/31804031644059-Choose-a-crypto-order-type
-- Wealthsimple, recurring investments: https://help.wealthsimple.com/hc/en-ca/articles/9544942923547
-- Wealthsimple, bracket orders (2026-11-01): https://help.wealthsimple.com/hc/en-ca/articles/57814660213147-Understanding-bracket-orders
-- Unverified (2026-11-20): whether Wealthsimple lets a limit sell and a stop-limit sell rest on the same shares at once. The exit plan's "sell at" line is a limit sell, offered only for a Hold or an Add with no stop whose plan passed the benchmark check, so it never sits beside a stop-limit the app has told the owner to keep. A holding that has a stop never shows that line. Check Wealthsimple's help centre before offering it beside a stop.
+- The broker's help centre, "Understanding order types" (stocks and ETFs)
+- The broker, stop-limit orders and their expiry
+- The broker, crypto order types
+- The broker, recurring investments
+- The broker, bracket orders (2026-11-01)
+- Unverified (2026-11-20): whether the broker lets a limit sell and a stop-limit sell rest on the same shares at once. The exit plan's "sell at" line is a limit sell, offered only for a Hold or an Add with no stop whose plan passed the benchmark check, so it never sits beside a stop-limit the app has told the owner to keep. A holding that has a stop never shows that line. Check the broker's help centre before offering it beside a stop.

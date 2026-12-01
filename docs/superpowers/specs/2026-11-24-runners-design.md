@@ -46,7 +46,7 @@ A may be tried later as a measured experiment; it is not part of this build.
 - Changing Picks, Invest, the forecasts, the stock model or the holdings advice. Runners never appear there,
   and a held runner gets no exit plan from the model.
 - Intraday signals (the Day trade page covers those), orders, broker connections, notifications.
-- TSX and TSX Venture stocks (US only to start: the owner trades US stocks in the non-registered USD account).
+- TSX and TSX Venture stocks (US only to start).
 - Stocks under $0.50, OTC/pink sheets, warrants, rights, units, preferreds and funds.
 - Predicting a run before it starts (approach A).
 
@@ -105,7 +105,7 @@ All of:
 
 ### Cost
 
-Cheap stocks pay wide spreads, and that is most of the cost. No currency conversion (the owner's USD account).
+Cheap stocks pay wide spreads, and that is most of the cost. No currency conversion (trades in a USD account).
 
 - **Spread estimate per signal:** the Corwin–Schultz estimate from D's and D−1's high and low, with a floor of
   **1.0%** round trip and a cap of **10%**. *(Builder's call within this: the estimator or a documented

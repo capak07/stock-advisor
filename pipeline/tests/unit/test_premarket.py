@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
@@ -103,11 +104,17 @@ def test_symbol_missing_from_the_answer_failed():
     assert got["GONE"].move is None
 
 
-def test_failed_batch_leaves_the_other_batch_fine():
+def test_failed_batch_leaves_the_other_batch_fine(caplog):
     syms = [f"S{i:02d}" for i in range(25)]
     yahoo = Yahoo({s: _item(s, [(8, 5, 11.0)]) for s in syms}, fail_if=lambda asked: "S00" in asked)
-    got = _fetch(yahoo, _at(8, 17))(syms)
+    with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
+        got = _fetch(yahoo, _at(8, 17))(syms)
     assert [got[s].status for s in syms] == ["failed"] * 20 + ["priced"] * 5
+    # the failed batch is logged once, with its symbols and Yahoo's error, so a bad morning can be traced
+    [rec] = caplog.records
+    assert rec.levelno == logging.WARNING
+    assert ",".join(syms[:20]) in rec.getMessage() and "HTTP 503" in rec.getMessage()
+    assert "S20" not in rec.getMessage()
 
 
 def test_an_answer_not_in_spark_shape_fails_its_batch():
@@ -164,12 +171,16 @@ def test_utc_clock_read_in_new_york_time():
     assert got["ABC"].price == 12.0
 
 
-def test_unexpected_exception_fails_all_without_raising():
+def test_unexpected_exception_fails_all_without_raising(caplog):
     def boom(url: str) -> str:
         raise RuntimeError("a bug")
 
-    got = _fetch(boom, _at(8, 17))(["ABC", "BRK.B"])
+    with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
+        got = _fetch(boom, _at(8, 17))(["ABC", "BRK.B"])
     assert got == {"ABC": Quote("failed", None, None, None), "BRK.B": Quote("failed", None, None, None)}
+    [rec] = caplog.records  # the exception is kept for diagnosis, nothing raised
+    assert rec.levelno == logging.WARNING and "2 symbols" in rec.getMessage()
+    assert rec.exc_info is not None and isinstance(rec.exc_info[1], RuntimeError)
 
 
 def test_no_symbols_no_request():

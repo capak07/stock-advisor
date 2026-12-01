@@ -11,6 +11,7 @@ Yahoo left it out), and the stage decides what a morning with many failures mean
 """
 
 import json
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -19,6 +20,8 @@ from typing import Any, Literal
 from advisor.collectors.yfinance_bars import to_yahoo
 from advisor.daytrade.bars import BAR_MIN, OPEN, SPARK_MAX, YahooClient, YahooError
 from advisor.models import ET
+
+log = logging.getLogger(__name__)
 
 QUERY = "range=1d&interval=5m&includePrePost=true"
 BAR = timedelta(minutes=BAR_MIN)
@@ -58,11 +61,14 @@ def yahoo_premarket(client: YahooClient, now: Callable[[], datetime]) -> Premark
                 batch = asked[k : k + SPARK_MAX]
                 try:
                     answer = _answers(client.spark_text(f"symbols={','.join(batch)}&{QUERY}"))
-                except YahooError:
-                    continue  # this batch's symbols stay failed; the next batch may still answer
+                except YahooError as e:
+                    # this batch's symbols stay failed; the next batch may still answer
+                    log.warning("pre-market batch failed (%s): %s", ",".join(batch), e)
+                    continue
                 got.update({sym: _quote(answer[sym], cutoff) for sym in batch if sym in answer})
             return {s: got.get(to_yahoo(s), FAILED) for s in symbols}
         except Exception:  # a bug or an answer shape not foreseen: never into the stage
+            log.warning("pre-market fetch failed for all %d symbols", len(symbols), exc_info=True)
             return dict.fromkeys(symbols, FAILED)
 
     return fetch

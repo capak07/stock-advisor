@@ -65,13 +65,26 @@ def yahoo_premarket(client: YahooClient, now: Callable[[], datetime]) -> Premark
                     # this batch's symbols stay failed; the next batch may still answer
                     log.warning("pre-market batch failed (%s): %s", ",".join(batch), e)
                     continue
-                got.update({sym: _quote(answer[sym], cutoff) for sym in batch if sym in answer})
+                got.update({sym: _quote_or_failed(sym, answer[sym], cutoff) for sym in batch if sym in answer})
             return {s: got.get(to_yahoo(s), FAILED) for s in symbols}
         except Exception:  # a bug or an answer shape not foreseen: never into the stage
             log.warning("pre-market fetch failed for all %d symbols", len(symbols), exc_info=True)
             return dict.fromkeys(symbols, FAILED)
 
     return fetch
+
+
+def quotes_for(premarket: Premarket, symbols: Sequence[str]) -> tuple[list[Quote], str | None]:
+    """One Quote per symbol, in order, from one call to `premarket`, and the call's error; never raises.
+
+    A symbol the fetcher left out, or answered with anything but a Quote, is FAILED; a fetcher that raises
+    fails every symbol and its error (type and message, cut to 200 characters) is returned.
+    """
+    try:
+        got = premarket(list(symbols))
+        return [q if isinstance(q := got.get(s), Quote) else FAILED for s in symbols], None
+    except Exception as exc:  # noqa: BLE001 - display only: a failed fetch must not reach the stage
+        return [FAILED] * len(symbols), f"{type(exc).__name__}: {exc}"[:200]
 
 
 def _answers(text: str) -> dict[str, dict[str, Any]]:
@@ -89,6 +102,15 @@ def _answers(text: str) -> dict[str, dict[str, Any]]:
         if sym:
             out[sym] = resp[0]
     return out
+
+
+def _quote_or_failed(sym: str, resp: dict[str, Any], cutoff: datetime) -> Quote:
+    """`_quote`, or FAILED (logged) when this symbol's answer is a shape not foreseen: the others still count."""
+    try:
+        return _quote(resp, cutoff)
+    except Exception:
+        log.warning("pre-market answer for %s not understood", sym, exc_info=True)
+        return FAILED
 
 
 def _quote(resp: dict[str, Any], cutoff: datetime) -> Quote:

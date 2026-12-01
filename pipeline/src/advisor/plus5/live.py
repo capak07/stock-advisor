@@ -16,7 +16,7 @@ import psycopg
 from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
-from advisor.premarket import FAILED, Premarket
+from advisor.premarket import Premarket, quotes_for
 from advisor.runners.live import Splits
 from advisor.runners.rule import Series, series_of
 from advisor.schedule import market_close_et, previous_sessions, sessions_between
@@ -128,12 +128,7 @@ def _ordered(pool: list[dict], premarket: Premarket | None) -> tuple[list[dict],
     rows = [{**row, "model_rank": k} for k, row in enumerate(pool, start=1)]
     if premarket is None or not rows:
         return [{**row, "rank": row["model_rank"]} for row in rows], {}
-    error = None
-    try:
-        got = premarket([row["symbol"] for row in rows])
-        quotes = [got.get(row["symbol"], FAILED) for row in rows]  # a symbol left out is a failed one
-    except Exception as exc:  # noqa: BLE001 - display only: a failed fetch keeps the model's order
-        quotes, error = [FAILED] * len(rows), f"{type(exc).__name__}: {exc}"[:200]
+    quotes, error = quotes_for(premarket, [row["symbol"] for row in rows])
     tally = {status: sum(q.status == status for q in quotes) for status in ("priced", "no_trades", "failed")}
     answered = tally["priced"] + tally["no_trades"]
     if error is None and answered < MIN_ANSWERED * len(rows):

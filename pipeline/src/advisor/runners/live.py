@@ -12,13 +12,13 @@ import psycopg
 
 from advisor.collectors.sec import SecEdgar
 from advisor.models import ET, DailyBar, Market, SymbolInfo
-from advisor.premarket import FAILED, Premarket, Quote
+from advisor.premarket import Premarket, quotes_for
 from advisor.runners.cost import cost_r, spread_pct
 from advisor.runners.plan import Outcome, Plan, plan_for
 from advisor.runners.rule import STARTING, Rule, Series, ignitions, series_of, stats_at
 from advisor.runners.track import NO_PRICES_HELD, held_at_last_close, track
 from advisor.runners.warnings import warnings_for
-from advisor.schedule import previous_sessions, sessions_after, sessions_between
+from advisor.schedule import market_close_et, previous_sessions, sessions_after, sessions_between
 from advisor.store import repo
 
 KEPT = timedelta(days=730)
@@ -99,16 +99,12 @@ def _add_warnings(
 def _add_premarket(rows: list[dict], premarket: Premarket | None) -> dict[str, int] | None:
     """Each row's pre-market status, price, move and time, and the counts by status; None when nothing was asked.
 
-    One fetch for all the rows. A fetcher that raises fails every row; a symbol it leaves out, or answers
-    with anything but a Quote, counts as failed, so nothing here raises into the stage.
+    One fetch for all the rows (`quotes_for`: a fetcher that raises, a symbol it leaves out or answers with
+    anything but a Quote, is failed), so nothing here raises into the stage.
     """
     if premarket is None or not rows:
         return None
-    try:
-        got = premarket([row["symbol"] for row in rows])
-        quotes = [q if isinstance(q := got.get(row["symbol"]), Quote) else FAILED for row in rows]
-    except Exception:  # noqa: BLE001 - display only: a failed fetch must not lose the day's signals
-        quotes = [FAILED] * len(rows)
+    quotes, _ = quotes_for(premarket, [row["symbol"] for row in rows])
     for row, q in zip(rows, quotes, strict=True):
         row.update(premarket_status=q.status, premarket_price=q.price, premarket_move=q.move, premarket_at=q.at)
     return {status: sum(q.status == status for q in quotes) for status in ("priced", "no_trades", "failed")}
@@ -175,9 +171,14 @@ def runners_stage(
 
     D is the last US session before the run's New York date; no bar after D is read. The filings and
     splits are fetched first; every write happens in one transaction, so a failure changes nothing.
-    A failed split fetch is named under `splits_error`. Each new signal (not already stored) also gets its
-    pre-market status, price, move and time from one `premarket` fetch, before any write; they are written
-    once, with the signal, and the counts by status go under `premarket`. With no fetcher they stay null.
+    A failed split fetch is named under `splits_error`.
+
+    On a US-session morning each new signal (not already stored) gets its pre-market status, price, move and
+    time, and so does each D signal already stored that is still waiting with no reading (stored on a morning
+    with no US session, such as a TSX-only holiday, when there is no pre-market to read): one `premarket`
+    fetch for both, before any write, and the counts by status go under `premarket`. A reading is written
+    once: with a new signal, or on a stored one only while it has none. On a morning that is not a US session
+    nothing is fetched and new signals keep the fields null, as they do with no fetcher.
     """
     today = now_utc.astimezone(ET).date()
     d = previous_sessions(today - timedelta(days=1), 1)[0]
@@ -187,7 +188,11 @@ def runners_stage(
     found, suspect = _signals(series, universe, d, version, rule)
     splits_error = _add_warnings(found, today, sec, splits, clock)
     stored = repo.stored_runner_symbols(conn, d)
-    tally = _add_premarket([row for row in found if row["symbol"] not in stored], premarket)
+    unread: list[dict] = []
+    tally = None
+    if premarket is not None and market_close_et(today) is not None:  # no US session: no pre-market to read
+        unread = [dict(row) for row in repo.runner_signals_without_premarket(conn, d)]
+        tally = _add_premarket([*(row for row in found if row["symbol"] not in stored), *unread], premarket)
     counts: dict[str, int | str | dict[str, int]] = {
         "signals": 0, "split_suspect": suspect, "entered": 0, "closed": 0, "open": 0, "unchecked": 0,
         "split_wait": 0,
@@ -197,6 +202,9 @@ def runners_stage(
             if repo.insert_runner_signal(conn, row):
                 counts["signals"] += 1
                 counts["unchecked"] += not row["warnings_checked"]
+        for row in unread:  # D's signals stored with no reading get their first one
+            repo.set_runner_premarket(conn, row["id"], status=row["premarket_status"], price=row["premarket_price"],
+                                      move=row["premarket_move"], at=row["premarket_at"])
         settings = repo.runner_rule_settings(conn)
         unsettled = repo.unsettled_runner_signals(conn)
         sessions = sessions_between(min((row["signal_day"] for row in unsettled), default=d), d + AHEAD)

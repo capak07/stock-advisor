@@ -1369,6 +1369,30 @@ def stored_runner_symbols(conn: psycopg.Connection, signal_day: date) -> set[str
     return {row["symbol"] for row in rows}
 
 
+def runner_signals_without_premarket(conn: psycopg.Connection, signal_day: date) -> list[dict]:
+    """The id and symbol of each `signal_day` signal still waiting for its entry with no pre-market reading yet."""
+    return conn.execute(
+        "select id, symbol from runner_signals"
+        " where signal_day = %s and status = 'waiting' and premarket_status is null order by id",
+        (signal_day,),
+    ).fetchall()
+
+
+def set_runner_premarket(
+    conn: psycopg.Connection, id: int, *, status: str, price: float | None, move: float | None, at: datetime | None
+) -> bool:
+    """Store a signal's first pre-market reading; one that already has a reading keeps it. True when stored.
+
+    The only way the pipeline changes these four columns after the insert: update_runner_signal cannot.
+    """
+    cur = conn.execute(
+        "update runner_signals set premarket_status = %s, premarket_price = %s, premarket_move = %s,"
+        " premarket_at = %s where id = %s and premarket_status is null",
+        (status, price, move, at, id),
+    )
+    return cur.rowcount == 1
+
+
 def unsettled_runner_signals(conn: psycopg.Connection) -> list[dict]:
     """Signals still waiting for their entry or still open, oldest first."""
     return conn.execute(

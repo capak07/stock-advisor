@@ -9,7 +9,7 @@ from advisor.runners.live import runners_stage
 from advisor.runners.rule import STARTING, Bar
 from advisor.store import repo
 from fakes import FakeSec, info
-from runner_data import AKAN, AKAN_AFTER, akan, daily, filing, quiet, then
+from runner_data import AKAN, AKAN_AFTER, akan, daily, filing, more_flat_days, quiet, then
 
 NOW = datetime(2026, 11, 16, 13, 15, tzinfo=UTC)  # Monday 8:15 a.m. in New York: D is Fri 2026-11-13
 
@@ -311,3 +311,64 @@ def test_no_request_without_new_signals_and_the_fields_are_written_once(db):
     assert (row["premarket_status"], float(row["premarket_price"])) == ("priced", 1.19)
     [open_row] = repo.unsettled_runner_signals(db)
     assert (open_row["status"], float(open_row["entry"])) == ("open", 1.92)  # tracking is unchanged
+
+
+THANKSGIVING = datetime(2026, 11, 26, 13, 15, tzinfo=UTC)  # 8:15 a.m.: the TSX is open, the US is not; D is Wed 11-25
+FRIDAY = THANKSGIVING + timedelta(days=1)  # the next US session (an early close): D is still Wed 11-25
+FRIDAY_AT = datetime(2026, 11, 27, 8, 20, tzinfo=ET)
+
+
+def signals_before_thanksgiving():
+    """AKAN, UP, QUIET and DOWN all igniting on Wed 2026-11-25 (68 quiet weekdays, then AKAN's bar)."""
+    bars = {s: then(more_flat_days(quiet(price=0.672, symbol=s), 8), **AKAN) for s in FOUR}
+    return bars, [info(s) for s in FOUR]
+
+
+def premarket_friday(asked):
+    def fetch(symbols):
+        asked.append(list(symbols))
+        return {"AKAN": Quote("priced", 1.19, 1.36, FRIDAY_AT), "UP": Quote("priced", 1.63, 1.36, FRIDAY_AT),
+                "QUIET": Quote("no_trades", prev_close=1.36)}  # DOWN left out: failed
+
+    return fetch
+
+
+def test_a_morning_with_no_us_session_fetches_nothing_and_stores_nulls(db):
+    bars, universe = signals_before_thanksgiving()
+    asked: list = []
+    got = runners_stage(db, bars, universe, THANKSGIVING, premarket=premarket_friday(asked))
+    assert got["signals"] == 4 and "premarket" not in got and asked == []
+    rows = premarket_rows(db)
+    assert set(rows) == set(FOUR)
+    assert {tuple(r.values())[1:] for r in rows.values()} == {(None, None, None, None)}
+
+
+def test_the_next_us_morning_gives_the_waiting_signals_their_reading_once(db):
+    bars, universe = signals_before_thanksgiving()
+    asked: list = []
+    runners_stage(db, bars, universe, THANKSGIVING, premarket=premarket_friday(asked))
+    got = runners_stage(db, bars, universe, FRIDAY, premarket=premarket_friday(asked))
+    assert got["signals"] == 0 and got["premarket"] == {"priced": 2, "no_trades": 1, "failed": 1}
+    assert len(asked) == 1 and sorted(asked[0]) == sorted(FOUR)  # one fetch, for the stored signals
+    rows = premarket_rows(db)
+    assert (rows["AKAN"]["premarket_status"], float(rows["AKAN"]["premarket_price"]), rows["AKAN"]["premarket_at"]) == (
+        "priced", 1.19, FRIDAY_AT)
+    assert float(rows["AKAN"]["premarket_move"]) == pytest.approx(1.19 / 1.36 - 1)
+    assert (rows["QUIET"]["premarket_status"], rows["DOWN"]["premarket_status"]) == ("no_trades", "failed")
+    assert {r["status"] for r in repo.unsettled_runner_signals(db)} == {"waiting"}
+    # a re-run that morning asks nothing: every signal has its reading, the failed one too, and keeps it
+    got = runners_stage(db, bars, universe, FRIDAY, premarket=lambda s: {"AKAN": Quote("priced", 9.0, 1.36, FRIDAY_AT)})
+    assert "premarket" not in got
+    assert float(premarket_rows(db)["AKAN"]["premarket_price"]) == 1.19
+
+
+def test_open_and_closed_signals_with_no_reading_are_not_fetched(db):
+    runners_stage(db, {"AKAN": akan()}, [info("AKAN")], NOW)  # stored with no fetcher: no reading
+    asked: list = []
+    day2 = [*akan(), daily("AKAN", AKAN_AFTER[0])]
+    got = runners_stage(db, {"AKAN": day2}, [info("AKAN")], NOW + timedelta(days=1), premarket=premarket_four(asked))
+    assert got["entered"] == 1 and asked == [] and "premarket" not in got  # open: past its entry morning
+    day4 = [*day2, daily("AKAN", AKAN_AFTER[1]), daily("AKAN", AKAN_AFTER[2])]
+    got = runners_stage(db, {"AKAN": day4}, [info("AKAN")], NOW + timedelta(days=3), premarket=premarket_four(asked))
+    assert got["closed"] == 1 and asked == []
+    assert premarket_rows(db)["AKAN"]["premarket_status"] is None

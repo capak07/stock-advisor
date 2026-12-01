@@ -7,7 +7,7 @@ import pytest
 
 from advisor.daytrade.bars import HttpError, YahooClient
 from advisor.models import ET
-from advisor.premarket import Quote, yahoo_premarket
+from advisor.premarket import FAILED, Quote, quotes_for, yahoo_premarket
 
 DAY = (2026, 12, 1)
 
@@ -187,3 +187,28 @@ def test_no_symbols_no_request():
     yahoo = Yahoo()
     assert _fetch(yahoo, _at(8, 17))([]) == {}
     assert yahoo.urls == []
+
+
+def test_one_odd_symbol_fails_alone_and_is_logged(caplog):
+    odd = _item("ODD", [(8, 5, 11.0)])
+    odd["response"][0]["indicators"]["quote"] = [None]  # `quote: [null]`: _quote cannot read it
+    yahoo = Yahoo({"ABC": _item("ABC", [(8, 5, 11.0)]), "ODD": odd})
+    with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
+        got = _fetch(yahoo, _at(8, 17))(["ABC", "ODD"])
+    assert got == {"ABC": Quote("priced", 11.0, 10.0, _at(8, 10)), "ODD": FAILED}
+    [rec] = caplog.records
+    assert rec.levelno == logging.WARNING and "ODD" in rec.getMessage() and rec.exc_info is not None
+
+
+def test_quotes_for_keeps_the_order_and_coerces_anything_but_a_quote_to_failed():
+    priced = Quote("priced", 1.2, 1.0, _at(8, 20))
+    got = quotes_for(lambda symbols: {"A": priced, "B": None, "C": "oops"}, ["A", "B", "C", "D"])
+    assert got == ([priced, FAILED, FAILED, FAILED], None)  # D left out
+
+
+def test_quotes_for_a_raising_fetcher_fails_every_symbol_with_its_error():
+    def boom(symbols):
+        raise RuntimeError("Yahoo fell over")
+
+    assert quotes_for(boom, ["A", "B"]) == ([FAILED, FAILED], "RuntimeError: Yahoo fell over")
+    assert quotes_for(lambda symbols: ["not", "a", "dict"], ["A"])[0] == [FAILED]

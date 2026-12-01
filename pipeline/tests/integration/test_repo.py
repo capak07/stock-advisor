@@ -1373,3 +1373,21 @@ def test_an_actions_outcome_round_trips_its_touch_columns(db):
         ("MSFT", None, None, None),
     ]
     assert repo.actions_to_grade(db) == []
+
+
+def test_a_runner_signals_premarket_reading_is_set_once_on_a_waiting_signal_without_one(db):
+    at = datetime(2026, 11, 16, 13, 20, tzinfo=UTC)
+    repo.insert_runner_signal(db, runner_row())
+    repo.insert_runner_signal(db, runner_row(symbol="READ", premarket_status="failed"))
+    repo.insert_runner_signal(db, runner_row(symbol="OPEN", status="open"))
+    repo.insert_runner_signal(db, runner_row(symbol="LATER", signal_day=date(2026, 11, 16)))
+    [unread] = repo.runner_signals_without_premarket(db, date(2026, 11, 13))
+    assert unread["symbol"] == "AKAN"
+    assert repo.set_runner_premarket(db, unread["id"], status="priced", price=2.9, move=0.16, at=at) is True
+    assert repo.set_runner_premarket(db, unread["id"], status="priced", price=9.0, move=2.6, at=at) is False
+    row = db.execute("select * from runner_signals where symbol = 'AKAN'").fetchone()
+    assert (row["premarket_status"], float(row["premarket_price"]), float(row["premarket_move"]), row["premarket_at"]) == (
+        "priced", 2.9, 0.16, at)
+    assert repo.runner_signals_without_premarket(db, date(2026, 11, 13)) == []
+    with pytest.raises(ValueError):  # the general update cannot change a reading
+        repo.update_runner_signal(db, unread["id"], premarket_status="priced")

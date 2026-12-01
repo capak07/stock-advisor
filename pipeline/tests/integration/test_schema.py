@@ -761,9 +761,49 @@ def test_plus5_picks_keep_one_row_per_day_and_symbol_and_per_day_and_rank(db):
     assert repo.insert_plus5_picks(db, [row | {"rank": 2}]) == 0  # same day and symbol
     assert repo.insert_plus5_picks(db, [row | {"symbol": "BBB"}]) == 0  # same day and rank
     with pytest.raises(psycopg.errors.CheckViolation):
-        repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "rank": 11}])
+        repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "rank": 31}])
     with pytest.raises(psycopg.errors.CheckViolation):
         repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "high_mid_pct": -0.1}])
+
+
+def test_plus5_picks_hold_thirty_ranks_and_keep_one_model_rank_per_day(db):
+    row = {"day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "high_mid_pct": 8.5,
+           "prev_close": 1.2, "spread_pct": 2.0}
+    assert repo.insert_plus5_picks(db, [row | {"rank": 30, "symbol": "ZZZ"}]) == 1
+    for bad in (0, 31):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "rank": bad}])
+    for bad in (0, 31):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            repo.insert_plus5_picks(db, [row | {"day": date(2026, 12, 2), "model_rank": bad}])
+    # the same model_rank twice on one day is refused (raw SQL: the repo insert skips conflicts silently)
+    insert = ("insert into plus5_picks (day, rank, symbol, chance, high_mid_pct, prev_close, spread_pct, model_rank)"
+              " values ('2026-12-03', %s, %s, 0.7, 8.5, 1.2, 2.0, %s)")
+    db.execute(insert, (1, "AAA", 4))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute(insert, (2, "BBB", 4))
+
+
+def test_plus5_picks_allow_many_rows_without_a_model_rank_on_one_day(db):
+    row = {"day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "high_mid_pct": 8.5,
+           "prev_close": 1.2, "spread_pct": 2.0}
+    assert repo.insert_plus5_picks(db, [row, row | {"rank": 2, "symbol": "BBB"}]) == 2
+
+
+def test_premarket_status_is_priced_no_trades_or_failed_on_both_tables(db):
+    pick = {"day": date(2026, 12, 1), "rank": 1, "symbol": "AAA", "chance": 0.7, "high_mid_pct": 8.5,
+            "prev_close": 1.2, "spread_pct": 2.0}
+    assert repo.insert_plus5_picks(db, [pick]) == 1
+    db.execute(
+        "insert into runner_signals (signal_day, symbol, rule_version, change_pct, volume_x, dollar_volume,"
+        " close_pos, signal_close, signal_low, spread_pct, stop, target, hold_by, cost_r)"
+        " values ('2026-12-01', 'AAA', 0, 25, 12, 3000000, 0.9, 2.5, 2.0, 0.5, 2.2, 3.1, '2026-12-15', 0.05)"
+    )
+    for table in ("plus5_picks", "runner_signals"):
+        for status in ("priced", "no_trades", "failed"):
+            assert db.execute(f"update {table} set premarket_status = %s", (status,)).rowcount == 1
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db.execute(f"update {table} set premarket_status = 'late'")
 
 
 def test_runners_max_loss_defaults_to_50(owned_db):

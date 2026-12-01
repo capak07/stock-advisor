@@ -1207,6 +1207,18 @@ def test_a_runner_signal_is_stored_once_and_updated_by_named_columns(db):
     assert repo.prune_runner_signals(db, date(2026, 11, 14)) == 1
 
 
+def test_insert_runner_signal_stores_the_premarket_columns(db):
+    at = datetime(2026, 12, 2, 13, 10, tzinfo=UTC)
+    assert repo.insert_runner_signal(db, runner_row(premarket_status="priced", premarket_price=2.9,
+                                                    premarket_move=0.16, premarket_at=at)) is True
+    assert repo.insert_runner_signal(db, runner_row(symbol="OLD")) is True  # old-style row: no pre-market keys
+    priced, old = db.execute("select * from runner_signals order by symbol").fetchall()
+    assert (priced["premarket_status"], float(priced["premarket_price"]), float(priced["premarket_move"]),
+            priced["premarket_at"]) == ("priced", 2.9, 0.16, at)
+    assert (old["premarket_status"], old["premarket_price"], old["premarket_move"], old["premarket_at"]) == (
+        None, None, None, None)
+
+
 def test_a_runner_signals_hold_by_is_recounted_from_its_entry_day(db):
     repo.insert_runner_signal(db, runner_row())
     [stored] = repo.unsettled_runner_signals(db)
@@ -1260,6 +1272,18 @@ def test_insert_plus5_picks_accepts_rows_without_the_optional_keys(db):
     assert rows[0]["name"] is None and rows[0]["prev_change"] is None and rows[0]["status"] == "open"
     assert (rows[1]["name"], float(rows[1]["prev_change"])) == ("B Corp", 0.153)
     assert repo.insert_plus5_picks(db, []) == 0
+
+
+def test_insert_plus5_picks_stores_the_model_rank_and_premarket_columns(db):
+    at = datetime(2026, 12, 2, 13, 10, tzinfo=UTC)
+    priced = plus5_pick(model_rank=4, premarket_status="priced", premarket_price=1.35, premarket_move=0.125,
+                        premarket_at=at)
+    assert repo.insert_plus5_picks(db, [priced, plus5_pick(rank=2, symbol="BBB", premarket_status="no_trades")]) == 2
+    first, second = db.execute("select * from plus5_picks order by rank").fetchall()
+    assert (first["model_rank"], first["premarket_status"], float(first["premarket_price"]),
+            float(first["premarket_move"]), first["premarket_at"]) == (4, "priced", 1.35, 0.125, at)
+    assert (second["model_rank"], second["premarket_status"], second["premarket_price"],
+            second["premarket_move"], second["premarket_at"]) == (None, "no_trades", None, None, None)
 
 
 def test_unsettled_plus5_picks_are_the_open_ones_in_day_and_rank_order(db):

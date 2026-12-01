@@ -1339,7 +1339,7 @@ _RUNNER_SIGNAL_COLUMNS = (
     "signal_day", "symbol", "name", "rule_version", "change_pct", "volume_x", "dollar_volume", "close_pos",
     "signal_close", "signal_low", "spread_pct", "warnings", "warnings_checked", "status", "skip_reason",
     "entry_day", "entry", "stop", "target", "hold_by", "cost_r", "last_day", "last_close", "exit_day",
-    "exit_price", "gross_r", "net_r",
+    "exit_price", "gross_r", "net_r", "premarket_status", "premarket_price", "premarket_move", "premarket_at",
 )
 # The columns update_runner_signal may change; its SQL names come only from here.
 RUNNER_SIGNAL_FIELDS = (
@@ -1436,6 +1436,7 @@ def plus5_listed(conn: psycopg.Connection, day: date) -> bool:
 # Every column the pipeline may set when it stores a pick; the SQL names come only from here.
 _PLUS5_PICK_COLUMNS = (
     "day", "rank", "symbol", "name", "chance", "high_mid_pct", "prev_close", "prev_change", "spread_pct",
+    "model_rank", "premarket_status", "premarket_price", "premarket_move", "premarket_at",
 )
 # The columns update_plus5_pick may change; its SQL names come only from here.
 PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")

@@ -132,6 +132,11 @@ class YahooClient:
             out.update(_parse_spark(self._request(path)))
         return out
 
+    def spark_text(self, query: str) -> str:
+        """One spark request's raw answer, for callers that read what the parsers here drop
+        (the meta's previous close, pre-market bars). `query` is everything after the `?`."""
+        return self._request(f"/v7/finance/spark?{query}")
+
     def wait(self) -> None:
         """The pause between two requests (the free endpoint's courtesy)."""
         self._sleep(self._pause)

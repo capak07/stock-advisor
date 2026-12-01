@@ -1,8 +1,10 @@
-"""The +5% Chance stage of the pre-open run: store today's top 10 and settle earlier days' lists.
+"""The +5% Chance stage of the pre-open run: store today's pool of 30, ranked by the pre-market move, and
+settle earlier days' lists.
 
 Display only: nothing here places an order or feeds the model, Picks, Invest or the holdings advice.
 """
 
+import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
@@ -14,14 +16,16 @@ import psycopg
 from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
+from advisor.premarket import FAILED, Premarket
 from advisor.runners.live import Splits
 from advisor.runners.rule import Series, series_of
 from advisor.schedule import market_close_et, previous_sessions, sessions_between
 from advisor.store import repo
 
-TOP_N = 10
-CHECKED = 30  # the top this many by chance are checked for a split after D
+POOL = 30  # the first this many by chance (after the split check) are stored; the page shows the top 10
+CHECKED = 40  # the top this many by chance are checked for a split after D, so a full pool is always checked
 MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothing is listed (a partial fetch)
+MIN_ANSWERED = 0.80  # the share of the pool `priced` or `no_trades` below which the model's order is kept
 KEPT = timedelta(days=730)
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
 
@@ -111,6 +115,44 @@ def _without_splits(scored: list[dict], d: date, splits: Splits | None) -> tuple
     return [row for row in scored if row["symbol"] not in split], None
 
 
+def _ordered(pool: list[dict], premarket: Premarket | None) -> tuple[list[dict], dict]:
+    """The pool's rows with `model_rank` (their order by chance) and `rank` (the order shown), and the
+    summary's pre-market keys.
+
+    `rank` follows the pre-market move, highest first; `no_trades` and `failed` count as 0, as the 58-morning
+    study tested, and ties keep the model's order. When fewer than MIN_ANSWERED of the pool came back `priced`
+    or `no_trades` (or the fetcher raised), the morning's moves are too thin to rank by, so `rank` is
+    `model_rank` and `premarket_error` says why; each row still keeps what came back, so the page can tell
+    that morning from its rows. With no fetcher, `rank` is `model_rank` and the pre-market fields stay null.
+    """
+    rows = [{**row, "model_rank": k} for k, row in enumerate(pool, start=1)]
+    if premarket is None or not rows:
+        return [{**row, "rank": row["model_rank"]} for row in rows], {}
+    error = None
+    try:
+        got = premarket([row["symbol"] for row in rows])
+        quotes = [got.get(row["symbol"], FAILED) for row in rows]  # a symbol left out is a failed one
+    except Exception as exc:  # noqa: BLE001 - display only: a failed fetch keeps the model's order
+        quotes, error = [FAILED] * len(rows), f"{type(exc).__name__}: {exc}"[:200]
+    tally = {status: sum(q.status == status for q in quotes) for status in ("priced", "no_trades", "failed")}
+    answered = tally["priced"] + tally["no_trades"]
+    if error is None and answered < MIN_ANSWERED * len(rows):
+        error = f"only {answered} of {len(rows)} answered"
+    rows = [{**row, "premarket_status": q.status, "premarket_price": q.price, "premarket_move": q.move,
+             "premarket_at": q.at} for row, q in zip(rows, quotes, strict=True)]
+    if error is None:
+        rows.sort(key=lambda row: (-_move(row["premarket_move"]), row["model_rank"]))
+    summary: dict = {"premarket": tally}
+    if error is not None:
+        summary["premarket_error"] = error
+    return [{**row, "rank": rank} for rank, row in enumerate(rows, start=1)], summary
+
+
+def _move(move: float | None) -> float:
+    """A stock's move for ranking: none (no trades, a failed fetch, no previous close) or not a number is 0."""
+    return move if move is not None and math.isfinite(move) else 0.0
+
+
 def plus5_stage(
     conn: psycopg.Connection,
     bars: Mapping[str, Sequence[DailyBar]],
@@ -120,21 +162,25 @@ def plus5_stage(
     scorer: Scorer | None = None,
     high_scorer: Scorer | None = None,
     splits: Splits | None = None,
-) -> dict[str, int | str]:
-    """Settle every earlier list from its day's bar, then store today's top TOP_N by the newest model.
+    premarket: Premarket | None = None,
+) -> dict[str, int | str | dict[str, int]]:
+    """Settle every earlier list from its day's bar, then store today's pool of POOL by the newest model,
+    ranked by the pre-market move.
 
     D is the last US session before the run's New York date; no bar after D is read. Nothing is listed on a
     day that is not a US session or that already has a list. Without a stored model (and no `scorer`) the
     listing is skipped; settling still runs. With fewer than MIN_PRICED of the universe priced for D (a
     throttled fetch) nothing is listed and the summary says so under `skipped`, so a later run that morning
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
-    write); a failed check lists as is and is named under `splits_error`. Every write happens in one
+    write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left,
+    ranked by `_ordered` from one `premarket` fetch, also before any write. A pool row the store turned away
+    (its day and symbol, rank or model rank taken) is named under `store_error`. Every write happens in one
     transaction.
     """
     today = now_utc.astimezone(ET).date()
     d = previous_sessions(today - timedelta(days=1), 1)[0]
     series = _upto(bars, d)
-    counts: dict[str, int | str] = {"scored": 0, "listed": 0, "settled": 0, "no_price": 0}
+    counts: dict[str, int | str | dict[str, int]] = {"scored": 0, "listed": 0, "settled": 0, "no_price": 0}
     model = repo.latest_plus5_model(conn)
     skipped = model is None and scorer is None
     listing: list[dict] = []
@@ -152,7 +198,9 @@ def plus5_stage(
             kept, error = _without_splits(_ranked(rows, x, chance, high), d, splits)
             if error is not None:
                 counts["splits_error"] = error
-            listing = [{"day": today, "rank": rank, **row} for rank, row in enumerate(kept[:TOP_N], start=1)]
+            ordered, summary = _ordered(kept[:POOL], premarket)
+            counts.update(summary)
+            listing = [{"day": today, **row} for row in ordered]
     with conn.transaction():
         due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet
         sessions = sessions_between(min(row["day"] for row in due), d) if due else []
@@ -163,6 +211,9 @@ def plus5_stage(
                 continue
             repo.update_plus5_pick(conn, row["id"], **fields)
             counts["no_price" if fields["status"] == "no_price" else "settled"] += 1
-        counts["listed"] = repo.insert_plus5_picks(conn, listing)
+        stored = repo.insert_plus5_picks(conn, listing)
+        if stored < len(listing):  # another run's rows got there first; the list is not what this run ranked
+            counts["store_error"] = f"stored {stored} of {len(listing)} rows"
+        counts["listed"] = stored
         repo.prune_plus5_picks(conn, today - KEPT)
     return {"skipped": "no model yet"} if skipped else counts

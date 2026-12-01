@@ -4,9 +4,10 @@ import lightgbm as lgb
 import numpy as np
 import pytest
 
-from advisor.models import DailyBar
+from advisor.models import ET, DailyBar
 from advisor.plus5.features import FEATURES, features
 from advisor.plus5.live import plus5_stage
+from advisor.premarket import Quote
 from advisor.runners.rule import series_of
 from advisor.store import repo
 from fakes import info
@@ -50,18 +51,21 @@ def picks(db, day: date = TODAY) -> list[dict]:
     return db.execute("select * from plus5_picks where day = %s order by rank", (day,)).fetchall()
 
 
-def test_the_top_ten_are_stored_for_today_in_chance_order(db):
-    bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_day=D, last_change=k / 100) for k in range(12)}
+def test_without_a_fetcher_the_top_thirty_are_stored_in_chance_order(db):
+    bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_day=D, last_change=k / 100) for k in range(32)}
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
-    assert got == {"scored": 12, "listed": 10, "settled": 0, "no_price": 0, "priced": 12, "universe": 12}
-    rows = db.execute("select rank, symbol from plus5_picks where day = '2026-12-01' order by rank").fetchall()
-    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(11, 1, -1)]
-    assert [r["rank"] for r in rows] == list(range(1, 11))
-    top = picks(db)[0]
-    assert (top["name"], top["status"], float(top["high_mid_pct"])) == (info("S11").name, "open", 0.0)
-    assert float(top["chance"]) == pytest.approx(0.11, abs=1e-6)
-    assert float(top["prev_close"]) == pytest.approx(2.22)
-    assert float(top["prev_change"]) == pytest.approx(0.11)
+    assert got == {"scored": 32, "listed": 30, "settled": 0, "no_price": 0, "priced": 32, "universe": 32}
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(31, 1, -1)]
+    assert [r["rank"] for r in rows] == list(range(1, 31))
+    assert [r["model_rank"] for r in rows] == list(range(1, 31))  # no fetcher: shown in the model's order
+    assert {(r["premarket_status"], r["premarket_price"], r["premarket_move"], r["premarket_at"]) for r in rows} == {
+        (None, None, None, None)}
+    top = rows[0]
+    assert (top["name"], top["status"], float(top["high_mid_pct"])) == (info("S31").name, "open", 0.0)
+    assert float(top["chance"]) == pytest.approx(0.31, abs=1e-6)
+    assert float(top["prev_close"]) == pytest.approx(2.62)
+    assert float(top["prev_change"]) == pytest.approx(0.31)
     assert float(top["spread_pct"]) > 0
 
 
@@ -81,7 +85,7 @@ def test_running_the_same_morning_twice_keeps_the_first_list(db):
     assert picks(db) == before
 
 
-def test_fewer_than_ten_candidates_lists_them_all(db):
+def test_fewer_than_thirty_candidates_lists_them_all(db):
     bars = {f"S{k}": cheap_bars(f"S{k}", last_change=k / 100) for k in range(4)}
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
     assert (got["scored"], got["listed"]) == (4, 4)
@@ -276,27 +280,30 @@ def ten_by_gain(n: int = 12) -> dict[str, list[DailyBar]]:
     return {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_change=k / 100) for k in range(n)}
 
 
-def test_a_stock_with_a_split_after_d_is_left_out_and_the_next_moves_up(db):
-    bars = ten_by_gain(35)
+def test_a_stock_with_a_split_after_d_is_left_out_and_the_pool_backfills(db):
+    bars = ten_by_gain(45)
     asked = []
 
     def splits(symbols):
         asked.append(list(symbols))
-        return {s: [] for s in symbols} | {"S34": [(TODAY, 0.04)], "S30": [(date(2026, 12, 2), 0.1)]}
+        return {s: [] for s in symbols} | {"S44": [(TODAY, 0.04)], "S30": [(date(2026, 12, 2), 0.1)],
+                                           "S06": [(TODAY, 0.1)]}  # S06: 39th by chance, checked though not pooled
 
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, splits=splits)
-    assert asked == [[f"S{k:02d}" for k in range(34, 4, -1)]]  # the top 30 by chance, asked once
-    assert (got["scored"], got["listed"]) == (35, 10) and "splits_error" not in got
+    assert asked == [[f"S{k:02d}" for k in range(44, 4, -1)]]  # the top 40 by chance, asked once
+    assert (got["scored"], got["listed"]) == (45, 30) and "splits_error" not in got
     rows = picks(db)
-    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in (33, 32, 31, 29, 28, 27, 26, 25, 24, 23)]
-    assert [r["rank"] for r in rows] == list(range(1, 11))
+    pool = [f"S{k:02d}" for k in range(43, 12, -1) if k != 30]  # S44 and S30 out; S14 and S13 backfill
+    assert [r["symbol"] for r in rows] == pool
+    assert [r["rank"] for r in rows] == list(range(1, 31))
+    assert [r["model_rank"] for r in rows] == list(range(1, 31))
 
 
 def test_a_split_on_or_before_d_keeps_the_stock(db):
     bars = ten_by_gain()
     splits = lambda symbols: {"S11": [(D, 0.04)], "S10": [(date(2026, 11, 2), 2.0)]}  # noqa: E731
     plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, splits=splits)
-    assert [r["symbol"] for r in picks(db)] == [f"S{k:02d}" for k in range(11, 1, -1)]
+    assert [r["symbol"] for r in picks(db)] == [f"S{k:02d}" for k in range(11, -1, -1)]
 
 
 def test_a_failed_split_check_lists_as_before_and_is_named(db):
@@ -306,8 +313,130 @@ def test_a_failed_split_check_lists_as_before_and_is_named(db):
     bars = ten_by_gain()
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, splits=splits)
     assert got["splits_error"] == f"RuntimeError: Yahoo said no {'x' * 300}"[:200]
-    assert got["listed"] == 10
-    assert [r["symbol"] for r in picks(db)] == [f"S{k:02d}" for k in range(11, 1, -1)]
+    assert got["listed"] == 12
+    assert [r["symbol"] for r in picks(db)] == [f"S{k:02d}" for k in range(11, -1, -1)]
+
+
+AT = datetime(2026, 12, 1, 8, 25, tzinfo=ET)
+
+
+def premarket_of(moves: dict[str, float | str], asked: list | None = None):
+    """A fetcher: each symbol in `moves` priced at that move from a $2.00 close, or the status given
+    ('no_trades', 'failed'); a symbol not in `moves` is priced flat; a symbol named 'missing' is left out."""
+
+    def fetch(symbols):
+        if asked is not None:
+            asked.append(list(symbols))
+        out = {}
+        for s in symbols:
+            got = moves.get(s, 0.0)
+            if got == "missing":
+                continue
+            if got == "no_trades":
+                out[s] = Quote("no_trades", prev_close=2.0)
+            elif got == "failed":
+                out[s] = Quote("failed")
+            else:
+                out[s] = Quote("priced", 2.0 * (1 + got), 2.0, AT)
+        return out
+
+    return fetch
+
+
+def test_the_pool_is_ranked_by_the_premarket_move_and_all_thirty_are_stored(db):
+    bars = ten_by_gain(32)  # the pool is S31 .. S02, S31 the model's first
+    asked = []
+    moves = {"S05": 0.20, "S10": 0.05, "S20": -0.10, "S03": "no_trades", "S04": "failed", "S29": "missing"}
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, premarket=premarket_of(moves, asked))
+    model = [f"S{k:02d}" for k in range(31, 1, -1)]
+    assert asked == [model]  # the pool, in the model's order, asked once
+    assert got["listed"] == 30 and "premarket_error" not in got
+    assert got["premarket"] == {"priced": 27, "no_trades": 1, "failed": 2}  # S29 left out counts as failed
+    rows = picks(db)
+    # up first, then the flat, no-trade and failed ones in the model's order, then the one down
+    flat = [s for s in model if s not in ("S05", "S10", "S20")]
+    assert [r["symbol"] for r in rows] == ["S05", "S10", *flat, "S20"]
+    assert [r["rank"] for r in rows] == list(range(1, 31))
+    assert {r["symbol"]: r["model_rank"] for r in rows} == {s: k for k, s in enumerate(model, start=1)}
+    by = {r["symbol"]: r for r in rows}
+    up = by["S05"]
+    assert (up["premarket_status"], float(up["premarket_price"]), up["premarket_at"]) == (
+        "priced", pytest.approx(2.4), AT)
+    assert float(up["premarket_move"]) == pytest.approx(0.20)
+    assert (by["S03"]["premarket_status"], by["S03"]["premarket_price"], by["S03"]["premarket_move"]) == (
+        "no_trades", None, None)
+    assert [by[s]["premarket_status"] for s in ("S04", "S29")] == ["failed", "failed"]
+    assert by["S04"]["premarket_at"] is None
+    assert float(by["S20"]["premarket_move"]) == pytest.approx(-0.10)
+
+
+def test_exactly_eighty_percent_answered_still_ranks_by_the_move(db):
+    bars = ten_by_gain(30)
+    moves = {f"S{k:02d}": "failed" for k in range(6)} | {"S10": 0.3}  # 24 of 30 answered
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, premarket=premarket_of(moves))
+    assert got["premarket"] == {"priced": 24, "no_trades": 0, "failed": 6} and "premarket_error" not in got
+    assert picks(db)[0]["symbol"] == "S10"
+
+
+def test_fewer_than_eighty_percent_answered_falls_back_to_the_models_order(db):
+    bars = ten_by_gain(30)
+    moves = {f"S{k:02d}": "failed" for k in range(9)} | {"S10": 0.3, "S12": "no_trades"}  # 21 of 30 answered
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, premarket=premarket_of(moves))
+    assert got["premarket_error"] == "only 21 of 30 answered"
+    assert got["premarket"] == {"priced": 20, "no_trades": 1, "failed": 9}
+    assert got["listed"] == 30
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(29, -1, -1)]
+    assert [r["rank"] for r in rows] == [r["model_rank"] for r in rows] == list(range(1, 31))
+    by = {r["symbol"]: r for r in rows}  # each row keeps what was fetched: the page tells the morning from them
+    assert (by["S10"]["premarket_status"], float(by["S10"]["premarket_move"])) == ("priced", pytest.approx(0.3))
+    assert by["S12"]["premarket_status"] == "no_trades"
+    assert {by[f"S{k:02d}"]["premarket_status"] for k in range(9)} == {"failed"}
+
+
+def test_a_fetcher_that_raises_falls_back_and_the_stage_still_lists(db):
+    def premarket(symbols):
+        raise RuntimeError("Yahoo fell over " + "x" * 300)
+
+    bars = ten_by_gain(12)
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, premarket=premarket)
+    assert got["premarket_error"] == f"RuntimeError: Yahoo fell over {'x' * 300}"[:200]
+    assert got["premarket"] == {"priced": 0, "no_trades": 0, "failed": 12}
+    assert got["listed"] == 12
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(11, -1, -1)]
+    assert [r["rank"] for r in rows] == [r["model_rank"] for r in rows]
+    assert {r["premarket_status"] for r in rows} == {"failed"}
+
+
+def test_a_second_run_the_same_morning_asks_nothing_and_stores_nothing_new(db):
+    bars = ten_by_gain(32)
+    asked = []
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, premarket=premarket_of({"S05": 0.2}, asked))
+    before = picks(db)
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1,
+                      premarket=premarket_of({"S20": 0.9}, asked))
+    assert got["listed"] == 0 and "premarket" not in got and "premarket_error" not in got
+    assert len(asked) == 1
+    assert picks(db) == before and len(before) == 30
+
+
+def test_the_next_morning_settles_all_thirty(db):
+    bars = ten_by_gain(30)
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, premarket=premarket_of({"S05": 0.2}))
+    after = {s: with_bar(b, TODAY, 2.0, 2.2, 1.9, 2.1) for s, b in bars.items()}
+    got = plus5_stage(db, after, infos(after), NOW + timedelta(days=1), scorer=BY_RET_1)
+    assert (got["settled"], got["no_price"]) == (30, 0)
+    assert {r["status"] for r in picks(db)} == {"hit"}
+
+
+def test_a_shortfall_in_the_stored_rows_is_named(db, monkeypatch):
+    stored = repo.insert_plus5_picks
+    monkeypatch.setattr(repo, "insert_plus5_picks", lambda conn, rows: stored(conn, rows[:-2]))  # 2 clash
+    bars = ten_by_gain(30)
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert (got["listed"], got["store_error"]) == (28, "stored 28 of 30 rows")
+    assert len(picks(db)) == 28
 
 
 def test_no_split_check_runs_when_nothing_is_listed(db):

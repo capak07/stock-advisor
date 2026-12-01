@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { CHANCE_LINE, EMPTY_LINE, FALLBACK_LINE, LIKELY_HIGH_NOTE, STUDY_LINE, type ChanceStatus } from '../lib/chance'
+import { CHANCE_LINE, EMPTY_LINE, FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, STUDY_LINE, type ChanceStatus } from '../lib/chance'
 import { longDay } from '../lib/dates'
 import type { PremarketStatus } from '../lib/premarket'
 import { daysAgo, nyAt, resetData, seedPlus5Model, seedPlus5Pick, seedRun, today } from './db'
@@ -112,23 +112,23 @@ test('a morning ranked by the pre-market move shows its top 10 in rank order wit
   await expect(rows.nth(1).getByTestId('chance-premarket')).toHaveText('No pre-market trades')
   await expect(rows.nth(1).getByTestId('chance-model-rank')).toHaveText('Model #29 of 30')
   await expect(rows.nth(9).getByTestId('chance-model-rank')).toHaveText('Model #21 of 30')
-  await expect(newest.getByTestId('chance-fallback')).toHaveCount(0)
+  await expect(newest.getByTestId('chance-order-line')).toHaveCount(0)
 })
 
-test("a morning whose pre-market prices did not load says the list is in the model's order", async ({ page }) => {
+test("a morning whose pre-market prices did not load, or that has no reading, says the list is in the model's order", async ({ page }) => {
   await seedPlus5Model()
   await seedMorning(today(), { fallback: true })
   await seedPlus5Pick({ day: daysAgo(1), rank: 1, symbol: 'ZQOLD' }) // before the pre-market reading
   await page.goto('/chance')
   const newest = lists(page).first()
-  await expect(newest.getByTestId('chance-fallback')).toHaveText(FALLBACK_LINE)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText(FALLBACK_LINE)
   const rows = newest.getByTestId('chance-pick')
   await expect(rows).toHaveCount(10)
   await expect(rows.nth(0).getByTestId('chance-model-rank')).toHaveText('Model #1 of 30')
   await expect(rows.nth(3).getByTestId('chance-premarket')).toHaveText('Pre-market price unavailable')
   const old = lists(page).last()
   await expect(old).toContainText('ZQOLD')
-  await expect(old.getByTestId('chance-fallback')).toHaveCount(0)
+  await expect(old.getByTestId('chance-order-line')).toHaveText(MODEL_ORDER_LINE) // no reading at all
   await expect(old.getByTestId('chance-premarket')).toHaveCount(0)
   await expect(old.getByTestId('chance-model-rank')).toHaveCount(0)
 })
@@ -137,7 +137,7 @@ test('the record compares the two orders on the mornings ranked by the pre-marke
   await seedPlus5Model()
   // ranked by the move: the listed top 3 reached +5%, the model's top picks (ranks 30, 29, ...) did not
   await seedMorning(daysAgo(1), { status: (rank) => (rank <= 3 ? 'hit' : 'miss') })
-  // a fallback morning and a morning from before the reading: as listed only
+  // a fallback morning and a morning from before the reading: as listed only, and neither is the day the order changed
   await seedMorning(daysAgo(2), { fallback: true, status: () => 'hit' })
   await seedPlus5Pick({ day: daysAgo(3), rank: 1, symbol: 'ZQOLD', status: 'hit' })
   await page.goto('/chance')
@@ -145,7 +145,7 @@ test('the record compares the two orders on the mornings ranked by the pre-marke
   const record = page.getByRole('region', { name: 'Record' })
   await expect(record.getByTestId('chance-record-3')).toContainText('Top 3: 7 of 7 reached +5%')
   await expect(record.getByTestId('chance-order-changed')).toHaveText(
-    `The order changed on ${longDay(daysAgo(2))}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`,
+    `The order changed on ${longDay(daysAgo(1))}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`,
   )
   await expect(record.getByTestId('chance-compare-mornings')).toHaveText('On the same 1 morning ranked by the pre-market move:')
   await expect(record.getByTestId('chance-compare-listed-3')).toContainText('Top 3 as listed: 3 of 3 reached +5%')

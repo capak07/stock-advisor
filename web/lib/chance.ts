@@ -85,6 +85,9 @@ export const STUDY_LINE =
 
 export const FALLBACK_LINE = 'Ranked by the model: pre-market prices did not load this morning.'
 
+/** Under a morning with no pre-market reading at all (from before the reading began): its list is the model's order. */
+export const MODEL_ORDER_LINE = "Ranked by the model's chance."
+
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
 export const LIKELY_HIGH_NOTE =
@@ -132,6 +135,30 @@ export function rankedByPremarket(picks: ChancePick[]): boolean {
   return answered >= MIN_ANSWERED * read.length
 }
 
+/**
+ * The line saying a morning's list is in the model's order: FALLBACK_LINE when its pre-market prices did not
+ * load (readings, fewer than 80% answered), MODEL_ORDER_LINE when its rows carry no reading at all; null when
+ * the list is ranked by the pre-market move.
+ */
+export function modelOrderLine(picks: ChancePick[]): string | null {
+  if (rankedByPremarket(picks)) return null
+  return picks.some((p) => p.premarketStatus !== null) ? FALLBACK_LINE : MODEL_ORDER_LINE
+}
+
+/** Picks grouped by morning, each pick once (by `id`): the same pick can come from two sources. */
+function byDay(picks: ChancePick[]): Map<string, ChancePick[]> {
+  const seen = new Set<number>()
+  const days = new Map<string, ChancePick[]>()
+  for (const p of picks) {
+    if (seen.has(p.id)) continue
+    seen.add(p.id)
+    const day = days.get(p.day)
+    if (day) day.push(p)
+    else days.set(p.day, [p])
+  }
+  return days
+}
+
 /** The two orders' top N on the same mornings: as listed (by the pre-market move) and the model's. */
 export interface ChanceComparison {
   /** The mornings ranked by the pre-market move among the picks given. */
@@ -145,13 +172,7 @@ export interface ChanceComparison {
  * ranked by the pre-market move. Fallback mornings and rows from before the reading are in neither.
  */
 export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison {
-  const days = new Map<string, ChancePick[]>()
-  for (const p of picks) {
-    const day = days.get(p.day)
-    if (day) day.push(p)
-    else days.set(p.day, [p])
-  }
-  const ranked = [...days.values()].filter(rankedByPremarket)
+  const ranked = [...byDay(picks).values()].filter(rankedByPremarket)
   const rows = ranked.flat()
   return {
     mornings: ranked.length,
@@ -165,12 +186,13 @@ export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`
 
 /**
- * The day the order changed (the first morning with a pre-market reading, a fallback one too) in one line;
- * null before it.
+ * The day the order changed (the first morning ranked by the pre-market move; a fallback morning is in the
+ * model's order, so it is not that day) in one line; null before it. `picks` may hold a pick twice (the settled
+ * picks and the lists overlap): each is counted once, by `id`.
  */
 export function orderChangedLine(picks: ChancePick[]): string | null {
   let first: string | null = null
-  for (const p of picks) if (p.premarketStatus !== null && (first === null || p.day < first)) first = p.day
+  for (const [day, morning] of byDay(picks)) if (rankedByPremarket(morning) && (first === null || day < first)) first = day
   if (first === null) return null
   return `The order changed on ${longDay(first)}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`
 }

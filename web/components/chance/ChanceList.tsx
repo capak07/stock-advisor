@@ -1,13 +1,6 @@
 import Link from 'next/link'
 import { shortDay } from '@/lib/dates'
-import {
-  FALLBACK_LINE,
-  LIKELY_HIGH_NOTE,
-  modelRankLine,
-  rankedByPremarket,
-  reachedLikelyHigh,
-  type ChancePick,
-} from '@/lib/chance'
+import { LIKELY_HIGH_NOTE, modelOrderLine, modelRankLine, reachedLikelyHigh, type ChancePick } from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
 import { premarketLine } from '@/lib/premarket'
 import { tickerHref } from '@/lib/ticker'
@@ -80,23 +73,25 @@ function Row({ p }: { p: ChancePick }) {
 /**
  * One morning's list: given the day's picks by rank (up to 30), the top 10 with the model's chance of reaching
  * +5% above the open and its rank by chance ("Model #4 of 30"), its likely high, the previous close and its move,
- * the pre-market move, and, once settled, what US$100 at the open did. A morning whose pre-market prices did not
- * load (it has readings, fewer than 80% answered) says the list is in the model's order; rows from before the
- * reading show no pre-market line, model rank or fallback line. With `note`, the likely-high note follows the
- * table (the page shows it once, under the newest list). Display only: nothing is ordered.
+ * the pre-market move, and, once settled, what US$100 at the open did. A list not ranked by the pre-market move
+ * says it is in the model's order (lib/chance modelOrderLine): a morning whose pre-market prices did not load (it
+ * has readings, fewer than 80% answered) says they did not load; a morning with no reading at all (from before the
+ * reading began) says "Ranked by the model's chance." and its rows show no pre-market line or model rank. With
+ * `note`, the likely-high note follows the table (the page shows it once, under the newest list). Display only:
+ * nothing is ordered.
  */
 export function ChanceList({ day, picks, note = false }: { day: string; picks: ChancePick[]; note?: boolean }) {
   const id = `chance-${day}-h`
-  const fallback = picks.some((p) => p.premarketStatus !== null) && !rankedByPremarket(picks)
+  const order = modelOrderLine(picks)
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="chance-list">
       <div className="section-head" style={{ marginBottom: 4 }}>
         <h2 id={id}>{dayTitle(day)}</h2>
         <span className="label">US$100 at the open each</span>
       </div>
-      {fallback && (
-        <p className="sub" style={{ margin: '0 0 8px' }} data-testid="chance-fallback">
-          {FALLBACK_LINE}
+      {order && (
+        <p className="sub" style={{ margin: '0 0 8px' }} data-testid="chance-order-line">
+          {order}
         </p>
       )}
       <div className="dt-scroll">

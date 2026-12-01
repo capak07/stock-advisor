@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ChanceList } from './ChanceList'
-import { FALLBACK_LINE, LIKELY_HIGH_NOTE, type ChancePick } from '@/lib/chance'
+import { FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, type ChancePick } from '@/lib/chance'
 
 /** A pick on 2026-12-01 opened at 2.00 with a likely high of +9.2% (2.184), still open. */
 const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
@@ -46,6 +46,9 @@ const morning = (answered = 30): ChancePick[] =>
       premarketAt: status === 'priced' ? '2026-12-01T13:25:00Z' : null,
     })
   })
+
+/** The no-reading line as rendered (its apostrophe escaped). */
+const MODEL_LINE = MODEL_ORDER_LINE.replaceAll("'", '&#x27;')
 
 const hit = pick({ id: 1, rank: 1, symbol: 'JAGX', status: 'hit', resultPct: 5, open: 2, high: 2.3, close: 2.05 })
 const miss = pick({ id: 2, rank: 2, symbol: 'SNDL', name: null, chance: 0.64, status: 'miss', resultPct: -10, open: 2, high: 2.08, close: 1.8 })
@@ -116,18 +119,21 @@ describe('ChanceList', () => {
     expect(html).toContain('Model #21 of 30')
     expect(html).not.toContain('Model #20 of 30')
     expect(html).not.toContain(FALLBACK_LINE)
+    expect(html).not.toContain('data-testid="chance-order-line"')
   })
 
   it('says the list fell back to the model when fewer than 80% of the morning answered', () => {
     const fallback = morning(23).map((p) => ({ ...p, rank: p.modelRank ?? p.rank }))
     const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={fallback} />)
     expect(html).toContain(FALLBACK_LINE)
+    expect(html).not.toContain(MODEL_LINE)
     expect(html).toContain('Pre-market price unavailable')
     expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning(24)} />)).not.toContain(FALLBACK_LINE)
   })
 
-  it('gives rows from before the pre-market reading no pre-market line, model rank or fallback line', () => {
+  it("says a morning with no pre-market reading is in the model's order, with no pre-market line or model rank", () => {
     const html = renderToStaticMarkup(<ChanceList day="2026-11-27" picks={[hit, miss, open]} />)
+    expect(html).toContain(MODEL_LINE)
     expect(html).not.toContain('Pre-market')
     expect(html).not.toContain('Model #')
     expect(html).not.toContain(FALLBACK_LINE)

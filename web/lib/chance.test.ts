@@ -4,10 +4,12 @@ import {
   EMPTY_LINE,
   FALLBACK_LINE,
   LIKELY_HIGH_NOTE,
+  MODEL_ORDER_LINE,
   STUDY_LINE,
   chanceNotice,
   comparisonOf,
   modelLine,
+  modelOrderLine,
   modelRankLine,
   orderChangedLine,
   rankedByPremarket,
@@ -180,15 +182,37 @@ describe('modelRankLine', () => {
 })
 
 describe('orderChangedLine', () => {
-  it('names the first morning with a pre-market reading, a fallback one too', () => {
-    const picks = [at('2026-12-01', 1, 1, 'open', null), at('2026-11-30', 1, 1, 'hit', 5, 'failed'), at('2026-11-27', 1, null, 'hit', 5, null)]
+  const onDay = (day: string, picks: ChancePick[]) =>
+    picks.map((p) => ({ ...p, day, id: Number(day.replaceAll('-', '')) * 100 + p.rank }))
+  it('names the first morning ranked by the pre-market move, not an earlier fallback morning', () => {
+    const picks = [
+      ...onDay('2026-12-01', morning(30)),
+      ...onDay('2026-11-30', morning(23)), // a fallback morning: in the model's order
+      at('2026-11-27', 1, null, 'hit', 5, null), // before the reading
+    ]
     expect(orderChangedLine(picks)).toBe(
-      "The order changed on Nov 30, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.",
+      "The order changed on Dec 1, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.",
     )
   })
-  it('gives nothing before the first reading', () => {
+  it('counts a pick given twice (settled and listed) once', () => {
+    // 23 of 30 answered: a fallback morning, however many times its answered picks are given
+    const fallback = onDay('2026-11-30', morning(23))
+    expect(orderChangedLine([...fallback, ...fallback.slice(0, 23)])).toBeNull()
+    expect(orderChangedLine([...fallback, ...fallback, ...onDay('2026-12-01', morning(24))])).toMatch(/on Dec 1, 2026:/)
+  })
+  it('gives nothing before the first morning ranked by the move', () => {
     expect(orderChangedLine([pick(1, 'hit', 5, 1)])).toBeNull()
+    expect(orderChangedLine(onDay('2026-11-30', morning(0)))).toBeNull()
     expect(orderChangedLine([])).toBeNull()
+  })
+})
+
+describe('modelOrderLine', () => {
+  it("says a fallback morning did not load, a morning with no reading is the model's order, and nothing when ranked", () => {
+    expect(modelOrderLine(morning(23))).toBe(FALLBACK_LINE)
+    expect(modelOrderLine([pick(1, 'hit', 5, 1), pick(2, 'open', null, 1)])).toBe(MODEL_ORDER_LINE)
+    expect(modelOrderLine(morning(24))).toBeNull()
+    expect(modelOrderLine(morning(30))).toBeNull()
   })
 })
 
@@ -284,6 +308,7 @@ describe('copy', () => {
       "Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%).",
     )
     expect(FALLBACK_LINE).toBe('Ranked by the model: pre-market prices did not load this morning.')
+    expect(MODEL_ORDER_LINE).toBe("Ranked by the model's chance.")
     expect(EMPTY_LINE).toBe('The first list appears the morning after the next training run.')
     expect(LIKELY_HIGH_NOTE).toBe(
       "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not.",

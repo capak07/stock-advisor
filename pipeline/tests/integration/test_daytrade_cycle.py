@@ -1035,3 +1035,22 @@ def test_the_job_with_a_topic_sends_through_ntfy(db, monkeypatch, capsys):
         ("Day trade #1: AAA", "https://advisor.example.app/daytrade")
     ]
     assert "#1 alert off" not in capsys.readouterr().out
+
+
+def test_the_cards_are_tracked_before_the_scan_and_every_other_open_signal_after_it(db):
+    # owner 2026-12-01: on a 220-signal day the cards lagged the price by about 9 minutes
+    client, listings = _world(DAY, [*FIVE, ("ZZZ", US, "none", 0)])  # ZZZ never signals: every full cycle scans it
+    run_cycle(db, client, listings, et(9, 50, 30), full=True, news_get=FakeNews())
+    _at_ten(db, client, listings, {"AAA": 10.3, "BBB": 10.9, "CCC": 10.5, "DDD": 10.5, "EEE": 10.4})
+    sig = _signals(db)
+    cards = {_yahoo(s) for s, r in sig.items() if r["skill_rank"] is not None or r["rank"] is not None}
+    assert {"BBB", "CCC", "DDD"} <= cards and len(cards) < len(sig)  # some signals are on no card
+    client.requests.clear()
+    r = run_cycle(db, client, listings, et(10, 5, 30), full=True, news_get=FakeNews())
+    assert r["ok"] is True and r["tracked"] == len(sig) and r["errors"] == 0
+    first_scan = next(i for i, (what, _) in enumerate(client.requests) if what == "spark")
+    before = [arg for what, arg in client.requests[:first_scan] if what == "1d"]
+    after = [arg for what, arg in client.requests[first_scan:] if what == "1d"]
+    assert set(before) == cards
+    assert set(after) == {_yahoo(s) for s in sig} - cards
+    assert len(before) + len(after) == len(sig)  # each open signal is charted once a cycle

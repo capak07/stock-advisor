@@ -182,6 +182,42 @@ def _rerank(conn: psycopg.Connection, day: date) -> None:
     repo.set_daytrade_ranks(conn, day, {ids[k]: n for k, n in rank(items).items()})
 
 
+def _track_rows(
+    conn: psycopg.Connection,
+    client: YahooClient,
+    rows: Sequence[dict],
+    sessions: dict[Market, Session],
+    now_et: datetime,
+    log: Log,
+    streak: int = 0,
+) -> tuple[int, int, int]:
+    """Track each row once against today's 5-minute bars and store its outcome. Returns (tracked, failed, streak).
+    After 5 failed charts in a row (`streak` carries a run over from an earlier pass in the same cycle) Yahoo is
+    taken to be down: the rest count as failed and wait for the next cycle."""
+    tracked = failed = 0
+    for k, row in enumerate(rows):
+        if streak >= MAX_FAILED_CHARTS:
+            failed += len(rows) - k
+            break
+        try:
+            plan, trig = _plan_of(row, sessions[Market(row["market"])].flat_by)
+            client.wait()
+            bars = client.chart(to_yahoo(row["symbol"]), "1d", "5m")
+            o = track(plan, trig, bars, now_et)
+            repo.update_daytrade_outcome(conn, row["id"], o, _net(o, row))
+        except YahooError:
+            failed += 1
+            streak += 1
+            continue
+        except Exception as e:  # noqa: BLE001 - one odd signal must not stop the others
+            failed += 1
+            log(f"{row['symbol']}: not tracked: {type(e).__name__}: {e}")
+            continue
+        streak = 0
+        tracked += 1
+    return tracked, failed, streak
+
+
 def _cycles_so_far(conn: psycopg.Connection, day: date) -> int:
     row = repo.daytrade_day(conn, day)
     if row is None:
@@ -229,6 +265,20 @@ def run_cycle(
         "ok": True, "full": full, "candidates": [], "new": 0, "tracked": 0, "errors": 0,
         "charted": dict(charted or {}),
     }
+
+    # The cards on the page first (owner 2026-12-01: on a 220-signal day OMH's target showed about 9 minutes
+    # late): the open signals in the skill's top 3 or the after-costs top 3 are tracked before the scan, so they
+    # are current within a minute of each bar close; every other open signal is tracked after the scan.
+    # Not while the skill's top 3 is still being filled (10:00 on, fewer than 3 set): that ranking compares every
+    # signal's last price, so all of them must come from the same earlier pass.
+    today = repo.daytrade_signals_for(conn, day)
+    filling = now_et.time() >= SKILL_AT and sum(r.get("skill_rank") is not None for r in today) < 3
+    cards = [] if filling else [
+        r for r in today
+        if r["status"] == "open" and (r.get("skill_rank") is not None or r.get("rank") is not None)
+    ]
+    card_tracked, card_failed, streak = _track_rows(conn, client, cards, sessions, now_et, log)
+    card_ids = {r["id"] for r in cards}
 
     failure: str | None = None
     result = ScanResult(0, 0, [], [], 0)
@@ -281,29 +331,11 @@ def run_cycle(
             log(f"skill ranking not stored: {type(e).__name__}: {e}")
         _rerank(conn, day)
 
-    # Target, stop and flat are final: only open signals are tracked.
-    rows = [r for r in repo.daytrade_signals_for(conn, day) if r["status"] == "open"]
-    asked, failed, streak = len(rows), 0, 0
-    for k, row in enumerate(rows):
-        if streak >= MAX_FAILED_CHARTS:
-            failed += asked - k  # Yahoo is down: the rest wait for the next cycle
-            break
-        try:
-            plan, trig = _plan_of(row, sessions[Market(row["market"])].flat_by)
-            client.wait()
-            bars = client.chart(to_yahoo(row["symbol"]), "1d", "5m")
-            o = track(plan, trig, bars, now_et)
-            repo.update_daytrade_outcome(conn, row["id"], o, _net(o, row))
-        except YahooError:
-            failed += 1
-            streak += 1
-            continue
-        except Exception as e:  # noqa: BLE001 - one odd signal must not stop the others
-            failed += 1
-            log(f"{row['symbol']}: not tracked: {type(e).__name__}: {e}")
-            continue
-        streak = 0
-        out["tracked"] += 1
+    # Target, stop and flat are final: only open signals are tracked; the cards were tracked before the scan.
+    rows = [r for r in repo.daytrade_signals_for(conn, day) if r["status"] == "open" and r["id"] not in card_ids]
+    tracked, failed, _ = _track_rows(conn, client, rows, sessions, now_et, log, streak)
+    out["tracked"] += card_tracked + tracked
+    asked, failed = len(card_ids) + len(rows), card_failed + failed
     out["errors"] += failed
     if failure is None and not todo and asked and failed == asked:
         failure = f"Yahoo gave no data this cycle ({failed} of {asked} charts failed)"

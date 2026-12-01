@@ -6,6 +6,8 @@ import {
   TOP5_EMPTY,
   TOP5_LINE,
   TOP5_TITLE,
+  TOP5_UNAVAILABLE,
+  modelLine,
   noListLine,
   planOf,
   recordOf,
@@ -85,18 +87,18 @@ function CurrentList({ picks }: { picks: Weekly5Pick[] }) {
   )
 }
 
-/** Why there is no list this week (the check failed, or was skipped), or that it is still to come. */
-function NoList({ check }: { check: Weekly5Check }) {
+/** Why there is no list this week (the check failed, or was skipped, or no run stored one), or that it is still to come. */
+function NoList({ check, today }: { check: Weekly5Check; today: string }) {
   const dot = check?.error ? 'failed' : check?.skipped ? 'skipped' : null
   return (
     <p className="dt-status" style={{ margin: 0 }} data-testid="weekly5-no-list">
       {dot && <span className={`dot ${dot}`} />}
-      <span>{noListLine(check)}</span>
+      <span>{noListLine(check, today)}</span>
     </p>
   )
 }
 
-/** The settled picks' record (lib/weekly5 recordOf), then the newest walk-forward test's line. */
+/** The settled picks' record (lib/weekly5 recordOf), then the newest walk-forward test's line and its training date. */
 function Record({ settled, model }: { settled: Weekly5Pick[]; model: Weekly5Model | null }) {
   const r = recordOf(settled)
   const line = model ? testLine(model) : ''
@@ -125,6 +127,11 @@ function Record({ settled, model }: { settled: Weekly5Pick[]; model: Weekly5Mode
       {line && (
         <p className="sub" style={{ margin: '10px 0 0' }} data-testid="weekly5-test-line">
           {line}
+        </p>
+      )}
+      {model && (
+        <p className="sub" style={{ margin: '6px 0 0' }} data-testid="weekly5-model-line">
+          {modelLine(model)}
         </p>
       )}
     </div>
@@ -159,9 +166,22 @@ function EarlierWeek({ weekOf, picks }: { weekOf: string; picks: Weekly5Pick[] }
  * rising 10% within the week less its risk of a 7% drop, each with its chance, drop risk, plan (from the last
  * close until Monday's open is read) and where it stands; or why there is no list this week. Then the record of
  * the finished picks with the newest test's line, and the week before. Before the first training run (no model,
- * no list) it says when the first list comes. `today` is the New York day. Display only: nothing is ordered.
+ * no list) it says when the first list comes; when its data could not be loaded (`data` null), the title and
+ * one line. `today` is the New York day. Display only: nothing is ordered.
  */
-export function WeeklyTop5({ data, today }: { data: Weekly5Data; today: string }) {
+export function WeeklyTop5({ data, today }: { data: Weekly5Data | null; today: string }) {
+  if (data === null) {
+    return (
+      <section className="card card-pad enter" aria-labelledby="weekly5-h" data-testid="weekly5">
+        <div className="section-head" style={{ marginBottom: 4 }}>
+          <h2 id="weekly5-h">{TOP5_TITLE}</h2>
+        </div>
+        <p className="sub" style={{ margin: 0 }} data-testid="weekly5-unavailable">
+          {TOP5_UNAVAILABLE}
+        </p>
+      </section>
+    )
+  }
   const empty = data.model === null && data.lists.length === 0
   const { current, earlier } = weekView(data.lists, today)
   return (
@@ -175,7 +195,7 @@ export function WeeklyTop5({ data, today }: { data: Weekly5Data; today: string }
       </p>
       {!empty && (
         <>
-          {current ? <CurrentList picks={current.picks} /> : <NoList check={data.check} />}
+          {current ? <CurrentList picks={current.picks} /> : <NoList check={data.check} today={today} />}
           <Record settled={data.settled} model={data.model} />
           {earlier && <EarlierWeek weekOf={earlier.weekOf} picks={earlier.picks} />}
         </>

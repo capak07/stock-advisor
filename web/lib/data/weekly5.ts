@@ -24,7 +24,7 @@ export interface Weekly5Data {
   settled: Weekly5Pick[]
   /** The newest walk-forward test; null before the first training run. */
   model: Weekly5Model | null
-  /** This week's earliest pre-open run whose weekly stage failed or listed nothing; null when there is none. */
+  /** This week's earliest pre-open run whose weekly stage failed or listed nothing, or that crashed; null when there is none. */
   check: Weekly5Check
 }
 
@@ -119,9 +119,9 @@ const toModel = (m: ModelDb): Weekly5Model => ({
 
 /**
  * This week's top 5: the newest two weeks' lists, the settled record, the newest walk-forward test and this
- * week's earliest pre-open run whose weekly stage failed or was skipped (read as the +5% Chance loader reads
- * its check). `today` is the New York day. The model columns (`up_model`, `drop_model`) are large text and are
- * never selected.
+ * week's earliest pre-open run that crashed (`summary.error`) or whose weekly stage failed or was skipped (read
+ * as the +5% Chance loader reads its check). `today` is the New York day. The model columns (`up_model`,
+ * `drop_model`) are large text and are never selected.
  */
 export async function loadWeekly5(supabase: Supabase, today: string): Promise<Weekly5Data> {
   const [listRows, settledRows, modelRows, checkRows] = await Promise.all([
@@ -146,10 +146,12 @@ export async function loadWeekly5(supabase: Supabase, today: string): Promise<We
       .limit(1),
     supabase
       .from('runs')
-      .select('et_date, weekly5_error:summary->>weekly5_error, weekly5_skipped:summary->weekly5->>skipped')
+      .select(
+        'et_date, weekly5_error:summary->>weekly5_error, run_error:summary->>error, weekly5_skipped:summary->weekly5->>skipped',
+      )
       .eq('kind', 'pre_open')
       .gte('et_date', weekStart(today))
-      .or('summary->weekly5->>skipped.not.is.null,summary->>weekly5_error.not.is.null')
+      .or('summary->weekly5->>skipped.not.is.null,summary->>weekly5_error.not.is.null,summary->>error.not.is.null')
       .order('et_date')
       .order('id')
       .limit(1),
@@ -161,11 +163,24 @@ export async function loadWeekly5(supabase: Supabase, today: string): Promise<We
     else if (lists.length < LIST_WEEKS) lists.push({ weekOf: row.week_of, picks: [toPick(row)] })
   }
   const model = (must(modelRows) as ModelDb[])[0]
-  const check = (must(checkRows) as { et_date: string; weekly5_error: string | null; weekly5_skipped: string | null }[])[0]
+  const check = (
+    must(checkRows) as {
+      et_date: string
+      weekly5_error: string | null
+      run_error: string | null
+      weekly5_skipped: string | null
+    }[]
+  )[0]
   return {
     lists,
     settled: (must(settledRows) as PickDb[]).map(toPick),
     model: model ? toModel(model) : null,
-    check: check ? { day: check.et_date, error: check.weekly5_error ?? null, skipped: check.weekly5_skipped ?? null } : null,
+    check: check
+      ? {
+          day: check.et_date,
+          error: check.weekly5_error ?? check.run_error ?? null,
+          skipped: check.weekly5_skipped ?? null,
+        }
+      : null,
   }
 }

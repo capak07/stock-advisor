@@ -2,7 +2,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { WeeklyTop5 } from './WeeklyTop5'
 import type { Weekly5Data } from '@/lib/data/weekly5'
-import { TOP5_EMPTY, TOP5_LINE, TOP5_TITLE, TOP5_WAITING, type Weekly5Model, type Weekly5Pick, type Weekly5Test } from '@/lib/weekly5'
+import {
+  TOP5_EMPTY,
+  TOP5_LINE,
+  TOP5_NO_RUN,
+  TOP5_TITLE,
+  TOP5_UNAVAILABLE,
+  TOP5_WAITING,
+  type Weekly5Model,
+  type Weekly5Pick,
+  type Weekly5Test,
+} from '@/lib/weekly5'
 
 /** As React renders it: an apostrophe is escaped. */
 const esc = (text: string) => text.replaceAll("'", '&#x27;')
@@ -83,7 +93,7 @@ const TEST_LINE =
   'In testing 2021–2026 on stocks still listed today, the top 5 reached +10% on 24% of picks; average after costs +0.4% a pick (2021–2023) and +0.9% (2024–2026); misses averaged −1.9%.'
 
 const data = (over: Partial<Weekly5Data> = {}): Weekly5Data => ({ lists: [], settled: [], model: null, check: null, ...over })
-const render = (d: Weekly5Data, today = TODAY) => renderToStaticMarkup(<WeeklyTop5 data={d} today={today} />)
+const render = (d: Weekly5Data | null, today = TODAY) => renderToStaticMarkup(<WeeklyTop5 data={d} today={today} />)
 const rows = (html: string) => html.match(/data-testid="weekly5-pick"/g)?.length ?? 0
 
 describe('WeeklyTop5', () => {
@@ -108,7 +118,7 @@ describe('WeeklyTop5', () => {
     expect(html).toContain('Chance of +10%: 31%')
     expect(html).toContain('Drop risk: 12%')
     expect(html).toContain('Target $56.10 · Stop $48.45')
-    expect(html).toContain('Open · last close $52.53 (+3.0% on the entry)')
+    expect(html).toContain('Open · last close $52.53 on Mon, Dec 7 (+3.0% on the entry)')
     expect(html).toContain('AAA Inc')
   })
 
@@ -140,6 +150,23 @@ describe('WeeklyTop5', () => {
   it('with no list yet and no check says the list is still to come', () => {
     const html = render(data({ model, lists: [{ weekOf: LAST_WEEK, picks: lastWeek() }] }))
     expect(html).toContain(esc(TOP5_WAITING))
+  })
+
+  it('from Wednesday with no list and no check says no morning run stored one', () => {
+    const html = render(data({ model, lists: [{ weekOf: LAST_WEEK, picks: lastWeek() }] }), '2026-12-09')
+    expect(html).toContain(TOP5_NO_RUN)
+    expect(html).not.toContain(esc(TOP5_WAITING))
+  })
+
+  it('when the section could not be loaded shows the title and one line', () => {
+    const html = render(null)
+    expect(html).toContain('data-testid="weekly5"')
+    expect(html).toContain(esc(TOP5_TITLE))
+    expect(html).toContain(esc(TOP5_UNAVAILABLE))
+    expect(html).not.toContain(esc(TOP5_LINE))
+    expect(html).not.toContain(TOP5_EMPTY)
+    expect(html).not.toContain('data-testid="weekly5-record"')
+    expect(rows(html)).toBe(0)
   })
 
   it("shows the earlier week under this week's list", () => {
@@ -175,5 +202,14 @@ describe('WeeklyTop5', () => {
     const list = [{ weekOf: THIS_WEEK, picks: thisWeek() }]
     expect(render(data({ model, lists: list }))).toContain(TEST_LINE)
     expect(render(data({ lists: list }))).not.toContain('In testing')
+  })
+
+  it("shows the model's training date under the test line when a model exists", () => {
+    const list = [{ weekOf: THIS_WEEK, picks: thisWeek() }]
+    const html = render(data({ model, lists: list }))
+    const line = 'Model trained Dec 5, 2026, on data to Dec 4, 2026.'
+    expect(html).toContain('data-testid="weekly5-model-line"')
+    expect(html.indexOf(line)).toBeGreaterThan(html.indexOf(TEST_LINE))
+    expect(render(data({ lists: list }))).not.toContain('Model trained')
   })
 })

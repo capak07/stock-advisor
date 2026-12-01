@@ -16,7 +16,7 @@ import {
   today,
 } from './db'
 import { addDays } from '../lib/dates'
-import { TOP5_EMPTY, TOP5_LINE, TOP5_TITLE, weekStart, type Weekly5Status } from '../lib/weekly5'
+import { TOP5_EMPTY, TOP5_LINE, TOP5_TITLE, weekDay, weekStart, type Weekly5Status } from '../lib/weekly5'
 
 test.beforeEach(async () => {
   await resetData()
@@ -164,7 +164,9 @@ test("the Picks page leads with this week's top 5 and its record", async ({ page
   await expect(rows.first()).toContainText('Reached +10% on')
   await expect(rows.first()).toContainText('+10.0% before costs')
   await expect(rows.nth(1)).toContainText('BBB')
-  await expect(rows.nth(1)).toContainText('Open · last close $52.53 (+3.0% on the entry)')
+  await expect(rows.nth(1)).toContainText(
+    `Open · last close $52.53 on ${weekDay(weekStart(today()))} (+3.0% on the entry)`,
+  )
 
   // the record: this week's AAA and last week's five
   const record = section.getByTestId('weekly5-record')
@@ -175,6 +177,9 @@ test("the Picks page leads with this week's top 5 and its record", async ({ page
   await expect(record).toContainText('Misses averaged −2.7% after costs')
   await expect(section.getByTestId('weekly5-test-line')).toHaveText(
     'In testing 2021–2026 on stocks still listed today, the top 5 reached +10% on 24% of picks; average after costs +0.4% a pick (2021–2023) and +0.9% (2024–2026); misses averaged −1.9%.',
+  )
+  await expect(section.getByTestId('weekly5-model-line')).toHaveText(
+    /^Model trained \w{3} \d{1,2}, \d{4}, on data to \w{3} \d{1,2}, \d{4}\.$/,
   )
 
   const earlier = section.getByTestId('weekly5-earlier')
@@ -202,6 +207,16 @@ test("a skipped weekly stage says why there is no list this week", async ({ page
   await expect(top5(page).getByTestId('weekly5-no-list')).toHaveText(`No list this week: ${skipped}`)
   await expect(top5(page).getByTestId('weekly5-pick')).toHaveCount(0)
   await expect(top5(page).getByTestId('weekly5-earlier')).toContainText('ZQ1')
+})
+
+test("a morning run that crashed this week names its error as the reason there is no list", async ({ page }) => {
+  await seedWeekly5Model()
+  await seedLastWeek()
+  const error = 'OperationalError: connection lost'
+  await seedRun({ kind: 'pre_open', status: 'failed', published: false, finished: new Date().toISOString(), summary: { error } })
+  await page.goto('/picks')
+  await expect(top5(page).getByTestId('weekly5-no-list')).toHaveText(`No list this week: the check failed (${error})`)
+  await expect(top5(page).getByTestId('weekly5-pick')).toHaveCount(0)
 })
 
 const TSX_BASIS = 'Price and sector only: TSX stocks have no company filings in this model, so weigh this call accordingly.'

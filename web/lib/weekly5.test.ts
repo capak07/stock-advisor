@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   TOP5_EMPTY,
   TOP5_LINE,
+  TOP5_NO_RUN,
   TOP5_TITLE,
+  TOP5_UNAVAILABLE,
   TOP5_WAITING,
+  modelLine,
   noListLine,
   planOf,
   recordOf,
@@ -79,6 +82,7 @@ describe('copy', () => {
     )
     expect(TOP5_EMPTY).toBe('The first list appears the Monday after the next training run.')
     expect(TOP5_WAITING).toBe("This week's list appears before Monday's open.")
+    expect(TOP5_UNAVAILABLE).toBe("This week's top 5 could not be loaded.")
   })
 })
 
@@ -116,19 +120,35 @@ describe('weekView', () => {
 })
 
 describe('noListLine', () => {
+  const WED = '2026-12-09'
   it("names the failed check's error", () => {
-    expect(noListLine({ day: '2026-12-07', error: 'RuntimeError: boom', skipped: null })).toBe(
+    expect(noListLine({ day: '2026-12-07', error: 'RuntimeError: boom', skipped: null }, WED)).toBe(
       'No list this week: the check failed (RuntimeError: boom)',
     )
   })
-  it('gives the reason it was skipped', () => {
-    expect(noListLine({ day: '2026-12-07', error: null, skipped: 'no model yet' })).toBe('No list this week: no model yet')
-    expect(
-      noListLine({ day: '2026-12-07', error: null, skipped: 'only 3 of 7 stocks priced for 2026-12-04' }),
-    ).toBe('No list this week: only 3 of 7 stocks priced for 2026-12-04')
+  it("names a crashed morning run's error the same way (the loader reads it as the check's error)", () => {
+    expect(noListLine({ day: '2026-12-07', error: 'OperationalError: connection lost', skipped: null }, '2026-12-07')).toBe(
+      'No list this week: the check failed (OperationalError: connection lost)',
+    )
   })
-  it('waits for the run when nothing went wrong yet', () => {
-    expect(noListLine(null)).toBe(TOP5_WAITING)
+  it('gives the reason it was skipped', () => {
+    expect(noListLine({ day: '2026-12-07', error: null, skipped: 'no model yet' }, WED)).toBe('No list this week: no model yet')
+    expect(
+      noListLine({ day: '2026-12-07', error: null, skipped: 'only 3 of 7 stocks priced for 2026-12-04' }, WED),
+    ).toBe('No list this week: only 3 of 7 stocks priced for 2026-12-04')
+    expect(noListLine({ day: '2026-12-07', error: null, skipped: 'no stock qualified' }, WED)).toBe(
+      'No list this week: no stock qualified',
+    )
+  })
+  it('waits for the run on Monday and Tuesday (a holiday Monday lists on Tuesday) when nothing went wrong yet', () => {
+    expect(noListLine(null, '2026-12-07')).toBe(TOP5_WAITING) // Monday
+    expect(noListLine(null, '2026-12-08')).toBe(TOP5_WAITING) // Tuesday
+  })
+  it('from Wednesday on says no morning run stored a list', () => {
+    expect(TOP5_NO_RUN).toBe('No list this week: no morning run stored one.')
+    expect(noListLine(null, '2026-12-09')).toBe(TOP5_NO_RUN) // Wednesday
+    expect(noListLine(null, '2026-12-11')).toBe(TOP5_NO_RUN) // Friday
+    expect(noListLine(null, '2026-12-13')).toBe(TOP5_NO_RUN) // Sunday ends the week
   })
 })
 
@@ -148,8 +168,11 @@ describe('planOf', () => {
 describe('statusLine', () => {
   it('reads each status', () => {
     expect(statusLine(pick())).toBe('Waiting for the open')
-    expect(statusLine(bought())).toBe('Open · last close $52.53 (+3.0% on the entry)')
-    expect(statusLine(bought({ lastClose: 49.98 }))).toBe('Open · last close $49.98 (−2.0% on the entry)')
+    expect(statusLine(bought())).toBe('Open · last close $52.53 on Mon, Dec 7 (+3.0% on the entry)')
+    expect(statusLine(bought({ lastDay: '2026-12-10', lastClose: 53.6 }))).toBe(
+      'Open · last close $53.60 on Thu, Dec 10 (+5.1% on the entry)',
+    )
+    expect(statusLine(bought({ lastClose: 49.98 }))).toBe('Open · last close $49.98 on Mon, Dec 7 (−2.0% on the entry)')
     expect(statusLine(settled('target', 10))).toBe('Reached +10% on Wed, Dec 9')
     expect(statusLine(settled('stop', -5))).toBe('Stopped on Wed, Dec 9')
     expect(statusLine(settled('closed', 1))).toBe('Closed at the end, Wed, Dec 9')
@@ -210,5 +233,17 @@ describe('testLine', () => {
     expect(testLine(model({ older: rec({ avgNetPct: null }) }))).toBe('')
     expect(testLine(model({ newer: rec({ avgNetPct: null }) }))).toBe('')
     expect(testLine(model({ all: rec({ missNetPct: null }) }))).toBe('')
+  })
+})
+
+describe('modelLine', () => {
+  it("gives the training day on New York's clock and the data's last day", () => {
+    expect(modelLine(model({ trainedAt: '2026-11-29T10:00:00Z', dataTo: '2026-11-27' }))).toBe(
+      'Model trained Nov 29, 2026, on data to Nov 27, 2026.',
+    )
+    // 1:30 a.m. UTC on the 29th is still the 28th in New York
+    expect(modelLine(model({ trainedAt: '2026-11-29T01:30:00Z', dataTo: '2026-11-27' }))).toBe(
+      'Model trained Nov 28, 2026, on data to Nov 27, 2026.',
+    )
   })
 })

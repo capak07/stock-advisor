@@ -1,4 +1,5 @@
-import { addDays } from './dates'
+import { addDays, longDay } from './dates'
+import { nyTime } from './daytrade'
 import { fmtMove, fmtPct } from './format'
 
 export type Weekly5Status = 'open' | 'target' | 'stop' | 'closed' | 'no_price'
@@ -62,8 +63,8 @@ export interface Weekly5Model {
 }
 
 /**
- * This week's earliest pre-open run whose weekly stage failed (`weekly5_error`) or listed nothing
- * (`weekly5.skipped`): its New York day, the error and the reason. Null when there is none.
+ * This week's earliest pre-open run whose weekly stage failed (`weekly5_error`), that crashed (`error`), or whose
+ * stage listed nothing (`weekly5.skipped`): its New York day, the error and the reason. Null when there is none.
  */
 export type Weekly5Check = { day: string; error: string | null; skipped: string | null } | null
 
@@ -75,6 +76,12 @@ export const TOP5_LINE =
 export const TOP5_EMPTY = 'The first list appears the Monday after the next training run.'
 
 export const TOP5_WAITING = "This week's list appears before Monday's open."
+
+/** From Wednesday on, with no list and no morning run that said why. */
+export const TOP5_NO_RUN = 'No list this week: no morning run stored one.'
+
+/** The section's data failed to load (say, before its migration is applied); the rest of the page renders. */
+export const TOP5_UNAVAILABLE = "This week's top 5 could not be loaded."
 
 /** The test's two halves split here (the pipeline's CUT). */
 const CUT_YEAR = 2024
@@ -102,11 +109,16 @@ export function weekView(
   return { current: null, earlier: first }
 }
 
-/** Why there is no list this week: the check failed, or it was skipped; else the list is still to come. */
-export function noListLine(check: Weekly5Check): string {
+/**
+ * Why there is no list this week: the check failed (or its run crashed), or it was skipped. With no check, the
+ * list is still to come on Monday and Tuesday (`today`, the New York day; a holiday Monday lists on Tuesday);
+ * from Wednesday on no morning run stored one.
+ */
+export function noListLine(check: Weekly5Check, today: string): string {
   if (check?.error) return `No list this week: the check failed (${check.error})`
   if (check?.skipped) return `No list this week: ${check.skipped}`
-  return TOP5_WAITING
+  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay() // 1 is Monday, 2 Tuesday
+  return weekday === 1 || weekday === 2 ? TOP5_WAITING : TOP5_NO_RUN
 }
 
 /** In cents as the pipeline's plan_prices: the stop 0.95 × the price floored, the target 1.10 × it rounded half up. */
@@ -137,7 +149,7 @@ export function statusLine(p: Weekly5Pick): string {
   switch (p.status) {
     case 'open':
       if (p.entry === null || p.lastClose === null) return 'Waiting for the open'
-      return `Open · last close $${p.lastClose.toFixed(2)} (${fmtMove(p.entry, p.lastClose)} on the entry)`
+      return `Open · last close $${p.lastClose.toFixed(2)} on ${exit} (${fmtMove(p.entry, p.lastClose)} on the entry)`
     case 'target':
       return `Reached +10% on ${exit}`
     case 'stop':
@@ -180,6 +192,10 @@ export function recordOf(settled: Weekly5Pick[]): Weekly5Record {
     missNetPct: mean(done.filter((p) => p.status !== 'target').map(net)),
   }
 }
+
+/** "Model trained Nov 29, 2026, on data to Nov 27, 2026." (the training day on New York's clock, as +5% Chance) */
+export const modelLine = (model: Weekly5Model): string =>
+  `Model trained ${longDay(nyTime(model.trainedAt).day)}, on data to ${longDay(model.dataTo)}.`
 
 /** The newest walk-forward test in one line; empty when a number it reads is null. */
 export function testLine(model: Weekly5Model): string {

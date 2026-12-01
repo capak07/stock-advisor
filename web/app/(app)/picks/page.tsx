@@ -33,7 +33,8 @@ export default async function PicksPage() {
   const [{ run, markets, verdicts, check }, data, weekly5] = await Promise.all([
     loadPicks(supabase),
     loadPortfolio(supabase),
-    loadWeekly5(supabase, today),
+    // its own section: a failure there (say, before its migration is applied) must not take down the page
+    loadWeekly5(supabase, today).catch(() => null),
   ])
   const total = markets.reduce((sum, m) => sum + pickCount(m), 0)
   const chances = run && total === 0 ? await loadBestChances(supabase, run.id) : []

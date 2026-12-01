@@ -12,6 +12,8 @@ export const BENCHMARKS = { xiu: assetKey('stock', 'XIU.TO'), spy: assetKey('sto
 export interface Growth {
   days: string[]
   portfolio: number[]
+  /** Each day's money move in C$: (value at the close + sell proceeds) − (yesterday's value + buy cost). */
+  gainCad: number[]
   xiu: number[] | null
   spy: number[] | null
 }
@@ -41,6 +43,7 @@ export function growth(trades: readonly Trade[], prices: PriceBook, fx: FxRates)
 
   const held = new Map<string, { qty: number; costCad: number }>()
   const portfolio: number[] = []
+  const gainCad: number[] = []
   let next = 0
   let lastValue = 0
   let index = 1
@@ -75,6 +78,7 @@ export function growth(trades: readonly Trade[], prices: PriceBook, fx: FxRates)
     const invested = lastValue + bought
     index *= invested > 0 ? (value + sold) / invested : 1
     portfolio.push(index)
+    gainCad.push(value + sold - invested)
     lastValue = value
   }
 
@@ -91,7 +95,7 @@ export function growth(trades: readonly Trade[], prices: PriceBook, fx: FxRates)
       return last / first
     })
   }
-  return { days, portfolio, xiu: benchmark(BENCHMARKS.xiu), spy: benchmark(BENCHMARKS.spy) }
+  return { days, portfolio, gainCad, xiu: benchmark(BENCHMARKS.xiu), spy: benchmark(BENCHMARKS.spy) }
 }
 
 export type Period = '1d' | '1w' | '1m' | '3m' | '12m' | 'all'
@@ -102,6 +106,8 @@ const TRADING_DAYS: Record<Exclude<Period, 'all'>, number> = { '1d': 1, '1w': 5,
 export interface PeriodReturns {
   days: string[]
   portfolio: number[]
+  /** Each day's money move in C$, net of that day's buys and sells (see Growth). */
+  gainCad: number[]
   xiu: number[] | null
   spy: number[] | null
 }
@@ -114,18 +120,20 @@ export function periodReturns(g: Growth, period: Period): PeriodReturns {
     // Over the whole history the portfolio is measured from what was paid, so the first day's
     // move from the buy price to the close counts; benchmarks start at their first close.
     portfolio: pct(g.portfolio, period === 'all' ? 1 : g.portfolio[start]),
+    gainCad: g.gainCad.slice(start),
     xiu: g.xiu && pct(g.xiu, g.xiu[start]),
     spy: g.spy && pct(g.spy, g.spy[start]),
   }
 }
 
 /**
- * Today's move: the last day's time-weighted return, and that return applied to today's value in C$, so what the
- * holdings moved counts and money added today doesn't. Null without a one-day line.
+ * Today's move: the last day's time-weighted return, and the money it made or lost in C$ — the value at the close
+ * plus that day's sell proceeds, less yesterday's value and that day's buy cost. Money added today doesn't count,
+ * and a position bought and sold the same day counts in full (owner report 2026-12-01: applying the percent to the
+ * value still held left most of a same-day trade out). Null without a one-day line.
  */
-export function dayMove(valueCad: number, periods: Record<Period, PeriodReturns> | null): { pct: number; cad: number } | null {
-  const line = periods?.['1d'].portfolio
-  if (!line || line.length === 0) return null
-  const pct = line[line.length - 1]
-  return { pct, cad: valueCad - valueCad / (1 + pct / 100) }
+export function dayMove(periods: Record<Period, PeriodReturns> | null): { pct: number; cad: number } | null {
+  const day = periods?.['1d']
+  if (!day || day.portfolio.length === 0 || day.gainCad.length === 0) return null
+  return { pct: day.portfolio[day.portfolio.length - 1], cad: day.gainCad[day.gainCad.length - 1] }
 }

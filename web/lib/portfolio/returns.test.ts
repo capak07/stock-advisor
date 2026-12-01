@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FxRates, PriceBook } from './lookup'
-import { dayMove, growth, periodReturns } from './returns'
+import { PERIODS, dayMove, growth, periodReturns, type Period, type PeriodReturns } from './returns'
 import type { Close, Trade } from './types'
 
 const FX = new FxRates([
@@ -70,6 +70,21 @@ describe('growth', () => {
     expect(g.portfolio.map((v) => +v.toFixed(4))).toEqual([1, 1.0476, 1.0476, 1.1524])
   })
 
+  it("records each day's money move, net of what was bought and sold that day", () => {
+    const prices = book([['stock:RY.TO', series('CAD', [['2026-10-01', 100], ['2026-10-02', 110]])]])
+    const g = growth(
+      [
+        trade({}), // 1,000 in on Oct 1
+        trade({ symbol: 'ABC.TO', day: '2026-10-02', qty: 5, price: 20 }), // 100 in on Oct 2
+        trade({ symbol: 'ABC.TO', side: 'sell', day: '2026-10-02', qty: 5, price: 30 }), // 150 out the same day
+      ],
+      prices,
+      FX,
+    )!
+    // Oct 2: RY.TO's 1,100 at the close + 150 from the sale − (1,000 yesterday + 100 bought) = +150.
+    expect(g.gainCad.map((v) => +v.toFixed(6))).toEqual([0, 150, 0, 0])
+  })
+
   it("doesn't let a big buy into a small position inflate the day's return", () => {
     const prices = book([['stock:RY.TO', series('CAD', [['2026-10-01', 100], ['2026-10-02', 101]])]])
     const g = growth([trade({ qty: 1 }), trade({ day: '2026-10-02', qty: 1000, price: 100 })], prices, FX)!
@@ -114,9 +129,15 @@ describe('periodReturns', () => {
   const g = {
     days: Array.from({ length: 30 }, (_, i) => `d${String(i).padStart(2, '0')}`),
     portfolio: Array.from({ length: 30 }, (_, i) => 1.1 + i * 0.01),
+    gainCad: Array.from({ length: 30 }, (_, i) => i),
     xiu: Array.from({ length: 30 }, (_, i) => 1 + i * 0.02),
     spy: null,
   }
+
+  it("keeps each day's money move for the period's days", () => {
+    expect(periodReturns(g, '1d').gainCad).toEqual([28, 29])
+    expect(periodReturns(g, 'all').gainCad).toHaveLength(30)
+  })
 
   it('measures "all" from cost for the portfolio and from the first close for benchmarks', () => {
     const all = periodReturns(g, 'all')
@@ -151,19 +172,37 @@ describe('periodReturns', () => {
 })
 
 describe('dayMove', () => {
-  const periods = (oneDay: number[]) => {
-    const r = { days: [], portfolio: oneDay, xiu: null, spy: null }
+  const periods = (oneDay: number[], gainCad: number[]) => {
+    const r = { days: [], portfolio: oneDay, gainCad, xiu: null, spy: null }
     return { '1d': r, '1w': r, '1m': r, '3m': r, '12m': r, all: r }
   }
 
-  it("applies the last day's return to today's value", () => {
-    const move = dayMove(1100, periods([0, 10]))
+  it("gives the last day's return and the money it moved", () => {
+    const move = dayMove(periods([0, 10], [0, 100]))
     expect(move?.pct).toBe(10)
-    expect(move?.cad).toBeCloseTo(100, 9) // 1100 is 10% over yesterday's 1000
+    expect(move?.cad).toBe(100)
+  })
+
+  it("counts a same-day buy and sell's profit in today's money", () => {
+    // Owner report 2026-12-01: a stock bought and sold the same day barely showed on the Today card.
+    const prices = book([['stock:RY.TO', series('CAD', flat(110))]])
+    const g = growth(
+      [
+        trade({ price: 110 }), // held, flat all week
+        trade({ symbol: 'ABC.TO', day: '2026-10-06', qty: 5, price: 20 }),
+        trade({ symbol: 'ABC.TO', side: 'sell', day: '2026-10-06', qty: 5, price: 30 }),
+      ],
+      prices,
+      FX,
+    )!
+    const all = Object.fromEntries(PERIODS.map((p) => [p, periodReturns(g, p)])) as Record<Period, PeriodReturns>
+    const move = dayMove(all)!
+    expect(move.cad).toBeCloseTo(50, 9) // 30 − 20 on 5 shares; the holding didn't move
+    expect(move.pct).toBeCloseTo((1100 + 150) / (1100 + 100) * 100 - 100, 9) // the time-weighted percent is unchanged
   })
 
   it('is null without a one-day line', () => {
-    expect(dayMove(1100, null)).toBeNull()
-    expect(dayMove(1100, periods([]))).toBeNull()
+    expect(dayMove(null)).toBeNull()
+    expect(dayMove(periods([], []))).toBeNull()
   })
 })

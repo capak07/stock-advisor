@@ -8,7 +8,8 @@ const series = (n: number, end: number) => Array.from({ length: n }, (_, i) => (
 
 /** Returns for every period: the portfolio ends at `end`%, SPY at `spy`%; the 1D period ends on Aug 2. */
 const periods = (end: number, spy: number, n = 64): Record<Period, PeriodReturns> => {
-  const r = (len: number) => ({ days: days(len), portfolio: series(len, end), xiu: null, spy: series(len, spy) })
+  // the money line ends at end × 10 C$ (10.8% -> +C$108), the day's gain net of buys and sells
+  const r = (len: number) => ({ days: days(len), portfolio: series(len, end), gainCad: series(len, end * 10), xiu: null, spy: series(len, spy) })
   return { '1d': r(2), '1w': r(6), '1m': r(22), '3m': r(n), '12m': r(n), all: r(n) }
 }
 
@@ -17,7 +18,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '
 describe('PortfolioSummary', () => {
   it('shows C$0.00 and No holdings yet without a chart for an empty portfolio (Review Focus 1)', () => {
     const html = renderToStaticMarkup(
-      <PortfolioSummary totals={{ valueCad: 0, costCad: 0, gainCad: 0, unpriced: [] }} periods={null} accounts={[]} holdings={0} today="2026-08-02" />,
+      <PortfolioSummary periods={null} accounts={[]} holdings={0} today="2026-08-02" />,
     )
     expect(html).toContain('C$0.00')
     expect(html).not.toContain('data-price') // no day move to flash
@@ -30,7 +31,6 @@ describe('PortfolioSummary', () => {
     // 1,108 now after +10.8% today: 108 made
     const html = renderToStaticMarkup(
       <PortfolioSummary
-        totals={{ valueCad: 1108, costCad: 900, gainCad: 208, unpriced: [] }}
         periods={periods(10.8, 8.7)}
         accounts={['TFSA', 'Non-registered']}
         holdings={3}
@@ -50,7 +50,7 @@ describe('PortfolioSummary', () => {
   it('shows a loss in the loss colour', () => {
     // 900 now after −10% today: 100 lost
     const html = renderToStaticMarkup(
-      <PortfolioSummary totals={{ valueCad: 900, costCad: 950, gainCad: -50, unpriced: [] }} periods={periods(-10, 2)} accounts={['TFSA']} holdings={1} today="2026-08-02" />,
+      <PortfolioSummary periods={periods(-10, 2)} accounts={['TFSA']} holdings={1} today="2026-08-02" />,
     )
     expect(html).toMatch(/class="big num loss" data-testid="today-value" data-price="down"[^>]*>−C\$100\.00</)
     expect(text(html)).toContain('−10.0% today')
@@ -60,7 +60,7 @@ describe('PortfolioSummary', () => {
     // the 1D period ends on Friday, Nov 20
     const p = periods(10.8, 8.7)
     p['1d'] = { ...p['1d'], days: ['2026-11-19', '2026-11-20'] }
-    const props = { totals: { valueCad: 1108, costCad: 900, gainCad: 208, unpriced: [] }, periods: p, accounts: ['TFSA'], holdings: 3 }
+    const props = { periods: p, accounts: ['TFSA'], holdings: 3 }
     const sunday = text(renderToStaticMarkup(<PortfolioSummary {...props} today="2026-11-22" />))
     expect(sunday).toContain('+10.8% on Fri')
     expect(sunday).not.toContain('% today')
@@ -70,7 +70,7 @@ describe('PortfolioSummary', () => {
 
   it('says so when the holdings have no prices to compare yet', () => {
     const html = renderToStaticMarkup(
-      <PortfolioSummary totals={{ valueCad: 500, costCad: 500, gainCad: 0, unpriced: [] }} periods={null} accounts={['TFSA']} holdings={1} today="2026-08-02" />,
+      <PortfolioSummary periods={null} accounts={['TFSA']} holdings={1} today="2026-08-02" />,
     )
     expect(html).toMatch(/data-testid="today-value"[^>]*>—</)
     expect(html).toContain('No prices to compare yet')

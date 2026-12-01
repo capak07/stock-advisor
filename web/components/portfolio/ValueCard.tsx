@@ -71,7 +71,7 @@ export function ValueCard({
         : day && day.missing.length > 0
           ? `without ${day.missing.join(', ')} (no prices from Yahoo)`
           : null
-  const move = dayMove(totals.valueCad, periods)
+  const move = dayMove(periods)
   const allTime = last(periods?.all.portfolio ?? null)
 
   return (

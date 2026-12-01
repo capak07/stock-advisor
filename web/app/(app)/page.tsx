@@ -56,7 +56,7 @@ export default async function TodayPage() {
           <p className="sub">{picks.run ? `Last run ${runWhen(picks.run)}` : 'No run yet'}</p>
         </div>
       </div>
-      <PortfolioSummary totals={view.totals} periods={view.periods} accounts={view.accounts} holdings={view.holdings.length} today={today} />
+      <PortfolioSummary periods={view.periods} accounts={view.accounts} holdings={view.holdings.length} today={today} />
       <div className="today-grid">
         <div className="today-col">
           <AttentionCard

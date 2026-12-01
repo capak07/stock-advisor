@@ -2,7 +2,6 @@ import Link from 'next/link'
 import { fmtMoney, fmtPct } from '@/lib/format'
 import { priceDirection } from '@/lib/motion'
 import { dayMove, type Period, type PeriodReturns } from '@/lib/portfolio/returns'
-import type { Totals } from '@/lib/portfolio/valuation'
 import { moveWhen } from '@/lib/today'
 
 const tone = (value: number) => (value < 0 ? 'loss' : 'gain')
@@ -14,13 +13,11 @@ const tone = (value: number) => (value < 0 ? 'loss' : 'gain')
  * and before a Refresh brings live prices. An empty portfolio shows C$0.00.
  */
 export function PortfolioSummary({
-  totals,
   periods,
   accounts,
   holdings,
   today,
 }: {
-  totals: Totals
   periods: Record<Period, PeriodReturns> | null
   /** Accounts with an open position, as labels. */
   accounts: string[]
@@ -29,7 +26,7 @@ export function PortfolioSummary({
   /** Today in Toronto (`YYYY-MM-DD`): the move reads "today" only when the 1D period ends on it. */
   today: string
 }) {
-  const move = holdings > 0 ? dayMove(totals.valueCad, periods) : null
+  const move = holdings > 0 ? dayMove(periods) : null
 
   return (
     <Link className="card hero rim lift today-hero enter" href="/portfolio" aria-label="Portfolio summary">

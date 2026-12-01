@@ -1,6 +1,12 @@
 # Day trade #1 alert and the no-replay record — short design
 
-**Status:** approved by the owner, 2026-12-01 ("approved, build it").
+**Status:** approved by the owner, 2026-12-01 ("approved, build it"). Shipped the same day with one addition the
+owner asked for: the page's cards are tracked before the scan each cycle (OMH's target showed about 9 minutes late
+on a 220-signal day).
+
+**Part 1 (the ntfy alert) withdrawn the same day** (owner: "remove the ntfy notification, I always check the app at
+the market / skill run"): the alert code, the test workflow and the secret's wiring are removed; migration 0022 drops
+0021's columns. Part 2 (the no-replay record and chip) and the cards-first tracking stay.
 
 ## Why
 

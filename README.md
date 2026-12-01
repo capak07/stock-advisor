@@ -78,17 +78,8 @@ Holdings links to Ticker pages; runs still publish, with a `sources_error` in th
 after applying it. Before deploying Plan 2d's code, add the `SEC_USER_AGENT` secret (step 5); without it every run is degraded and the health job emails you daily.
 `0010` for Plan 6a; apply it before the next `train.yml` or `benchmark.yml` run.
 `0016` for the exit plan (`holding_actions.exit_plan` and the touch columns on `holding_action_outcomes`); apply it first, before deploying the code and before the first run after it (the new code writes, grades and reads `exit_plan`; the reverse order is harmless because the columns are nullable), then run `benchmark.yml` once by hand (until it has run, plans show under "Not validated yet"). See `docs/superpowers/deferred.md`, "Exit plan".
-`0021` for the Day trade #1 alert (`daytrade_days.alert_sent_at`, `alert_symbol`); apply it before the first day
-trade job on the new code (without it the push still goes out, but each later job sends it once more).
-
-**Day trade #1 alert (ntfy push, optional).** Each trading day, about 10:00 ET, one push with the Day trade
-scan's #1 (entry, stop, target). To turn it on:
-1. Install the ntfy app (iPhone or Android) and subscribe to a topic name of your own: long and random,
-   because anyone who knows the name can read it (for example 24 letters and digits from a password generator).
-2. In GitHub, Settings → Secrets and variables → Actions: add the secret `NTFY_TOPIC` with that name, and
-   optionally the variable `APP_URL` with the dashboard's address (the push then opens the Day trade page).
-3. Actions → "alert test" → Run workflow: a test push should arrive within seconds. Without the secret, the
-   day trade jobs run as before and say "#1 alert off" in their log.
+`0021` added two columns for a Day trade push alert that was withdrawn the same day; `0022` drops them. Apply
+both in order (no code reads or writes them, so the timing does not matter).
 
 ## Manual run
 

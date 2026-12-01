@@ -9,14 +9,12 @@ so it waits and starts after the window ends: refused (or, if the first job died
 
 import argparse
 import json
-import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from advisor.config import Settings
-from advisor.daytrade import alert
 from advisor.daytrade.bars import YahooClient, _http_get
 from advisor.daytrade.cycle import CYCLE_DELAY, WINDOWS, last_close, open_sessions, run_job
 from advisor.models import ET
@@ -63,10 +61,8 @@ def main(
     sleep: Callable[[float], None] = time.sleep,
     client: YahooClient | None = None,
     news_get: Callable[[str], str] = _http_get,
-    env: Mapping[str, str] | None = None,
 ) -> int:
     args = parse_args(argv)
-    env = os.environ if env is None else env
     base = clock or (lambda: datetime.now(UTC))
     if args.now:
         start = datetime.fromisoformat(args.now)
@@ -91,18 +87,10 @@ def main(
         print(refusal)
         return 0
 
-    topic = (env.get("NTFY_TOPIC") or "").strip()
-    server = (env.get("NTFY_SERVER") or "").strip() or alert.NTFY_SERVER
-    notify = alert.ntfy(topic, server) if topic else None
-    if notify is None:
-        print("#1 alert off: no NTFY_TOPIC")
-    app_url = (env.get("APP_URL") or "").strip() or None
-
     with connect(Settings.from_env().database_url) as conn:
         listings = repo.daytrade_listings(conn)
         out = run_job(
-            conn, client or YahooClient(), listings, args.job, clock=now_fn, sleep=sleep, news_get=news_get,
-            notify=notify, app_url=app_url,
+            conn, client or YahooClient(), listings, args.job, clock=now_fn, sleep=sleep, news_get=news_get
         )
     print(json.dumps({"job": args.job, "day": out["day"], "cycles": len(out["cycles"]),
                       "finalized": out.get("finalized")}))

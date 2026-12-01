@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import psycopg
 import pytest
 
-from advisor.daytrade import alert, cycle
+from advisor.daytrade import cycle
 from advisor.daytrade.__main__ import check_start, main
 from advisor.daytrade.bars import Bar, SparkSeries, YahooClient, YahooError
 from advisor.daytrade.cycle import MAX_CONFIRM, run_cycle, run_job
@@ -41,12 +41,6 @@ RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
 def et(h, m, s=0, day=DAY):
     return datetime.combine(day, time(h, m, s), tzinfo=ET)
 
-
-@pytest.fixture(autouse=True)
-def _no_real_alerts(monkeypatch):
-    """main() reads the environment: a topic exported in the shell must never send a real push from a test."""
-    for name in ("NTFY_TOPIC", "NTFY_SERVER", "APP_URL"):
-        monkeypatch.delenv(name, raising=False)
 
 
 def _bars(d: date, kind: str, close: time = time(16, 0), vol: float = 1000) -> list[Bar]:
@@ -906,144 +900,6 @@ def test_a_signal_with_a_skipped_replay_is_ranked_like_any_other(db):
     assert _skill(db) == {"AAA": 1, "BBB": 2}
 
 
-# The #1 alert (owner 2026-12-01): one push a day with the skill's #1, recorded on the day row.
-
-
-class Pushes:
-    """A fake ntfy sender: fails its first `fail` calls, then records each message."""
-
-    def __init__(self, fail: int = 0) -> None:
-        self.sent: list[dict] = []
-        self.fail = fail
-
-    def __call__(self, msg) -> None:
-        if self.fail:
-            self.fail -= 1
-            raise OSError("ntfy is down")
-        self.sent.append(dict(msg))
-
-
-def _first(db, day=DAY):
-    return next(s for s, r in _signals(db, day).items() if r["skill_rank"] == 1)
-
-
-def test_no_number_one_yet_means_no_push(db):
-    client, listings = _world(DAY, FIVE)
-    run_cycle(db, client, listings, et(9, 50, 30), full=True, news_get=FakeNews())
-    push = Pushes()
-    assert alert.maybe_alert(db, DAY, push, None, et(9, 50, 31)) is False  # ranks are set from 10:00
-    assert alert.maybe_alert(db, DAY, None, None, et(9, 50, 31)) is False
-    assert push.sent == []
-
-
-def test_the_number_one_is_pushed_once_and_the_day_records_it(db):
-    client, listings = _world(DAY, FIVE)
-    run_cycle(db, client, listings, et(9, 50, 30), full=True, news_get=FakeNews())
-    _at_ten(db, client, listings, {"AAA": 10.3, "BBB": 10.9, "CCC": 10.5, "DDD": 10.5, "EEE": 10.4})
-    push, logs = Pushes(), []
-    assert alert.maybe_alert(db, DAY, push, "https://advisor.example.app", et(10, 0, 31), logs.append) is True
-    assert [m["title"] for m in push.sent] == ["Day trade #1: BBB"]
-    assert push.sent[0]["click"] == "https://advisor.example.app/daytrade"
-    assert push.sent[0]["message"].endswith("A rule match; nothing is ordered.")
-    day = _day(db)
-    assert (day["alert_symbol"], day["alert_sent_at"]) == ("BBB", et(10, 0, 31))
-    assert logs == ["#1 alert sent: BBB"]
-    # a later cycle, or the afternoon job, sends nothing more
-    assert alert.maybe_alert(db, DAY, push, None, et(10, 5, 31), logs.append) is False
-    assert len(push.sent) == 1
-
-
-def test_a_failed_push_is_logged_left_unrecorded_and_sent_by_the_next_try(db):
-    client, listings = _world(DAY, FIVE)
-    run_cycle(db, client, listings, et(9, 50, 30), full=True, news_get=FakeNews())
-    _at_ten(db, client, listings)
-    push, logs = Pushes(fail=1), []
-    assert alert.maybe_alert(db, DAY, push, None, et(10, 0, 31), logs.append) is False
-    assert logs == ["#1 alert not sent: OSError: ntfy is down"]
-    assert _day(db)["alert_sent_at"] is None
-    assert alert.maybe_alert(db, DAY, push, None, et(10, 5, 31), logs.append) is True
-    assert len(push.sent) == 1
-
-
-def test_the_morning_job_pushes_the_number_one_once_at_the_ten_oclock_cycle(db):
-    client, listings = _world(DAY, FIVE)
-    clock = SimClock(et(9, 35))
-    push, times = Pushes(), []
-
-    def notify(msg):
-        times.append(clock.now())
-        push(msg)
-
-    run_job(db, client, listings, "morning", clock=clock.now, sleep=clock.sleep, news_get=FakeNews(), notify=notify)
-    assert times == [et(10, 0, 30)]
-    assert [m["title"] for m in push.sent] == [f"Day trade #1: {_first(db)}"]
-    assert _day(db)["alert_symbol"] == _first(db)
-
-
-def test_a_job_retries_a_failed_push_at_the_next_cycle(db):
-    client, listings = _world(DAY, FIVE)
-    clock = SimClock(et(9, 35))
-    push, times = Pushes(fail=1), []
-
-    def notify(msg):
-        times.append(clock.now())
-        push(msg)
-
-    run_job(db, client, listings, "morning", clock=clock.now, sleep=clock.sleep, news_get=FakeNews(), notify=notify)
-    assert times == [et(10, 0, 30), et(10, 5, 30)]
-    assert len(push.sent) == 1
-
-
-def test_a_push_that_could_not_be_recorded_is_not_sent_again_by_that_job(db, monkeypatch):
-    real = repo.update_daytrade_day
-
-    def update(conn, day, **fields):
-        if "alert_sent_at" in fields:
-            raise RuntimeError("column alert_sent_at does not exist")  # migration 0021 not applied
-        return real(conn, day, **fields)
-
-    monkeypatch.setattr(repo, "update_daytrade_day", update)
-    client, listings = _world(DAY, FIVE)
-    clock = SimClock(et(9, 35))
-    push, logs = Pushes(), []
-    run_job(db, client, listings, "morning", clock=clock.now, sleep=clock.sleep, news_get=FakeNews(),
-            notify=push, log=logs.append)
-    assert len(push.sent) == 1
-    assert any(line.startswith("#1 alert sent but not recorded: RuntimeError") for line in logs)
-
-
-def test_the_job_without_a_topic_says_the_alert_is_off(db, monkeypatch, capsys):
-    monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
-    _seed_symbols(db)
-    client, _ = _world(DAY, [("AAA", US, "open", 0), ("RYY.TO", TSX, "open", 0)])
-    clock = SimClock(et(12, 25))
-    rc = main(["--job", "morning"], clock=clock.now, sleep=clock.sleep, client=client, news_get=FakeNews(), env={})
-    assert rc == 0
-    assert "#1 alert off: no NTFY_TOPIC" in capsys.readouterr().out
-
-
-def test_the_job_with_a_topic_sends_through_ntfy(db, monkeypatch, capsys):
-    monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
-    _seed_symbols(db)
-    client, _ = _world(DAY, [("AAA", US, "open", 0), ("RYY.TO", TSX, "open", 0)])
-    push, made = Pushes(), []
-
-    def fake_ntfy(topic, server=alert.NTFY_SERVER, opener=None):
-        made.append((topic, server))
-        return push
-
-    monkeypatch.setattr(alert, "ntfy", fake_ntfy)
-    clock = SimClock(et(9, 35))
-    env = {"NTFY_TOPIC": " my-topic ", "APP_URL": "https://advisor.example.app/"}
-    rc = main(["--job", "morning"], clock=clock.now, sleep=clock.sleep, client=client, news_get=FakeNews(), env=env)
-    assert rc == 0
-    assert made == [("my-topic", alert.NTFY_SERVER)]
-    assert [(m["title"], m["click"]) for m in push.sent] == [
-        ("Day trade #1: AAA", "https://advisor.example.app/daytrade")
-    ]
-    assert "#1 alert off" not in capsys.readouterr().out
-
-
 def test_the_cards_are_tracked_before_the_scan_and_every_other_open_signal_after_it(db):
     # owner 2026-12-01: on a 220-signal day the cards lagged the price by about 9 minutes
     client, listings = _world(DAY, [*FIVE, ("ZZZ", US, "none", 0)])  # ZZZ never signals: every full cycle scans it
@@ -1061,25 +917,3 @@ def test_the_cards_are_tracked_before_the_scan_and_every_other_open_signal_after
     assert set(before) == cards
     assert set(after) == {_yahoo(s) for s in sig} - cards
     assert len(before) + len(after) == len(sig)  # each open signal is charted once a cycle
-
-
-def test_the_push_goes_out_right_after_the_ranking_before_the_other_signals_are_tracked(db):
-    # review 2026-12-01: on a busy 10:00 cycle the push must not wait for every open signal's chart
-    client, listings = _world(DAY, FIVE)
-    run_cycle(db, client, listings, et(9, 50, 30), full=True, news_get=FakeNews())
-    for symbol, price in {"AAA": 10.3, "BBB": 10.9, "CCC": 10.5, "DDD": 10.5, "EEE": 10.4}.items():
-        db.execute("update daytrade_signals set last_price = %s where symbol = %s", (price, symbol))
-    client.requests.clear()
-    seen = []
-    r = run_cycle(db, client, listings, et(10, 0, 30), full=False, news_get=FakeNews(),
-                  notify=lambda msg: seen.append((msg["title"], list(client.requests))))
-    assert r["ok"] is True and r["alerted"] is True and r["tracked"] == 5 and r["errors"] == 0
-    (title, before), = seen
-    assert title == "Day trade #1: BBB"
-    assert [arg for what, arg in before if what == "1d"] == ["BBB"]  # the #1's price alone, then the push
-    after = [arg for what, arg in client.requests[len(before):] if what == "1d"]
-    assert sorted(after) == ["AAA", "CCC", "DDD", "EEE"]
-    # a cycle that tried says so; the next one (already sent) does not push again
-    r = run_cycle(db, client, listings, et(10, 5, 30), full=False, news_get=FakeNews(),
-                  notify=lambda msg: seen.append((msg["title"], [])))
-    assert r["alerted"] is False and len(seen) == 1

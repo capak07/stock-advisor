@@ -55,8 +55,11 @@ def clock(t: datetime) -> str:
 
 
 def signed_r(r: Any) -> str:
+    """+0.53R, −0.12R, 0.00R: as the web's fmtR."""
     v = float(r)
-    return f"{'+' if v >= 0 else MINUS}{abs(v):.2f}R"
+    text = f"{abs(v):.2f}"
+    sign = "" if float(text) == 0 else "+" if v > 0 else MINUS
+    return f"{sign}{text}R"
 
 
 def _multiple(entry: float, stop: float, target: float) -> str:

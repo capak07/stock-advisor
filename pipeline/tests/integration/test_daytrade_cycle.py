@@ -42,6 +42,13 @@ def et(h, m, s=0, day=DAY):
     return datetime.combine(day, time(h, m, s), tzinfo=ET)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_alerts(monkeypatch):
+    """main() reads the environment: a topic exported in the shell must never send a real push from a test."""
+    for name in ("NTFY_TOPIC", "NTFY_SERVER", "APP_URL"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _bars(d: date, kind: str, close: time = time(16, 0), vol: float = 1000) -> list[Bar]:
     """One session of 5-minute bars. kind: win / stop (history), target / open / none / cand (today).
     'cand' passes stage 1 (closes above the range closes) but never breaks the range high."""
@@ -1054,3 +1061,25 @@ def test_the_cards_are_tracked_before_the_scan_and_every_other_open_signal_after
     assert set(before) == cards
     assert set(after) == {_yahoo(s) for s in sig} - cards
     assert len(before) + len(after) == len(sig)  # each open signal is charted once a cycle
+
+
+def test_the_push_goes_out_right_after_the_ranking_before_the_other_signals_are_tracked(db):
+    # review 2026-12-01: on a busy 10:00 cycle the push must not wait for every open signal's chart
+    client, listings = _world(DAY, FIVE)
+    run_cycle(db, client, listings, et(9, 50, 30), full=True, news_get=FakeNews())
+    for symbol, price in {"AAA": 10.3, "BBB": 10.9, "CCC": 10.5, "DDD": 10.5, "EEE": 10.4}.items():
+        db.execute("update daytrade_signals set last_price = %s where symbol = %s", (price, symbol))
+    client.requests.clear()
+    seen = []
+    r = run_cycle(db, client, listings, et(10, 0, 30), full=False, news_get=FakeNews(),
+                  notify=lambda msg: seen.append((msg["title"], list(client.requests))))
+    assert r["ok"] is True and r["alerted"] is True and r["tracked"] == 5 and r["errors"] == 0
+    (title, before), = seen
+    assert title == "Day trade #1: BBB"
+    assert [arg for what, arg in before if what == "1d"] == ["BBB"]  # the #1's price alone, then the push
+    after = [arg for what, arg in client.requests[len(before):] if what == "1d"]
+    assert sorted(after) == ["AAA", "CCC", "DDD", "EEE"]
+    # a cycle that tried says so; the next one (already sent) does not push again
+    r = run_cycle(db, client, listings, et(10, 5, 30), full=False, news_get=FakeNews(),
+                  notify=lambda msg: seen.append((msg["title"], [])))
+    assert r["alerted"] is False and len(seen) == 1

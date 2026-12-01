@@ -27,6 +27,7 @@ import {
   statusLine,
   strengthLine,
   strengthPct,
+  tooLittleHistory,
   trackRecord,
   whyNotTop3,
   type DayRow,
@@ -452,6 +453,18 @@ describe('trackRecord', () => {
     expect(t.skillNoReplay.last20.count + t.skillReplay.last20.count).toBe(t.skill.last20.count)
     expect(t.passed.last20.count).toBe(1) // a no-replay signal outside the skill's list stays "not picked"
     expect(t.skillNoReplay.last60.days).toBe(25)
+    // a replay skipped for another reason (a failed history fetch) is in neither row, but still in the skill's
+    const other = trackRecord([row(days[0], 'stop', -1, -1.1, { skillRank: 1, bestRank: null, otherSkip: true })], days)
+    expect([other.skill.last20.count, other.skillNoReplay.last20.count, other.skillReplay.last20.count]).toEqual([1, 0, 0])
+  })
+
+  it('tells too little history from other reasons a replay was skipped', () => {
+    expect(tooLittleHistory('only 9 full past session(s); need at least 20')).toBe(true)
+    expect(tooLittleHistory('only 0 full past session(s); need at least 20')).toBe(true)
+    expect(tooLittleHistory('no 60-day history: Yahoo answered HTTP 429')).toBe(false)
+    expect(tooLittleHistory('no bars left to replay after the entry')).toBe(false)
+    expect(tooLittleHistory(null)).toBe(false)
+    expect(tooLittleHistory(undefined)).toBe(false)
   })
 
   it('is empty without finished days', () => {

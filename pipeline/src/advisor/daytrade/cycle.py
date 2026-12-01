@@ -238,8 +238,14 @@ def run_cycle(
     charted: Charted | None = None,
     replays: int = REPLAYS,
     log: Log = print,
+    notify: Notify | None = None,
+    app_url: str | None = None,
+    alerted: bool = False,
 ) -> dict[str, Any]:
-    """One cycle at `now`. `full` scans `listings`; otherwise only `candidates` (the job's last
+    """One cycle at `now`. With `notify` and not yet `alerted` by this job, the day's #1 alert goes out right
+    after the scan and the ranking (the #1 tracked alone first), before the other open signals are tracked;
+    "alerted" in the result is True when it went out, False when it was tried and did not, None when not tried.
+    `full` scans `listings`; otherwise only `candidates` (the job's last
     full scan's stage-1 candidates). `charted` is the job's stage-2 memory (see scan.py); the
     updated one is returned as "charted". Stocks that already have a signal today are tracked, not
     scanned. Per-symbol errors of any kind are counted and logged. A cycle whose scan got no
@@ -263,7 +269,7 @@ def run_cycle(
     ]
     out: dict[str, Any] = {
         "ok": True, "full": full, "candidates": [], "new": 0, "tracked": 0, "errors": 0,
-        "charted": dict(charted or {}),
+        "charted": dict(charted or {}), "alerted": None,
     }
 
     # The cards on the page first (owner 2026-12-01: on a 220-signal day OMH's target showed about 9 minutes
@@ -330,6 +336,22 @@ def run_cycle(
             out["errors"] += 1
             log(f"skill ranking not stored: {type(e).__name__}: {e}")
         _rerank(conn, day)
+        if notify is not None and not alerted:
+            # The #1 alert as soon as the #1 is set: its price first (alone), then the push, then the rest.
+            try:
+                first = next(
+                    (r for r in repo.daytrade_signals_for(conn, day)
+                     if r.get("skill_rank") == 1 and r["status"] == "open" and r["id"] not in card_ids),
+                    None,
+                )
+                if first is not None:
+                    t, f, streak = _track_rows(conn, client, [first], sessions, now_et, log, streak)
+                    card_tracked, card_failed = card_tracked + t, card_failed + f
+                    card_ids.add(first["id"])
+                out["alerted"] = maybe_alert(conn, day, notify, app_url, now, log)
+            except Exception as e:  # noqa: BLE001 - the alert must never fail the cycle
+                out["alerted"] = False
+                log(f"#1 alert check failed: {type(e).__name__}: {e}")
 
     # Target, stop and flat are final: only open signals are tracked; the cards were tracked before the scan.
     rows = [r for r in repo.daytrade_signals_for(conn, day) if r["status"] == "open" and r["id"] not in card_ids]
@@ -468,9 +490,10 @@ def run_job(
         try:
             res = run_cycle(
                 conn, client, listings, clock(), full=full, news_get=news_get, candidates=candidates,
-                charted=charted, log=log,
+                charted=charted, log=log, notify=notify, app_url=app_url, alerted=alerted,
             )
             charted = res["charted"]
+            alerted = alerted or res.get("alerted") is True
         except Exception as e:  # noqa: BLE001 - record it and wait for the next bar
             reason = f"the cycle failed: {type(e).__name__}: {e}"
             _record_failure(conn, day, reason, log)
@@ -484,7 +507,8 @@ def run_job(
         }
         cycles.append(summary)
         log(json.dumps({**summary, "at": at.isoformat(), "error": res.get("error")}))
-        if notify is not None and not alerted:
+        # A cycle that did not try the alert (its scan failed, or it raised) leaves it to this fallback.
+        if notify is not None and not alerted and res.get("alerted") is None:
             try:
                 alerted = maybe_alert(conn, day, notify, app_url, clock(), log)
             except Exception as e:  # noqa: BLE001 - the alert must never stop the job

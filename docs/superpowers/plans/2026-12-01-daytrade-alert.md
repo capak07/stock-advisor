@@ -14,7 +14,7 @@
 
 - The alert never fails a cycle or the job: every error is caught, logged and counted nowhere else.
 - One push a day per day row; within one job a successful send is never repeated, even if recording it failed.
-- Push text (exact): title `Day trade #1: {SYMBOL}`; lines `Broke out {H:MM} at ${entry} · now ${price} · stop ${stop} · target ${target} ({k}R)`, `Flat by {H:MM} · No replay: {N} days of history` (or `· Replays: {±x.xx}R after costs`), `A rule match; nothing is ordered.` Prices with 2 decimals (4 under $1), clock times 12-hour without AM/PM, ET.
+- Push text (exact): title `Day trade #1: {SYMBOL}`; lines `Broke out {H:MM} at ${entry} · now ${price} · stop ${stop} · target ${target} ({k}R)`, `Flat by {H:MM} · No replay: {N} days of history` (or `· Replays: {±x.xx}R after costs`), `A rule match; nothing is ordered.` Prices with 2 decimals (under $1: up to 4, at least 2, so a cent-rounded entry reads $0.46 and a last price $0.4639), clock times 12-hour without AM/PM, ET.
 - ntfy: JSON POST to the server root (`NTFY_SERVER`, default `https://ntfy.sh`), `priority` 4, `tags` `["chart_with_upwards_trend"]`, `click` = `APP_URL` without a trailing slash + `/daytrade` when `APP_URL` is set; 15 s timeout; a non-2xx answer raises.
 - Secrets: the topic only from the `NTFY_TOPIC` environment variable / GitHub secret; never in the repo or logs.
 - Migration 0021 adds only `daytrade_days.alert_sent_at timestamptz` and `alert_symbol text`.

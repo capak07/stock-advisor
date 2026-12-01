@@ -1,6 +1,7 @@
 import 'server-only'
 import {
   orderSignals,
+  tooLittleHistory,
   trackRecord,
   type DayRow,
   type Headline,
@@ -89,12 +90,9 @@ type RecordDb = {
   net_r: unknown
   skill_rank?: number | null
   best_rank: number | null
-  replay?: unknown
+  /** The replay's skip reason (`replay->>skipped`); null when it ran. Missing in the pre-0014 fallback. */
+  skipped?: string | null
 }
-
-/** A skipped replay (too little history): `{ skipped: reason }`. */
-const replaySkipped = (replay: unknown): boolean =>
-  typeof replay === 'object' && replay !== null && 'skipped' in replay
 
 const toSignal = (r: SignalDb): Signal => ({
   id: r.id,
@@ -158,7 +156,7 @@ export async function loadDaytrade(supabase: Supabase, day: string): Promise<Day
           (await fetchAll((from, to) =>
             supabase
               .from('daytrade_signals')
-              .select('day, status, gross_r, net_r, skill_rank, best_rank, replay')
+              .select('day, status, gross_r, net_r, skill_rank, best_rank, skipped:replay->>skipped')
               .in('day', doneDays) // every signal: the ones in neither list are the "Not picked" row
               .order('day')
               .order('id')
@@ -202,7 +200,8 @@ export async function loadDaytrade(supabase: Supabase, day: string): Promise<Day
         netR: num(r.net_r),
         skillRank: r.skill_rank ?? null,
         bestRank: r.best_rank,
-        noReplay: replaySkipped(r.replay),
+        noReplay: tooLittleHistory(r.skipped),
+        otherSkip: typeof r.skipped === 'string' && !tooLittleHistory(r.skipped),
       })),
       doneDays,
     ),

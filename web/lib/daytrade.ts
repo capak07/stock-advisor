@@ -255,6 +255,14 @@ export const barePrice = (value: number, market: DaytradeMarket): string => pric
 
 export const isSkipped = (stats: object): stats is Skipped => 'skipped' in stats
 
+/**
+ * A replay skipped because the stock has too little 5-minute history ("only 9 full past session(s); need at
+ * least 20"): the "No replay" group. A replay skipped for another reason (a failed history fetch, no bars after
+ * the entry) is not in it.
+ */
+export const tooLittleHistory = (skipped: string | null | undefined): boolean =>
+  typeof skipped === 'string' && /only \d+ full past session/.test(skipped)
+
 /** "This rule on TGTX's last 55 sessions: fired 37 times, 5 target, 20 stop; average −0.12R before costs" */
 export function historyLine(symbol: string, h: HistoryStats | Skipped): string {
   if (isSkipped(h)) return `No history: ${h.skipped}`
@@ -431,8 +439,10 @@ export interface RecordRow {
   netR: number | null
   skillRank: number | null
   bestRank: number | null
-  /** The replay was skipped (too little 5-minute history); absent counts as replayed. */
+  /** The replay was skipped for too little 5-minute history (tooLittleHistory); absent counts as replayed. */
   noReplay?: boolean
+  /** The replay was skipped for another reason (a failed history fetch): in neither replay row. */
+  otherSkip?: boolean
 }
 
 export const NO_REPLAY_ROW = 'No replay (under 20 days of history)'
@@ -492,7 +502,7 @@ export function trackRecord(rows: readonly RecordRow[], doneDays: readonly strin
   return {
     skill: windows(skill, doneDays),
     skillNoReplay: windows(skill.filter((r) => r.noReplay === true), doneDays),
-    skillReplay: windows(skill.filter((r) => r.noReplay !== true), doneDays),
+    skillReplay: windows(skill.filter((r) => r.noReplay !== true && r.otherSkip !== true), doneDays),
     costs: windows(rows.filter((r) => r.bestRank !== null), doneDays),
     passed: windows(rows.filter((r) => r.skillRank === null && r.bestRank === null), doneDays),
   }

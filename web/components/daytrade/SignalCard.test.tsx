@@ -104,6 +104,8 @@ describe('SignalCard', () => {
     expect(text(head)).toContain('No replay')
     expect(head).toContain('title="No replay: only 9 full past session(s); need at least 20"')
     expect(render(signal())).not.toContain('no-replay-chip')
+    // a replay skipped for another reason is not the "too little history" kind
+    expect(render(signal({ replay: { skipped: 'no 60-day history: Yahoo answered HTTP 429' } }))).not.toContain('no-replay-chip')
   })
 
   it('a late open signal says so with the last price, and its chip reads Late', () => {

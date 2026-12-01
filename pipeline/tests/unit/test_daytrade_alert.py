@@ -65,6 +65,8 @@ def test_with_a_replay_it_gives_the_replays_r_after_costs():
     assert "Flat by 3:55 · Replays: −0.21R after costs" in msg["message"]
     up = alert.message_for(row(replay={"replays": 10000}, net_replay_r=Decimal("0.1")), None)
     assert "Replays: +0.10R after costs" in up["message"]
+    assert alert.signed_r(-0.001) == "0.00R"  # as the web's fmtR: no sign on a zero
+    assert alert.signed_r(0) == "0.00R"
 
 
 def test_one_day_of_history_and_an_odd_skip_reason():

@@ -15,6 +15,7 @@ import {
   historyLine,
   isSkipped,
   nyTime,
+  tooLittleHistory,
   oddsLine,
   outcomeLine,
   priceOf,
@@ -62,7 +63,7 @@ function Head({
             <span className="chip" data-market={s.market}>
               {s.market}
             </span>
-            {isSkipped(s.replay) && (
+            {isSkipped(s.replay) && tooLittleHistory(s.replay.skipped) && (
               <>
                 {' '}
                 <span className="chip" data-testid="no-replay-chip" title={oddsLine(s.replay)}>

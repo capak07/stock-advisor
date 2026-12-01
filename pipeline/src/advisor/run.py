@@ -37,6 +37,7 @@ from advisor.collectors.yfinance_options import OptionsView
 from advisor.company_names import CompanyNames
 from advisor.config import Settings
 from advisor.crypto_prices import BARS, CHECK, CRYPTO_STAGE, QUOTES, crypto_feature_rows
+from advisor.daytrade.bars import YahooClient
 from advisor.enrich import EnrichTargets, interleave, ranked_shortlist, run_enrichment
 from advisor.grade import grade_stage
 from advisor.history import record as record_price_history
@@ -64,6 +65,7 @@ from advisor.news.stage import RECENT, WINDOW, process_news
 from advisor.plus5.live import plus5_stage
 from advisor.policy import DEFAULT_POLICY, policy_of
 from advisor.portfolio.stage import advise_stage
+from advisor.premarket import Premarket, yahoo_premarket
 from advisor.prices import PriceFetch, fetch_daily_bars, group_bars
 from advisor.recommend.stage import recommend_stage
 from advisor.runners.live import Splits, runners_stage
@@ -102,6 +104,8 @@ class RunDeps:
     split_download: Downloader | None = None
     # The SEC client the collectors share, for the runners' warnings; tests leave it off (unchecked).
     sec: SecEdgar | None = None
+    # Each stock's pre-market price, one fetcher for Runners and +5% Chance; tests leave it off (no prices).
+    premarket: Premarket | None = None
 
 
 @dataclass(frozen=True)
@@ -655,18 +659,22 @@ def execute_run(
         if kind is RunKind.PRE_OPEN and universe_ok:
             try:
                 runners_summary = runners_stage(
-                    conn, bars, universes[Market.US], now_utc, sec=deps.sec, splits=splits
+                    conn, bars, universes[Market.US], now_utc,
+                    sec=deps.sec, splits=splits, premarket=deps.premarket,
                 )
             except Exception as exc:  # display-only: recorded, never fails or degrades the run
                 runners_error = f"{type(exc).__name__}: {exc}"[:200]
         elif kind is RunKind.PRE_OPEN:  # the page must not take a skipped check for one that found nothing
             runners_error = "skipped: the universe did not load"
 
-        # +5% Chance: today's top 10 by the newest model and the settling of earlier lists (display only).
+        # +5% Chance: today's pool of 30 by the newest model, ranked by the pre-market move (the top 10
+        # are listed, all 30 stored) and the settling of earlier lists (display only).
         plus5_summary, plus5_error = None, None
         if kind is RunKind.PRE_OPEN and universe_ok:
             try:
-                plus5_summary = plus5_stage(conn, bars, universes[Market.US], now_utc, splits=splits)
+                plus5_summary = plus5_stage(
+                    conn, bars, universes[Market.US], now_utc, splits=splits, premarket=deps.premarket
+                )
             except Exception as exc:  # display-only: recorded, never fails or degrades the run
                 plus5_error = f"{type(exc).__name__}: {exc}"[:200]
         elif kind is RunKind.PRE_OPEN:
@@ -991,6 +999,7 @@ def main(argv: list[str] | None = None) -> int:
                 http=client,
                 split_download=training_download,
                 sec=sec,
+                premarket=yahoo_premarket(YahooClient(), lambda: datetime.now(UTC)),
             )
             outcome = execute_run(deps, kind, now)
 

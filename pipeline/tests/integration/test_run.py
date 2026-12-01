@@ -170,6 +170,54 @@ def test_the_runners_and_plus5_stages_share_one_split_source(db, tmp_path, monke
     assert callable(seen["plus5"]) and seen["plus5"] is seen["runners"]
 
 
+def test_the_runners_and_plus5_stages_share_one_premarket_fetcher(db, tmp_path, monkeypatch):
+    seen = {}
+
+    def runners(*args, premarket=None, **kwargs):
+        seen["runners"] = premarket
+        return {}
+
+    def plus5(*args, premarket=None, **kwargs):
+        seen["plus5"] = premarket
+        return {}
+
+    def fetcher(symbols):
+        return {}
+
+    monkeypatch.setattr(run, "runners_stage", runners)
+    monkeypatch.setattr(run, "plus5_stage", plus5)
+    deps = dataclasses.replace(make_deps(db, tmp_path), premarket=fetcher)
+    execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert seen["runners"] is fetcher and seen["plus5"] is fetcher
+
+
+def test_without_a_premarket_fetcher_both_stages_run_as_before(db, tmp_path, monkeypatch):
+    seen = {}
+
+    def runners(*args, premarket="unset", **kwargs):
+        seen["runners"] = premarket
+        return {}
+
+    def plus5(*args, premarket="unset", **kwargs):
+        seen["plus5"] = premarket
+        return {}
+
+    monkeypatch.setattr(run, "runners_stage", runners)
+    monkeypatch.setattr(run, "plus5_stage", plus5)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert seen == {"runners": None, "plus5": None} and outcome.status is RunStatus.SUCCESS
+
+
+def test_a_premarket_fetcher_reaches_the_real_stages_without_failing_the_run(db, tmp_path):
+    def fetcher(symbols):
+        return {}
+
+    deps = dataclasses.replace(make_deps(db, tmp_path), premarket=fetcher)
+    outcome = execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert outcome.status is RunStatus.SUCCESS
+    assert "runners_error" not in outcome.summary and "plus5_error" not in outcome.summary
+
+
 def test_a_pre_close_run_has_no_plus5_stage(db, tmp_path, monkeypatch):
     def boom(*args, **kwargs):
         raise AssertionError("the +5% stage runs before the open only")

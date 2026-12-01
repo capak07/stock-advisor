@@ -118,6 +118,8 @@ def test_successful_run_is_published_with_a_per_market_summary(db, tmp_path):
             "signals": 0, "split_suspect": 0, "entered": 0, "closed": 0, "open": 0, "unchecked": 0, "split_wait": 0,
         },
         "plus5": {"skipped": "no model yet"},
+        # a Wednesday: not the week's first session, and nothing open to settle
+        "weekly5": {"listed": 0, "settled": 0, "no_price": 0, "open": 0},
     }
     assert outcome.summary["runners"]["signals"] == 0
     # The benchmarks and sector ETFs are priced with the holdings, then one call covers both markets.
@@ -152,7 +154,18 @@ def test_a_failing_plus5_stage_is_named_in_the_summary_and_the_run_carries_on(db
     assert "runners" in outcome.summary  # the stages fail alone
 
 
-def test_the_runners_and_plus5_stages_share_one_split_source(db, tmp_path, monkeypatch):
+def test_a_failing_weekly5_stage_is_named_in_the_summary_and_the_run_carries_on(db, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom " + "x" * 300)
+
+    monkeypatch.setattr(run, "weekly5_stage", boom)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert outcome.summary["weekly5_error"] == f"RuntimeError: boom {'x' * 300}"[:200]
+    assert outcome.status is RunStatus.SUCCESS and "weekly5" not in outcome.summary
+    assert "runners" in outcome.summary and "plus5" in outcome.summary  # the stages fail alone
+
+
+def test_the_runners_plus5_and_weekly5_stages_share_one_split_source(db, tmp_path, monkeypatch):
     seen = {}
 
     def runners(*args, splits=None, **kwargs):
@@ -163,11 +176,16 @@ def test_the_runners_and_plus5_stages_share_one_split_source(db, tmp_path, monke
         seen["plus5"] = splits
         return {}
 
+    def weekly5(*args, splits=None, **kwargs):
+        seen["weekly5"] = splits
+        return {}
+
     monkeypatch.setattr(run, "runners_stage", runners)
     monkeypatch.setattr(run, "plus5_stage", plus5)
+    monkeypatch.setattr(run, "weekly5_stage", weekly5)
     deps = dataclasses.replace(make_deps(db, tmp_path), split_download=lambda tickers, start, end: None)
     execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
-    assert callable(seen["plus5"]) and seen["plus5"] is seen["runners"]
+    assert callable(seen["plus5"]) and seen["plus5"] is seen["runners"] and seen["weekly5"] is seen["runners"]
 
 
 def test_the_runners_and_plus5_stages_share_one_premarket_fetcher(db, tmp_path, monkeypatch):
@@ -223,8 +241,10 @@ def test_a_pre_close_run_has_no_plus5_stage(db, tmp_path, monkeypatch):
         raise AssertionError("the +5% stage runs before the open only")
 
     monkeypatch.setattr(run, "plus5_stage", boom)
+    monkeypatch.setattr(run, "weekly5_stage", boom)
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
     assert "plus5" not in outcome.summary and "plus5_error" not in outcome.summary
+    assert "weekly5" not in outcome.summary and "weekly5_error" not in outcome.summary
 
 
 def test_only_the_pre_open_run_looks_for_runners(db, tmp_path):
@@ -237,6 +257,8 @@ def test_a_pre_open_run_without_its_universe_says_the_runners_check_was_skipped(
     assert outcome.summary["runners_error"] == "skipped: the universe did not load"
     assert "runners" not in outcome.summary
     assert outcome.summary["plus5_error"] == "skipped: the universe did not load" and "plus5" not in outcome.summary
+    assert outcome.summary["weekly5_error"] == "skipped: the universe did not load"
+    assert "weekly5" not in outcome.summary
 
 
 def test_holdings_of_both_markets_are_priced_first_and_get_features(db, tmp_path):

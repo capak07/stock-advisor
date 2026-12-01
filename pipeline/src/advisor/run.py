@@ -75,6 +75,7 @@ from advisor.store import repo
 from advisor.store.db import connect
 from advisor.training.prices import download_history, training_download
 from advisor.training.sectors import SECTOR_ETFS, all_sector_etfs
+from advisor.weekly5.live import weekly5_stage
 
 MIN_PRICED_FRACTION = 0.5
 RUN_BUDGET_SECONDS = 30 * 60  # spec §3; GitHub kills the job at 40 minutes
@@ -653,7 +654,7 @@ def execute_run(
             flagged = {**second.flagged, **flagged}
 
         # Runners: yesterday's ignitions and every unsettled signal, from the US bars just fetched.
-        # Yahoo's split events, one source for both display stages (Runners' warnings, +5%'s split check).
+        # Yahoo's split events, one source for the display stages (Runners' warnings, the +5% and weekly split checks).
         splits = runner_splits(deps.split_download, now_utc.astimezone(ET).date())
         runners_summary, runners_error = None, None
         if kind is RunKind.PRE_OPEN and universe_ok:
@@ -679,6 +680,17 @@ def execute_run(
                 plus5_error = f"{type(exc).__name__}: {exc}"[:200]
         elif kind is RunKind.PRE_OPEN:
             plus5_error = "skipped: the universe did not load"
+
+        # This week's top 5: the week's list on its first US session by the newest models, and every morning
+        # the open picks followed through their 5-session plan (display only).
+        weekly5_summary, weekly5_error = None, None
+        if kind is RunKind.PRE_OPEN and universe_ok:
+            try:
+                weekly5_summary = weekly5_stage(conn, bars, universes[Market.US], now_utc, splits=splits)
+            except Exception as exc:  # display-only: recorded, never fails or degrades the run
+                weekly5_error = f"{type(exc).__name__}: {exc}"[:200]
+        elif kind is RunKind.PRE_OPEN:
+            weekly5_error = "skipped: the universe did not load"
 
         passes = {
             m: check_market(m, universes[m], limits[m], priority, bars, floors[m]) for m in Market
@@ -900,6 +912,10 @@ def execute_run(
             summary["plus5"] = plus5_summary
         if plus5_error is not None:
             summary["plus5_error"] = plus5_error
+        if weekly5_summary is not None:
+            summary["weekly5"] = weekly5_summary
+        if weekly5_error is not None:
+            summary["weekly5_error"] = weekly5_error
         model_version = ",".join(m["version"] for m in model_summary.values() if "version" in m)
         held_crypto = {ref.symbol for ref in held if ref.asset_type is AssetType.CRYPTO}
         status = decide_status(

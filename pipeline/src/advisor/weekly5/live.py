@@ -27,6 +27,9 @@ MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothi
 KEPT = timedelta(days=730)
 SPLIT_REASON = "split in the week"
 NO_BAR_REASON = "no price on the first day"
+NONE_QUALIFIED = "no stock qualified"
+GIVE_UP = 5  # US sessions after hold_by that a followed pick waits for missing prices before closing
+NO_PRICES_HELD = "no prices: closed at the last close"
 
 
 def _listing_day(today: date, d: date) -> bool:
@@ -107,29 +110,44 @@ def _settled(
     on the calendar Friday. A split from E to today (recorded, or a split-suspect bar from E through the hold)
     makes the prices unusable: `no_price`. No bar on E is `no_price` once the stock has a later bar or the hold
     has passed; before that a stock missing from this run's prices waits for the next run.
+
+    A pick already followed (an `entry` stored) never turns `no_price` for want of prices: missing from a run,
+    or with bars that end before `hold_by`, it waits until D is GIVE_UP sessions past `hold_by`, then closes at
+    its last close (NO_PRICES_HELD).
     """
     e = row["week_of"]
     hold_by = sessions_after(Market.US, e, HOLD - 1)
+    gave_up = sessions_after(Market.US, hold_by, GIVE_UP) <= d
     i = bisect_left(s.days, e) if s is not None else 0
     j = bisect_right(s.days, hold_by) if s is not None else 0  # the bars from E dated on or before hold_by
     if any(e <= day <= today for day, _ in events) or (s is not None and split_days(s)[i:j].any()):
         return {"status": "no_price", "skip_reason": SPLIT_REASON}
+    if s is None and row["entry"] is not None:  # followed, then missing from this run's prices
+        if not gave_up:
+            return {}
+        entry, price = float(row["entry"]), float(row["last_close"])
+        return {"status": "closed", "exit_day": row["last_day"], "exit_price": price,
+                "result_pct": (price / entry - 1) * 100, "skip_reason": NO_PRICES_HELD}
     if s is None or i == len(s.days) or s.days[i] != e or not (np.isfinite(s.open[i]) and s.open[i] > 0):
         later = s is not None and i < len(s.days)  # a bar after E (or an unusable one on it): E's bar will not come
         return {"status": "no_price", "skip_reason": NO_BAR_REASON} if later or hold_by <= d else {}
     entry = float(s.open[i])
     stop, target = plan_prices(entry)
     ex = walk(s.open[i:j], s.high[i:j], s.low[i:j], s.close[i:j], stop=stop, target=target)
-    if ex is None and hold_by <= d:  # bars missing at the end of a hold that is over: out at the last close
-        exit_at, price, status = j - 1, float(s.close[j - 1]), "closed"
-    elif ex is not None:
+    # the hold is over and its last bar is in (or a later one is: the bars in between will not come)
+    ended = hold_by <= d and (s.days[j - 1] == hold_by or j < len(s.days))
+    reason = None
+    if ex is not None:
         exit_at, price, status = i + ex.index, ex.price, ex.status
+    elif ended or gave_up:  # out at the last close within the hold
+        exit_at, price, status = j - 1, float(s.close[j - 1]), "closed"
+        reason = None if ended else NO_PRICES_HELD
     else:
         return {"entry": entry, "stop": stop, "target": target, "last_day": s.days[j - 1],
                 "last_close": float(s.close[j - 1])}
     return {"entry": entry, "stop": stop, "target": target, "last_day": s.days[exit_at],
             "last_close": float(s.close[exit_at]), "status": status, "exit_day": s.days[exit_at],
-            "exit_price": price, "result_pct": (price / entry - 1) * 100}
+            "exit_price": price, "result_pct": (price / entry - 1) * 100, "skip_reason": reason}
 
 
 def _listing(
@@ -148,7 +166,10 @@ def _listing(
     rows, x = _candidates(series, universe, d, names)
     kept, error = _without_splits(_ranked(rows, x, *_scorers(model, up_scorer, drop_scorer)), d, splits)
     listing = [{"week_of": today, "rank": rank, **row} for rank, row in enumerate(kept[:TOP], start=1)]
-    return listing, {} if error is None else {"splits_error": error}
+    summary = {} if error is None else {"splits_error": error}
+    if not listing:  # nothing in the universe on D (or every candidate split): the page says why
+        summary["skipped"] = NONE_QUALIFIED
+    return listing, summary
 
 
 def weekly5_stage(
@@ -168,10 +189,10 @@ def weekly5_stage(
     week, on the first US session of the ISO week (a holiday Monday moves it to Tuesday), under `week_of`, that
     day. Without a stored model (and no scorers) the listing is skipped; with fewer than MIN_PRICED of the
     universe priced for D (a throttled fetch) nothing is listed, so a later run that morning lists; either way
-    `skipped` says why. The top CHECKED by score are checked for a split after D (`splits`, fetched once, before
-    any write); a failed check lists as is and is named under `splits_error`. The open picks whose week began
-    on or before D are followed from their own bars, after one `splits` fetch for their symbols (a failure is
-    named the same way and they settle on the bars alone). A list row the store turned away is named under
+    `skipped` says why, as it does when no stock qualifies. The top CHECKED by score are checked for a split
+    after D (`splits`, fetched once, before any write); a failed check lists as is and is named under
+    `splits_error`. The open picks whose week began on or before D are followed from their own bars, after one
+    `splits` fetch for their symbols (a failure is named the same way and they settle on the bars alone). A list row the store turned away is named under
     `store_error`. Every write happens in one transaction.
     """
     today = now_utc.astimezone(ET).date()

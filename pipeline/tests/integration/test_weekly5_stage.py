@@ -9,7 +9,7 @@ from advisor.models import DailyBar
 from advisor.runners.rule import series_of
 from advisor.store import repo
 from advisor.weekly5.features import FEATURES, features
-from advisor.weekly5.live import NO_BAR_REASON, SPLIT_REASON, weekly5_stage
+from advisor.weekly5.live import NO_BAR_REASON, NO_PRICES_HELD, SPLIT_REASON, weekly5_stage
 
 MON = datetime(2026, 12, 7, 13, 15, tzinfo=UTC)  # Monday 8:15 a.m. in New York: D is Fri 2026-12-04
 FRI = date(2026, 12, 4)
@@ -230,6 +230,76 @@ def test_a_missing_stock_waits_then_gives_up(db):
     gone = by_symbol(db)["GONE"]
     assert (gone["status"], gone["skip_reason"], gone["entry"], gone["result_pct"]) == (
         "no_price", NO_BAR_REASON, None, None)
+
+
+NEXT_MON = date(2026, 12, 14)  # the first run after the hold (hold_by is Fri 12-11)
+GIVE_UP_RUN = date(2026, 12, 21)  # D = Fri 12-18, the 5th session after hold_by
+
+
+def followed_mon_to_thu(db) -> tuple[list[DailyBar], dict]:
+    """QUIET listed on Mon 12-07 and followed Mon-Thu by Friday's run (entry 50, last close 50.5 on Thu)."""
+    bars = {"QUIET": established("QUIET")}
+    weekly5_stage(db, bars, infos(bars), MON, up_scorer=FLAT_UP, drop_scorer=FLAT_DROP)
+    thu = quiet(bars["QUIET"], WEEK, TUE, WED, THU)
+    weekly5_stage(db, {"QUIET": thu}, infos({"QUIET": thu}), at(NEXT_FRI))  # D = Thu 12-10
+    row = picks(db)[0]
+    assert (row["status"], float(row["entry"]), row["last_day"], float(row["last_close"])) == (
+        "open", 50.0, THU, 50.5)
+    return thu, row
+
+
+def test_a_followed_pick_missing_from_one_run_waits_and_then_settles(db):
+    thu, before = followed_mon_to_thu(db)
+    got = weekly5_stage(db, {}, [], at(NEXT_MON))  # its fetch failed on the first run after the hold
+    assert got == {**COUNTS, "open": 1, "week_of": "2026-12-14", "skipped": "no model yet"}
+    assert picks(db)[0] == before  # still open, its stored fields untouched
+    week = {"QUIET": with_bar(thu, NEXT_FRI, 50.0, 50.5, 49.5, 49.0)}
+    got = weekly5_stage(db, week, infos(week), at(date(2026, 12, 15)))  # Tuesday: the full week is back
+    assert got == {**COUNTS, "settled": 1}
+    row = picks(db)[0]
+    assert (row["status"], row["exit_day"], float(row["exit_price"]), row["skip_reason"]) == (
+        "closed", NEXT_FRI, 49.0, None)
+    assert float(row["result_pct"]) == pytest.approx(-2.0)
+
+
+def test_a_followed_pick_missing_for_good_closes_at_its_last_close(db):
+    _, before = followed_mon_to_thu(db)
+    for day in (NEXT_MON, date(2026, 12, 16), date(2026, 12, 18)):  # D up to Thu 12-17: 4 sessions past
+        got = weekly5_stage(db, {}, [], at(day))
+        assert (got["open"], got["settled"], got["no_price"]) == (1, 0, 0)
+        assert picks(db)[0] == before
+    got = weekly5_stage(db, {}, [], at(GIVE_UP_RUN))
+    assert (got["open"], got["settled"], got["no_price"]) == (0, 1, 0)
+    row = picks(db)[0]
+    assert (row["status"], row["exit_day"], float(row["exit_price"]), row["last_day"], row["skip_reason"]) == (
+        "closed", THU, 50.5, THU, NO_PRICES_HELD)
+    assert float(row["entry"]) == 50.0
+    assert float(row["result_pct"]) == pytest.approx(1.0)
+
+
+def test_bars_ending_mid_week_wait_then_close_at_the_last_bar(db):
+    bars = {"QUIET": established("QUIET")}
+    weekly5_stage(db, bars, infos(bars), MON, up_scorer=FLAT_UP, drop_scorer=FLAT_DROP)
+    wed = {"QUIET": quiet(bars["QUIET"], WEEK, TUE, WED)}  # no bar on Thursday or Friday
+    for day in (NEXT_MON, date(2026, 12, 18)):  # the hold is over, but not GIVE_UP sessions past it
+        got = weekly5_stage(db, wed, infos(wed), at(day))
+        assert (got["open"], got["settled"]) == (1, 0)
+        row = picks(db)[0]
+        assert (row["status"], float(row["entry"]), row["last_day"], float(row["last_close"])) == (
+            "open", 50.0, WED, 50.5)
+    got = weekly5_stage(db, wed, infos(wed), at(GIVE_UP_RUN))
+    assert (got["open"], got["settled"]) == (0, 1)
+    row = picks(db)[0]
+    assert (row["status"], row["exit_day"], float(row["exit_price"]), row["skip_reason"]) == (
+        "closed", WED, 50.5, NO_PRICES_HELD)
+    assert float(row["result_pct"]) == pytest.approx(1.0)
+
+
+def test_a_listing_day_with_no_stock_in_the_universe_says_so(db):
+    bars = {s: cheap_bars(s, last_day=FRI, n=260, price=5.0) for s in ("A", "B", "C")}  # all under $10
+    got = weekly5_stage(db, bars, infos(bars), MON, up_scorer=FLAT_UP, drop_scorer=FLAT_DROP)
+    assert got == {**COUNTS, "week_of": "2026-12-07", "skipped": "no stock qualified"}
+    assert picks(db) == []
 
 
 def test_a_stock_with_a_later_bar_but_none_on_its_first_day_is_no_price(db):  # halted on E

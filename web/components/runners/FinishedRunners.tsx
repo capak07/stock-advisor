@@ -2,7 +2,17 @@ import Link from 'next/link'
 import { shortDay } from '@/lib/dates'
 import { priceOf, rTone } from '@/lib/daytrade'
 import { fmtPct } from '@/lib/format'
-import { PAPER_SHARES, isFinishedPaper, paperTotal, paperValue, usdMoney, usdSigned, type Runner } from '@/lib/runners'
+import {
+  FADING,
+  PAPER_SHARES,
+  isFading,
+  isFinishedPaper,
+  paperTotal,
+  paperValue,
+  usdMoney,
+  usdSigned,
+  type Runner,
+} from '@/lib/runners'
 import { tickerHref } from '@/lib/ticker'
 
 /** How many finished trades the list shows; the total covers them all. */
@@ -29,7 +39,8 @@ function TradeLine({ r }: { r: Runner }) {
 
 /**
  * The live rule version's finished paper trades, 100 shares each, in plain US$: the total put in and got
- * back, before and after the estimated spread, and the latest 20 trades. Paper: nothing is ordered.
+ * back, before and after the estimated spread, and the latest 20 trades; a small "Fading" mark after the symbol of a
+ * signal that was fading before the open. Paper: nothing is ordered.
  */
 export function FinishedRunners({ closed, version }: { closed: readonly Runner[]; version: number }) {
   const done = closed.filter((r) => r.ruleVersion === version && isFinishedPaper(r))
@@ -56,6 +67,11 @@ export function FinishedRunners({ closed, version }: { closed: readonly Runner[]
                 <Link className="sym" href={tickerHref(r.symbol, 'stock')}>
                   {r.symbol}
                 </Link>
+                {isFading(r) && (
+                  <span className="chip review rn-mark" title={FADING} data-testid="runner-fading-mark">
+                    Fading
+                  </span>
+                )}
                 <TradeLine r={r} />
               </li>
             ))}

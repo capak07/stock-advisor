@@ -514,7 +514,8 @@ export function lastWeekday(): string {
 }
 
 /** One `runner_signals` row. Defaults: AKAN's ignition, waiting for the open, on the latest weekday before today
- * (close US$1.36, stop US$1.02, target US$2.04, spread 2% = 0.08R, filings checked, no warnings). */
+ * (close US$1.36, stop US$1.02, target US$2.04, spread 2% = 0.08R, filings checked, no warnings), with no pre-market
+ * reading (a signal from before 0023). */
 export async function seedRunner(over: Partial<Runner> = {}) {
   const r: Runner = {
     id: 0,
@@ -545,6 +546,10 @@ export async function seedRunner(over: Partial<Runner> = {}) {
     exitPrice: null,
     grossR: null,
     netR: null,
+    premarketStatus: null,
+    premarketPrice: null,
+    premarketMove: null,
+    premarketAt: null,
     ...over,
   }
   await sql`insert into runner_signals ${sql({
@@ -575,6 +580,10 @@ export async function seedRunner(over: Partial<Runner> = {}) {
     exit_price: r.exitPrice,
     gross_r: r.grossR,
     net_r: r.netR,
+    premarket_status: r.premarketStatus,
+    premarket_price: r.premarketPrice,
+    premarket_move: r.premarketMove,
+    premarket_at: r.premarketAt,
   })}`
 }
 

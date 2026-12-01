@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { premarketLine } from './premarket'
 import {
   checkView,
+  fadeOf,
+  fadingLast,
   gate,
   ignitionLine,
+  isFading,
   paperTotal,
   paperValue,
   recordOf,
@@ -29,6 +33,10 @@ const runner = (over: Partial<Runner> = {}): Runner => ({
   costR: 0.08,
   warnings: [],
   warningsChecked: true,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   status: 'open',
   skipReason: null,
   entryDay: '2026-11-16',
@@ -179,5 +187,49 @@ describe('runners', () => {
     ]
     expect(paperTotal(rows)).toEqual({ trades: 2, cost: 350, value: 420, gain: 70, gainPct: 20, spread: 7, gainAfterSpread: 63 })
     expect(paperTotal([])).toEqual({ trades: 0, cost: 0, value: 0, gain: 0, gainPct: 0, spread: 0, gainAfterSpread: 0 })
+  })
+})
+
+describe('the pre-market reading', () => {
+  const priced = (premarketMove: number | null) =>
+    runner({ premarketStatus: 'priced', premarketPrice: 1.25, premarketMove, premarketAt: '2026-12-01T13:24:00Z' })
+
+  it('is fading only when priced below the signal close', () => {
+    expect(isFading(priced(-0.084))).toBe(true)
+    expect(isFading(priced(0))).toBe(false)
+    expect(isFading(priced(0.05))).toBe(false)
+    expect(isFading(priced(null))).toBe(false)
+    expect(isFading(runner({ premarketStatus: 'no_trades' }))).toBe(false)
+    expect(isFading(runner({ premarketStatus: 'failed' }))).toBe(false)
+    expect(isFading(runner())).toBe(false)
+  })
+
+  it('splits priced signals into fading and not fading, and leaves the rest in neither', () => {
+    expect(fadeOf(priced(-0.01))).toBe('fading')
+    expect(fadeOf(priced(0))).toBe('not_fading')
+    expect(fadeOf(priced(0.2))).toBe('not_fading')
+    expect(fadeOf(priced(null))).toBeNull()
+    expect(fadeOf(runner({ premarketStatus: 'no_trades' }))).toBeNull()
+    expect(fadeOf(runner({ premarketStatus: 'failed' }))).toBeNull()
+    expect(fadeOf(runner())).toBeNull()
+  })
+
+  it("reads a signal's line with the +5% copy", () => {
+    expect(premarketLine(priced(-0.084))).toBe('Pre-market −8.4% at 8:24 AM')
+    expect(premarketLine(runner({ premarketStatus: 'no_trades' }))).toBe('No pre-market trades')
+    expect(premarketLine(runner({ premarketStatus: 'failed' }))).toBe('Pre-market price unavailable')
+    expect(premarketLine(runner())).toBeNull()
+  })
+
+  it('lists fading signals last and keeps the order otherwise', () => {
+    const fadeA = runner({ ...priced(-0.1), id: 1, symbol: 'AAA' })
+    const up = runner({ ...priced(0.1), id: 2, symbol: 'BBB' })
+    const none = runner({ id: 3, symbol: 'CCC' })
+    const fadeD = runner({ ...priced(-0.02), id: 4, symbol: 'DDD' })
+    const noTrades = runner({ id: 5, symbol: 'EEE', premarketStatus: 'no_trades' })
+    const failed = runner({ id: 6, symbol: 'FFF', premarketStatus: 'failed' })
+    const rows = [fadeA, up, none, fadeD, noTrades, failed]
+    expect(fadingLast(rows).map((r) => r.symbol)).toEqual(['BBB', 'CCC', 'EEE', 'FFF', 'AAA', 'DDD'])
+    expect(rows.map((r) => r.symbol)).toEqual(['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF']) // not sorted in place
   })
 })

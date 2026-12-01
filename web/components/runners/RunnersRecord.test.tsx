@@ -20,6 +20,10 @@ const closed = (ruleVersion: number, status: Runner['status'], netR: number | nu
   costR: 0.08,
   warnings: [],
   warningsChecked: true,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   status,
   skipReason: null,
   entryDay: '2026-11-16',
@@ -50,5 +54,75 @@ describe('RunnersRecord', () => {
     const text = renderToStaticMarkup(<RunnersRecord closed={[closed(0, 'stop', -1.1)]} version={1} today="2026-11-24" />)
     expect(text).toContain('1 finished runner under earlier rule versions is not counted.')
     expect(text).toContain('No finished runners yet.')
+  })
+
+  describe('split by the pre-market reading', () => {
+    /** A settled signal of version 1 on `signalDay` with its pre-market reading. */
+    const read = (
+      status: Runner['status'],
+      netR: number | null,
+      premarketStatus: Runner['premarketStatus'],
+      premarketMove: number | null,
+      signalDay = '2026-11-13',
+      ruleVersion = 1,
+    ): Runner => ({
+      ...closed(ruleVersion, status, netR),
+      signalDay,
+      premarketStatus,
+      premarketPrice: premarketMove === null ? null : 1.36 * (1 + premarketMove),
+      premarketMove,
+      premarketAt: premarketMove === null ? null : `${signalDay}T13:25:00Z`,
+    })
+
+    /** The text of each cell of the row with test id `id`; null without the row. */
+    const cells = (html: string, id: string): string[] | null => {
+      const row = html.match(new RegExp(`<tr[^>]*data-testid="${id}"[^>]*>(.*?)</tr>`))
+      return row ? [...row[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((c) => c[1]) : null
+    }
+
+    const rows = [
+      read('target', 1.9, 'priced', -0.05), // fading, both windows
+      read('stop', -1.1, 'priced', -0.2, '2026-10-01'), // fading, the 60-session window only
+      read('stop', -1, 'priced', 0.03), // not fading
+      read('target', 2, 'priced', 0), // not fading: level with the close
+      read('skipped', null, 'priced', 0.08), // not fading, skipped
+      read('target', 1.9, 'no_trades', null), // in neither
+      read('stop', -1, 'failed', null), // in neither
+      read('target', 1.9, null, null), // from before the reading: in neither
+      read('stop', -1, 'priced', -0.1, '2026-11-13', 0), // an earlier version: left out
+    ]
+
+    it("adds fading and not-fading rows under each window, from the live version's priced signals", () => {
+      const html = renderToStaticMarkup(<RunnersRecord closed={rows} version={1} today="2026-11-24" />)
+      const order = [...html.matchAll(/data-testid="(runners-record-[^"]+)"/g)].map((m) => m[1])
+      expect(order).toEqual([
+        'runners-record-20',
+        'runners-record-20-fading',
+        'runners-record-20-not-fading',
+        'runners-record-60',
+        'runners-record-60-fading',
+        'runners-record-60-not-fading',
+      ])
+      expect(cells(html, 'runners-record-20')).toEqual(['Last 20 sessions', '+0.95R', '6', '4 / 2 / 0', '1', '+1.90R', '+5.70R'])
+      expect(cells(html, 'runners-record-20-fading')).toEqual(['Fading before the open', '+1.90R', '1', '1 / 0 / 0', '0', '+1.90R', '+1.90R'])
+      expect(cells(html, 'runners-record-20-not-fading')).toEqual(['Not fading', '+0.50R', '2', '1 / 1 / 0', '1', '+0.50R', '+1.00R'])
+      expect(cells(html, 'runners-record-60-fading')).toEqual(['Fading before the open', '+0.40R', '2', '1 / 1 / 0', '0', '+0.40R', '+0.80R'])
+      expect(cells(html, 'runners-record-60-not-fading')).toEqual(['Not fading', '+0.50R', '2', '1 / 1 / 0', '1', '+0.50R', '+1.00R'])
+    })
+
+    it('shows a window with no fading signal as empty', () => {
+      const html = renderToStaticMarkup(<RunnersRecord closed={rows.slice(1, 4)} version={1} today="2026-11-24" />)
+      expect(cells(html, 'runners-record-20-fading')).toEqual(['Fading before the open', '—', '0', '—', '0', '—', '—'])
+      expect(cells(html, 'runners-record-60-fading')?.slice(0, 3)).toEqual(['Fading before the open', '−1.10R', '1'])
+    })
+
+    it('has no split rows before the first priced signal of the live version', () => {
+      const unpriced = [read('target', 1.9, 'no_trades', null), read('stop', -1, 'failed', null), read('target', 1.9, null, null)]
+      const earlier = read('stop', -1, 'priced', -0.1, '2026-11-13', 0)
+      const html = renderToStaticMarkup(<RunnersRecord closed={[...unpriced, earlier]} version={1} today="2026-11-24" />)
+      expect(cells(html, 'runners-record-20')).not.toBeNull()
+      expect(html).not.toContain('Fading before the open')
+      expect(html).not.toContain('Not fading')
+    })
   })
 })

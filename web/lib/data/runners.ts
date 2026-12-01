@@ -1,4 +1,5 @@
 import 'server-only'
+import type { PremarketStatus } from '../premarket'
 import type { Backtest, BacktestReport, LastCheck, Runner, RunnerWarning } from '../runners'
 import { planRuleOf, type PlanRule } from '../runners-live'
 import type { Supabase } from '../supabase/server'
@@ -9,7 +10,7 @@ import { loadSettings } from './settings'
 const CLOSED_ROWS = 400
 
 export interface RunnersData {
-  /** The latest signal day's signals still waiting for the open. */
+  /** The latest signal day's signals still waiting for the open, by symbol (the page lists fading ones last). */
   today: Runner[]
   open: Runner[]
   /** The last 400 settled signals (target, stop, held or skipped), newest first. */
@@ -62,6 +63,10 @@ type SignalDb = {
   exit_price: unknown
   gross_r: unknown
   net_r: unknown
+  premarket_status: PremarketStatus | null
+  premarket_price: unknown
+  premarket_move: unknown
+  premarket_at: string | null
 }
 
 type BacktestDb = {
@@ -104,6 +109,10 @@ const toRunner = (r: SignalDb): Runner => ({
   exitPrice: num(r.exit_price),
   grossR: num(r.gross_r),
   netR: num(r.net_r),
+  premarketStatus: r.premarket_status ?? null,
+  premarketPrice: num(r.premarket_price),
+  premarketMove: num(r.premarket_move),
+  premarketAt: r.premarket_at ?? null,
 })
 
 const toBacktest = (b: BacktestDb): Backtest => ({

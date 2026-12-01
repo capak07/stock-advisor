@@ -4,6 +4,7 @@
  */
 import { daysBetween } from './dates'
 import { fmtMoney } from './format'
+import type { PremarketReading } from './premarket'
 
 export type RunnerStatus = 'waiting' | 'open' | 'skipped' | 'target' | 'stop' | 'held'
 
@@ -15,8 +16,8 @@ export interface RunnerWarning {
   text: string
 }
 
-/** A `runner_signals` row. */
-export interface Runner {
+/** A `runner_signals` row, with the signal's pre-market reading (null on signals from before it). */
+export interface Runner extends PremarketReading {
   id: number
   signalDay: string
   symbol: string
@@ -50,6 +51,37 @@ export interface Runner {
   exitPrice: number | null
   grossR: number | null
   netR: number | null
+  /** The pre-market price; its move (`premarketMove`) is on the signal day's close. Stored once with the signal. */
+  premarketPrice: number | null
+}
+
+export const FADING = 'Fading before the open'
+
+export const NOT_FADING = 'Not fading'
+
+/**
+ * Where a signal's pre-market reading puts it: `fading` when priced below the signal day's close, `not_fading` when
+ * priced at or above it; null with no price (no trades, a failed lookup, a priced row missing its move, or a signal
+ * from before the reading).
+ */
+export function fadeOf(r: Runner): 'fading' | 'not_fading' | null {
+  if (r.premarketStatus !== 'priced' || r.premarketMove === null) return null
+  return r.premarketMove < 0 ? 'fading' : 'not_fading'
+}
+
+/** Priced before the open below the signal day's close. It labels and sorts; it never hides a signal or changes its plan. */
+export const isFading = (r: Runner): boolean => fadeOf(r) === 'fading'
+
+/** The signals with the fading ones last, each group in its given order. */
+export const fadingLast = (rows: readonly Runner[]): Runner[] => [
+  ...rows.filter((r) => !isFading(r)),
+  ...rows.filter(isFading),
+]
+
+/** "gain" or "loss" for a priced move up or down; empty otherwise. */
+export function premarketTone(r: Runner): 'gain' | 'loss' | '' {
+  if (r.premarketStatus !== 'priced' || r.premarketMove === null) return ''
+  return r.premarketMove > 0 ? 'gain' : r.premarketMove < 0 ? 'loss' : ''
 }
 
 /** One part of a backtest (the older two thirds or the newest third), as the pipeline stores it. */

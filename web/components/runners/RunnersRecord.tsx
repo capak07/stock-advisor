@@ -1,6 +1,7 @@
+import { Fragment } from 'react'
 import { addDays } from '@/lib/dates'
 import { fmtR } from '@/lib/daytrade'
-import { recordOf, type RecordSummary, type Runner } from '@/lib/runners'
+import { FADING, NOT_FADING, fadeOf, recordOf, type RecordSummary, type Runner } from '@/lib/runners'
 
 const DASH = '—'
 const r = (value: number | null) => (value === null ? DASH : fmtR(value))
@@ -11,11 +12,11 @@ const WINDOWS = [
   { sessions: 60, days: 84 },
 ] as const
 
-function Row({ sessions, summary: t }: { sessions: number; summary: RecordSummary }) {
+function Row({ label, testId, split = false, summary: t }: { label: string; testId: string; split?: boolean; summary: RecordSummary }) {
   const none = t.count === 0
   return (
-    <tr data-testid={`runners-record-${sessions}`}>
-      <td>Last {sessions} sessions</td>
+    <tr className={split ? 'rn-split' : undefined} data-testid={testId}>
+      <td>{label}</td>
       <td className="r num">{r(t.avgNetR)}</td>
       <td className="r num">{t.count}</td>
       <td className="num">{none ? DASH : `${t.target} / ${t.stop} / ${t.held}`}</td>
@@ -29,11 +30,14 @@ function Row({ sessions, summary: t }: { sessions: number; summary: RecordSummar
 /**
  * The live record of the live rule version's settled signals over the last 20 and 60 sessions, after costs:
  * what its trades would have done (paper; nothing is ordered). Earlier versions' runners are left out and
- * counted in one line. Average R comes second so a phone shows it without scrolling.
+ * counted in one line. Average R comes second so a phone shows it without scrolling. Under each window, once the
+ * live version has a settled signal priced before the open, the same figures for its "Fading before the open" and
+ * "Not fading" signals; signals with no pre-market trades, a failed lookup or no reading are in neither.
  */
 export function RunnersRecord({ closed, version, today }: { closed: readonly Runner[]; version: number; today: string }) {
   const mine = closed.filter((c) => c.ruleVersion === version)
   const finished = recordOf(mine).count > 0
+  const split = mine.some((c) => fadeOf(c) !== null)
   const earlier = recordOf(closed.filter((c) => c.ruleVersion !== version)).count
   return (
     <section className="card card-pad" aria-labelledby="rn-record-h">
@@ -61,7 +65,19 @@ export function RunnersRecord({ closed, version, today }: { closed: readonly Run
             <tbody>
               {WINDOWS.map((w) => {
                 const from = addDays(today, -w.days)
-                return <Row key={w.sessions} sessions={w.sessions} summary={recordOf(mine.filter((c) => c.signalDay >= from))} />
+                const rows = mine.filter((c) => c.signalDay >= from)
+                const id = `runners-record-${w.sessions}`
+                return (
+                  <Fragment key={w.sessions}>
+                    <Row label={`Last ${w.sessions} sessions`} testId={id} summary={recordOf(rows)} />
+                    {split && (
+                      <>
+                        <Row label={FADING} testId={`${id}-fading`} split summary={recordOf(rows.filter((c) => fadeOf(c) === 'fading'))} />
+                        <Row label={NOT_FADING} testId={`${id}-not-fading`} split summary={recordOf(rows.filter((c) => fadeOf(c) === 'not_fading'))} />
+                      </>
+                    )}
+                  </Fragment>
+                )
               })}
             </tbody>
           </table>

@@ -4,7 +4,19 @@ import { LevelTiles } from '@/components/daytrade/LevelTiles'
 import { shortDay } from '@/lib/dates'
 import { fmtR, priceOf, rTone, sharesLine } from '@/lib/daytrade'
 import { fmtPct } from '@/lib/format'
-import { PAPER, PAPER_SHARES, ignitionLine, usdMoney, usdSigned, type Runner, type RunnerWarning } from '@/lib/runners'
+import { premarketLine } from '@/lib/premarket'
+import {
+  FADING,
+  PAPER,
+  PAPER_SHARES,
+  ignitionLine,
+  isFading,
+  premarketTone,
+  usdMoney,
+  usdSigned,
+  type Runner,
+  type RunnerWarning,
+} from '@/lib/runners'
 import { LIVE_NOTE, liveValue, type LivePlan, type LiveRunner } from '@/lib/runners-live'
 import { tickerHref } from '@/lib/ticker'
 
@@ -22,7 +34,8 @@ const usd = (value: number) => priceOf(value, 'US')
  * gain, what the 100 shares cost and are worth, and the plan from that open; a skip at the open says so. Then the
  * entry / target / stop tiles and the hold-by day; the ignition, the filings' warnings, shares sized to the max
  * loss, the spread and the paper trade's lines go under Details. The warnings' chips stay on the card. `paper`
- * labels it while the gate has not passed. Display only: nothing here places an order.
+ * labels it while the gate has not passed. Under the answer, the pre-market move stored with the signal; a "Fading
+ * before the open" chip when it traded below the signal close. Display only: nothing here places an order.
  */
 export function RunnerCard({
   runner: r,
@@ -44,6 +57,7 @@ export function RunnerCard({
   const costR = bought === null ? r.costR : (r.spreadPct * plan.entry) / (plan.entry - plan.stop) / 100
   const value = bought === null ? null : liveValue(bought)
   const atClose = usdMoney(r.signalClose * PAPER_SHARES)
+  const premarket = premarketLine(r)
   return (
     <article className="card pick dt-card" data-testid="runner-card" aria-label={`${r.symbol} signal`}>
       <div className="dt-who-t">
@@ -52,6 +66,11 @@ export function RunnerCard({
             {r.symbol}
           </Link>
           {paper && <span className="chip neutral">{PAPER}</span>}
+          {isFading(r) && (
+            <span className="chip review" data-testid="runner-fading">
+              {FADING}
+            </span>
+          )}
           {r.warnings.map((w) => (
             <span key={`${w.kind}-${w.filed}-${w.form}`} className="chip review">
               {WARNING_LABEL[w.kind]}
@@ -86,6 +105,11 @@ export function RunnerCard({
           </>
         )}
       </div>
+      {premarket && (
+        <p className={`dt-line num ${premarketTone(r)}`.trim()} data-testid="runner-premarket">
+          {premarket}
+        </p>
+      )}
       {live?.kind !== 'skipped' && (
         <LevelTiles
           entry={plan.entry}

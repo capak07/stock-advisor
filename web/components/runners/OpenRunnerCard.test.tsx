@@ -29,6 +29,10 @@ const runner = (over: Partial<Runner> = {}): Runner => ({
   costR: 0.12,
   warnings: [],
   warningsChecked: true,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   status: 'open',
   skipReason: null,
   entryDay: '2026-11-17',
@@ -58,6 +62,20 @@ describe('OpenRunnerCard', () => {
     expect(folded).toContain('Bought 100 shares at US$0.8500 on Nov 17 = US$85.00')
     expect(folded).toContain('Nov 18 close US$0.9300 (the last morning check): worth US$93.00')
     expect(folded).toContain('R so far +0.40R')
+  })
+
+  it("keeps the signal's pre-market reading and its fading chip", () => {
+    const fading = parts(
+      <OpenRunnerCard runner={runner({ premarketStatus: 'priced', premarketPrice: 0.8, premarketMove: -0.084, premarketAt: '2026-12-01T13:24:00Z' })} />,
+    ).shown
+    expect(fading).toContain('<span class="chip review" data-testid="runner-fading">Fading before the open</span>')
+    expect(fading).toContain('<p class="dt-line num loss" data-testid="runner-premarket">Pre-market −8.4% at 8:24 AM</p>')
+    const quiet = parts(<OpenRunnerCard runner={runner({ premarketStatus: 'no_trades' })} />).shown
+    expect(quiet).toContain('No pre-market trades')
+    expect(quiet).not.toContain('Fading before the open')
+    const old = render(<OpenRunnerCard runner={runner()} />)
+    expect(old).not.toContain('runner-premarket')
+    expect(old).not.toContain('Fading before the open')
   })
 
   it('shows a loss as a loss', () => {

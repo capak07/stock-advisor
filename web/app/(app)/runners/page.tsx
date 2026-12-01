@@ -9,7 +9,7 @@ import { ownerClient } from '@/lib/auth'
 import { loadRunners } from '@/lib/data/runners'
 import { addDays } from '@/lib/dates'
 import { nyTime } from '@/lib/daytrade'
-import { NOTES, PAPER, TESTED, checkView, gate } from '@/lib/runners'
+import { NOTES, PAPER, TESTED, checkView, fadingLast, gate } from '@/lib/runners'
 import { fetchRunnerQuotes, liveRunners } from '@/lib/runners-live'
 
 export const metadata: Metadata = { title: 'Runners' }
@@ -29,7 +29,8 @@ function weekdayBefore(day: string): string {
  * the finished paper trades in US$; the paper record after costs; the weekly backtest; and the standing notes. Rule matches, not recommendations. Display only:
  * nothing here places an order or links to a broker. When this morning's check has not run or failed, it
  * says so and the cards are the last signals stored. Between the checks, the signal and open cards add Yahoo's
- * prices (lib/runners-live): the paper trade bought at the open and what it is worth now or at the close.
+ * prices (lib/runners-live): the paper trade bought at the open and what it is worth now or at the close. Each signal
+ * shows its pre-market move; today's signals that were fading before the open are listed after the others.
  */
 export default async function RunnersPage() {
   const supabase = await ownerClient()
@@ -83,7 +84,7 @@ export default async function RunnersPage() {
           </div>
         ) : (
           <div className="dt-cards">
-            {data.today.map((r) => (
+            {fadingLast(data.today).map((r) => (
               <RunnerCard
                 key={r.id}
                 runner={r}

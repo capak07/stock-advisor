@@ -23,6 +23,10 @@ const runner = (over: Partial<Runner> = {}): Runner => ({
   costR: 0.08,
   warnings: [],
   warningsChecked: true,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   status: 'target',
   skipReason: null,
   entryDay: '2026-11-19',
@@ -75,6 +79,18 @@ describe('FinishedRunners', () => {
     expect(items(text)).toBe(20)
     expect(text).toContain('21 finished trades:')
     expect(text).not.toContain('SKIP')
+  })
+
+  it('marks the trades whose signal was fading before the open', () => {
+    const fading = runner({ id: 2, symbol: 'SNDL', premarketStatus: 'priced', premarketPrice: 1.7, premarketMove: -0.05, premarketAt: '2026-11-19T13:25:00Z' })
+    const up = runner({ id: 3, symbol: 'AKAN', premarketStatus: 'priced', premarketPrice: 2, premarketMove: 0.05, premarketAt: '2026-11-19T13:25:00Z' })
+    const quiet = runner({ id: 4, symbol: 'NUKK', premarketStatus: 'no_trades' })
+    const text = render(<FinishedRunners closed={[fading, up, quiet, runner()]} version={1} />)
+    const marks = text.match(/data-testid="runner-fading-mark"/g) ?? []
+    expect(marks).toHaveLength(1)
+    expect(text).toContain(
+      '<a class="sym" href="/ticker/SNDL">SNDL</a><span class="chip review rn-mark" title="Fading before the open" data-testid="runner-fading-mark">Fading</span>',
+    )
   })
 
   it('says when no paper trade has finished yet', () => {

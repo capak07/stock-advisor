@@ -4,7 +4,19 @@ import { LevelTiles } from '@/components/daytrade/LevelTiles'
 import { shortDay } from '@/lib/dates'
 import { fmtR, priceOf, rTone } from '@/lib/daytrade'
 import { fmtPct } from '@/lib/format'
-import { PAPER_SHARES, paperValue, rSoFar, usdMoney, usdSigned, type PaperValue, type Runner } from '@/lib/runners'
+import { premarketLine } from '@/lib/premarket'
+import {
+  FADING,
+  PAPER_SHARES,
+  isFading,
+  paperValue,
+  premarketTone,
+  rSoFar,
+  usdMoney,
+  usdSigned,
+  type PaperValue,
+  type Runner,
+} from '@/lib/runners'
 import { LIVE_NOTE, liveValue, type LiveRunner } from '@/lib/runners-live'
 import { tickerHref } from '@/lib/ticker'
 
@@ -15,7 +27,8 @@ const usd = (value: number) => priceOf(value, 'US')
  * An open runner as a paper position, leading with its answer (owner request 2026-11-25): the 100 shares' gain and
  * R, what they cost and are worth, then the bought / target / stop tiles and where the price stands. With `live`
  * (Yahoo's bars past the stored close) the answer is at the latest price or close, or the stop or target hit since;
- * otherwise at the stored close. The written-out lines go under Details. Display only: nothing here places an order.
+ * otherwise at the stored close. The signal's pre-market move and its "Fading before the open" chip stay with it.
+ * The written-out lines go under Details. Display only: nothing here places an order.
  */
 export function OpenRunnerCard({ runner: r, live = null }: { runner: Runner; live?: LiveRunner | null }) {
   const latest = live === null ? null : liveValue(live)
@@ -23,6 +36,7 @@ export function OpenRunnerCard({ runner: r, live = null }: { runner: Runner; liv
   const paper: PaperValue | null = latest?.paper ?? stored
   const rNow = latest === null ? rSoFar(r) : latest.r
   const exited = live?.kind === 'exited'
+  const premarket = premarketLine(r)
   const where =
     latest !== null
       ? latest.lead
@@ -32,10 +46,15 @@ export function OpenRunnerCard({ runner: r, live = null }: { runner: Runner; liv
   return (
     <article className="card pick dt-card" data-testid="open-runner-card" aria-label={`${r.symbol} open runner`}>
       <div className="dt-who-t">
-        <span>
+        <span className="rn-chips">
           <Link className="sym" href={tickerHref(r.symbol, 'stock')}>
             {r.symbol}
           </Link>
+          {isFading(r) && (
+            <span className="chip review" data-testid="runner-fading">
+              {FADING}
+            </span>
+          )}
         </span>
         {r.name && <span className="name">{r.name}</span>}
       </div>
@@ -58,6 +77,11 @@ export function OpenRunnerCard({ runner: r, live = null }: { runner: Runner; liv
           </>
         )}
       </div>
+      {premarket && (
+        <p className={`dt-line num ${premarketTone(r)}`.trim()} data-testid="runner-premarket">
+          {premarket}
+        </p>
+      )}
       {r.entry !== null && (
         <LevelTiles
           entry={r.entry}

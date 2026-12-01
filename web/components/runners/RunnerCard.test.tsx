@@ -36,6 +36,10 @@ const runner = (over: Partial<Runner> = {}): Runner => ({
   costR: 0.08,
   warnings: [],
   warningsChecked: true,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   status: 'waiting',
   skipReason: null,
   entryDay: null,
@@ -67,6 +71,37 @@ describe('RunnerCard', () => {
     expect(folded).toContain('≈ 105 shares') // floor(50 / 1.4 / 0.34)
     expect(folded).toContain('Est. spread 2.0% = 0.08R')
     expect(folded).toContain('Paper trade: 100 shares at the open (about US$136.00 at the signal close)')
+  })
+
+  describe('the pre-market reading', () => {
+    const card = (over: Partial<Runner>) => parts(<RunnerCard runner={runner(over)} maxLossCad={50} usdCad={1.4} paper={false} />)
+
+    it('shows a fall below the signal close and marks the signal as fading', () => {
+      const { shown } = card({ premarketStatus: 'priced', premarketPrice: 1.25, premarketMove: -0.084, premarketAt: '2026-12-01T13:24:00Z' })
+      expect(shown).toContain('<span class="chip review" data-testid="runner-fading">Fading before the open</span>')
+      expect(shown).toContain('<p class="dt-line num loss" data-testid="runner-premarket">Pre-market −8.4% at 8:24 AM</p>')
+    })
+
+    it('shows a rise without the chip', () => {
+      const { shown } = card({ premarketStatus: 'priced', premarketPrice: 1.5, premarketMove: 0.103, premarketAt: '2026-12-01T13:25:00Z' })
+      expect(shown).toContain('<p class="dt-line num gain" data-testid="runner-premarket">Pre-market +10.3% at 8:25 AM</p>')
+      expect(shown).not.toContain('Fading before the open')
+    })
+
+    it('says when nothing traded or the price did not load, neither of them fading', () => {
+      const quiet = card({ premarketStatus: 'no_trades' }).shown
+      expect(quiet).toContain('<p class="dt-line num" data-testid="runner-premarket">No pre-market trades</p>')
+      expect(quiet).not.toContain('Fading before the open')
+      const failed = card({ premarketStatus: 'failed' }).shown
+      expect(failed).toContain('<p class="dt-line num" data-testid="runner-premarket">Pre-market price unavailable</p>')
+      expect(failed).not.toContain('Fading before the open')
+    })
+
+    it('has no line on a signal from before the reading', () => {
+      const { shown, folded } = card({})
+      expect(shown + folded).not.toContain('runner-premarket')
+      expect(shown + folded).not.toContain('Fading before the open')
+    })
   })
 
   it('says when the filings were not checked', () => {

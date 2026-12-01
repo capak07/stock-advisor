@@ -145,6 +145,60 @@ test('open runners show their R so far and closed ones fill the track record', a
   )
 })
 
+test('each signal shows its pre-market move, fading ones marked and listed last, and the record splits them', async ({ page }) => {
+  const priced = (premarketMove: number) => ({
+    premarketStatus: 'priced' as const,
+    premarketPrice: Number((1.36 * (1 + premarketMove)).toFixed(4)),
+    premarketMove,
+    premarketAt: '2026-12-01T13:24:00Z', // 8:24 AM in New York
+  })
+  // today's signals, stored by symbol: the fading one comes first until the page sorts it last
+  await seedRunner({ symbol: 'FADA', ...priced(-0.084) })
+  await seedRunner({ symbol: 'LOSD', premarketStatus: 'failed' })
+  await seedRunner({ symbol: 'QUIC', premarketStatus: 'no_trades' })
+  await seedRunner({ symbol: 'RISB', ...priced(0.123) })
+  await seedRunner({
+    symbol: 'OPNF',
+    signalDay: daysAgo(4),
+    status: 'open',
+    entryDay: daysAgo(3),
+    entry: 1.92,
+    stop: 1.44,
+    target: 2.88,
+    lastDay: daysAgo(1),
+    lastClose: 2.4,
+    ...priced(-0.05),
+  })
+  const settled = { signalDay: daysAgo(6), exitDay: daysAgo(1) }
+  await seedRunner({ symbol: 'FINF', ...settled, status: 'target', entry: 2, exitPrice: 3, grossR: 1.6, netR: 1.5, ...priced(-0.05) })
+  await seedRunner({ symbol: 'FINU', ...settled, status: 'stop', entry: 1.5, exitPrice: 1.2, grossR: -0.4, netR: -0.5, ...priced(0.02) })
+  await seedRunner({ symbol: 'FINN', ...settled, status: 'held', entry: 2, exitPrice: 2.1, grossR: 0.2, netR: 0.1, premarketStatus: 'no_trades' })
+  await page.goto('/runners')
+
+  await expect(cards(page).locator('.sym')).toHaveText(['LOSD', 'QUIC', 'RISB', 'FADA'])
+  await expect(cards(page).getByTestId('runner-premarket')).toHaveText([
+    'Pre-market price unavailable',
+    'No pre-market trades',
+    'Pre-market +12.3% at 8:24 AM',
+    'Pre-market −8.4% at 8:24 AM',
+  ])
+  await expect(cards(page).getByTestId('runner-fading')).toHaveCount(1)
+  await expect(cards(page).nth(3).getByTestId('runner-fading')).toHaveText('Fading before the open')
+
+  const open = openCards(page).first()
+  await expect(open.getByTestId('runner-fading')).toHaveText('Fading before the open')
+  await expect(open.getByTestId('runner-premarket')).toHaveText('Pre-market −5.0% at 8:24 AM')
+
+  await expect(page.getByTestId('runner-fading-mark')).toHaveCount(1)
+  await expect(page.getByRole('listitem').filter({ has: page.getByTestId('runner-fading-mark') })).toContainText('FINF')
+
+  await expect(page.getByTestId('runners-record-20').getByRole('cell')).toHaveText(['Last 20 sessions', '+0.37R', '3', '1 / 1 / 1', '0', '+0.10R', '+1.10R'])
+  await expect(page.getByTestId('runners-record-20-fading').getByRole('cell')).toHaveText(['Fading before the open', '+1.50R', '1', '1 / 0 / 0', '0', '+1.50R', '+1.50R'])
+  await expect(page.getByTestId('runners-record-20-not-fading').getByRole('cell')).toHaveText(['Not fading', '−0.50R', '1', '0 / 1 / 0', '0', '−0.50R', '−0.50R'])
+  await expect(page.getByTestId('runners-record-60-fading')).toBeVisible()
+  await expect(page.getByTestId('runners-record-60-not-fading')).toBeVisible()
+})
+
 test('the label changes once the backtest and 40 live trades are positive', async ({ page }) => {
   await seedRunnerRule(1)
   await seedRunnerBacktest({ ruleVersion: 1, frozen: { older: runnerReport(), newer: runnerReport({ signals: 120, avg_net_r: 0.2 }) } })
@@ -256,7 +310,8 @@ test.describe('on a phone', () => {
 
   test('at 390 px the page has no horizontal scroll', async ({ page }) => {
     await seedFx([daysAgo(1)], 1.4)
-    await seedRunner({ warnings: [SALE, SPLIT], warningsChecked: true })
+    const fading = { premarketStatus: 'priced' as const, premarketPrice: 1.25, premarketMove: -0.084, premarketAt: '2026-12-01T13:24:00Z' }
+    await seedRunner({ warnings: [SALE, SPLIT], warningsChecked: true, ...fading })
     await seedRunner({ symbol: 'MULN', signalDay: daysAgo(6), status: 'open', entryDay: daysAgo(5), entry: 1.92, stop: 1.44, target: 2.88, lastClose: 2.4, lastDay: daysAgo(1) })
     await seedRunner({
       symbol: 'SNDL',
@@ -268,11 +323,14 @@ test.describe('on a phone', () => {
       exitDay: daysAgo(1),
       grossR: 2.1,
       netR: 2,
+      ...fading,
     })
     await seedRunnerRule(1)
     await seedRunnerBacktest()
     await page.goto('/runners')
     await expect(cards(page)).toHaveCount(1)
+    await expect(cards(page).getByTestId('runner-fading')).toBeVisible()
+    await expect(page.getByTestId('runners-record-20-fading')).toBeVisible()
     await expect(page.getByTestId('runners-paper-total')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
     // the open card's money and R wrap inside it: on screen once the card is

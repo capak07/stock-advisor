@@ -1218,7 +1218,7 @@ def daytrade_unfinished_days(conn: psycopg.Connection, before: date) -> list[dic
 
 
 DAYTRADE_DAY_FIELDS = frozenset(
-    {"status", "cycles", "last_update", "scanned", "usable", "candidates", "error"}
+    {"status", "cycles", "last_update", "scanned", "usable", "candidates", "error", "alert_sent_at", "alert_symbol"}
 )
 
 

@@ -36,4 +36,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JOB: ${{ inputs.job }}
+          # The #1 alert (ntfy). No secret: the alert is off, the job runs as before.
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          APP_URL: ${{ vars.APP_URL }}
         run: uv run python -m advisor.daytrade --job "$JOB"

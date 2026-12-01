@@ -14,6 +14,7 @@ from typing import Any
 import psycopg
 
 from advisor.collectors.yfinance_bars import to_yahoo
+from advisor.daytrade.alert import Notify, maybe_alert
 from advisor.daytrade.bars import BAR_MIN, Bar, YahooClient, YahooError
 from advisor.daytrade.news import headlines
 from advisor.daytrade.replay import replay, rule_history, seed_for
@@ -395,12 +396,15 @@ def run_job(
     sleep: Sleep,
     news_get: Get,
     log: Log = print,
+    notify: Notify | None = None,
+    app_url: str | None = None,
 ) -> dict[str, Any]:
     """Loop cycles 30 s after each 5-minute bar close until the job's last bar. Each job's first
     cycle is a full scan, then one every 15 minutes (and again after a failed one); the cycles
     between re-check the last full scan's candidates. A cycle that raises is recorded as failed
     and the loop goes on. The job first closes any earlier unfinished day; the afternoon job
-    finalizes today."""
+    finalizes today. After each cycle the day's #1 alert goes out once (alert.maybe_alert, with
+    `notify`; None turns it off); a job that sent it never sends it again, even if recording failed."""
     start = clock().astimezone(ET)
     day = start.date()
     sessions = open_sessions(day)
@@ -418,6 +422,7 @@ def run_job(
     charted: dict[str, tuple[float, datetime]] = {}  # stage 2's memory, for this job only
     last_full: datetime | None = None
     prev: datetime | None = None
+    alerted = False
     while True:
         now = clock().astimezone(ET)
         close = _next_close(now, first, prev)
@@ -447,6 +452,11 @@ def run_job(
         }
         cycles.append(summary)
         log(json.dumps({**summary, "at": at.isoformat(), "error": res.get("error")}))
+        if notify is not None and not alerted:
+            try:
+                alerted = maybe_alert(conn, day, notify, app_url, clock(), log)
+            except Exception as e:  # noqa: BLE001 - the alert must never stop the job
+                log(f"#1 alert check failed: {type(e).__name__}: {e}")
     finalized = None
     if job == "afternoon":
         now = clock()

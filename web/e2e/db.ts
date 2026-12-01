@@ -644,8 +644,8 @@ export async function seedPlus5Model(over: { trainedAt?: string; dataTo?: string
 }
 
 /** One `plus5_picks` row. Defaults: AKAN, ranked 1st today with a 71% chance and a likely high of +9.2%, not settled
- * (previous close US$1.36, +15.3%; spread 2.1%). A hit or miss gets an open of 2.00 and a high that reached +5%
- * (and the likely high) on a hit, unless given. */
+ * (previous close US$1.36, +15.3%; spread 2.1%), with no model rank or pre-market reading (a row from before 0023).
+ * A hit or miss gets an open of 2.00 and a high that reached +5% (and the likely high) on a hit, unless given. */
 export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
   const status = over.status ?? 'open'
   const settled = status === 'hit' || status === 'miss'
@@ -665,6 +665,11 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     close: settled ? (status === 'hit' ? 2.1 : 1.9) : null,
     status,
     resultPct: settled ? (status === 'hit' ? 5 : -5) : null,
+    modelRank: null,
+    premarketStatus: null,
+    premarketPrice: null,
+    premarketMove: null,
+    premarketAt: null,
     ...over,
   }
   await sql`insert into plus5_picks ${sql({
@@ -682,5 +687,10 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     close: p.close,
     status: p.status,
     result_pct: p.resultPct,
+    model_rank: p.modelRank,
+    premarket_status: p.premarketStatus,
+    premarket_price: p.premarketPrice,
+    premarket_move: p.premarketMove,
+    premarket_at: p.premarketAt,
   })}`
 }

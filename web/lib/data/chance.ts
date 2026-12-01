@@ -1,19 +1,20 @@
 import 'server-only'
 import type { ChanceCheck, ChanceModel, ChancePick, ChanceStatus, ChanceTest } from '../chance'
+import type { PremarketStatus } from '../premarket'
 import type { Supabase } from '../supabase/server'
 import { fetchAll, must } from './fetch'
 
 /** The newest lists the page shows. */
 const LIST_DAYS = 6
-/** Ten picks a day at most, so this many rows always cover the newest LIST_DAYS days. */
-const LIST_ROWS = LIST_DAYS * 10
-/** Settled picks the record reads, newest first. */
-const SETTLED_ROWS = 5000
+/** Thirty picks a day at most (ten before the pre-market reading), so this many rows always cover the newest LIST_DAYS days. */
+const LIST_ROWS = LIST_DAYS * 30
+/** Settled picks the record reads, newest first: about 500 mornings of 30 picks. */
+const SETTLED_ROWS = 15000
 
 export interface ChanceData {
-  /** The newest days' lists, newest first, each by rank. */
+  /** The newest days' lists, newest first, each by rank: all the day's picks (up to 30; the page shows 10). */
   lists: { day: string; picks: ChancePick[] }[]
-  /** Up to 5000 settled (hit or miss) picks, newest first. */
+  /** Up to 15000 settled (hit or miss) picks, newest first. */
   settled: ChancePick[]
   /** The newest weekly test; null before the first training run. */
   model: ChanceModel | null
@@ -43,6 +44,11 @@ type PickDb = {
   close: unknown
   status: ChanceStatus
   result_pct: unknown
+  model_rank: number | null
+  premarket_status: PremarketStatus | null
+  premarket_price: unknown
+  premarket_move: unknown
+  premarket_at: string | null
 }
 
 type TestDb = {
@@ -62,7 +68,7 @@ type ModelDb = {
 }
 
 const PICK_COLUMNS =
-  'id, day, rank, symbol, name, chance, high_mid_pct, prev_close, prev_change, spread_pct, open, high, close, status, result_pct'
+  'id, day, rank, symbol, name, chance, high_mid_pct, prev_close, prev_change, spread_pct, open, high, close, status, result_pct, model_rank, premarket_status, premarket_price, premarket_move, premarket_at'
 
 const toPick = (r: PickDb): ChancePick => ({
   id: r.id,
@@ -80,6 +86,11 @@ const toPick = (r: PickDb): ChancePick => ({
   close: num(r.close),
   status: r.status,
   resultPct: num(r.result_pct),
+  modelRank: r.model_rank ?? null,
+  premarketStatus: r.premarket_status ?? null,
+  premarketPrice: num(r.premarket_price),
+  premarketMove: num(r.premarket_move),
+  premarketAt: r.premarket_at ?? null,
 })
 
 const toTest = (t: TestDb | undefined): ChanceTest => ({

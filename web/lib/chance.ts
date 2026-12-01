@@ -1,6 +1,7 @@
 import { longDay } from './dates'
 import { nyTime } from './daytrade'
 import { fmtPct } from './format'
+import type { PremarketStatus } from './premarket'
 
 export type ChanceStatus = 'open' | 'hit' | 'miss' | 'no_price'
 
@@ -8,7 +9,10 @@ export type ChanceStatus = 'open' | 'hit' | 'miss' | 'no_price'
 export interface ChancePick {
   id: number
   day: string
-  /** 1 is the highest chance. */
+  /**
+   * The order shown, 1-30: by the pre-market move, biggest first; the model's order (by chance) on a fallback
+   * morning and on rows from before the pre-market reading.
+   */
   rank: number
   symbol: string
   name: string | null
@@ -27,6 +31,15 @@ export interface ChancePick {
   status: ChanceStatus
   /** Percent on the open: 5.0 for a hit, else the close against the open; null until settled. */
   resultPct: number | null
+  /** The model's order, 1-30 (1 is the highest chance); null on rows from before the pre-market reading. */
+  modelRank: number | null
+  /** How the reading before the open came back; null on rows from before it. */
+  premarketStatus: PremarketStatus | null
+  premarketPrice: number | null
+  /** A fraction: 0.123 is +12.3%, on the previous close. */
+  premarketMove: number | null
+  /** The priced bar's end time. */
+  premarketAt: string | null
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -64,7 +77,13 @@ export interface ChanceTally {
 }
 
 export const CHANCE_LINE =
-  "Ranked by the model's chance of reaching +5% above the open. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
+  "The model's top 30 by chance, ranked by how far each traded above or below yesterday's close before the open (about 8:25 ET). Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
+
+/** The 58-morning study of the pre-market order, as fixed text: it is not recomputed. */
+export const STUDY_LINE =
+  "Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%)."
+
+export const FALLBACK_LINE = 'Ranked by the model: pre-market prices did not load this morning.'
 
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
@@ -77,11 +96,12 @@ export function reachedLikelyHigh(p: ChancePick): boolean | null {
   return p.high >= p.open * (1 + p.highMidPct / 100)
 }
 
-/** The settled picks ranked in the top N (hit or miss only), counted and summed at $100 each. */
-export function recordOf(picks: ChancePick[], top: 3 | 5 | 10): ChanceTally {
+/** The settled picks whose `rankOf` is in the top N (hit or miss only), counted and summed at $100 each. */
+function tallyOf(picks: ChancePick[], top: 3 | 5 | 10, rankOf: (p: ChancePick) => number | null): ChanceTally {
   const tally: ChanceTally = { top, settled: 0, hits: 0, reachedMid: 0, dollars: 0, dollarsNet: 0 }
   for (const p of picks) {
-    if (p.rank > top || (p.status !== 'hit' && p.status !== 'miss') || p.resultPct === null) continue
+    const rank = rankOf(p)
+    if (rank === null || rank > top || (p.status !== 'hit' && p.status !== 'miss') || p.resultPct === null) continue
     tally.settled += 1
     if (p.status === 'hit') tally.hits += 1
     if (reachedLikelyHigh(p) === true) tally.reachedMid += 1
@@ -91,12 +111,76 @@ export function recordOf(picks: ChancePick[], top: 3 | 5 | 10): ChanceTally {
   return tally
 }
 
-/** The newest test's top 3 in one line; empty when the test has no top 3 result. */
+/**
+ * The settled picks ranked in the top N as listed (by `rank`), counted and summed at $100 each: every morning
+ * since the first list, whatever its order.
+ */
+export const recordOf = (picks: ChancePick[], top: 3 | 5 | 10): ChanceTally => tallyOf(picks, top, (p) => p.rank)
+
+/** The share of the pool that must answer (`priced` or `no_trades`) for the list to be ranked by the move. */
+const MIN_ANSWERED = 0.8
+
+/**
+ * Whether one morning's picks were ranked by the pre-market move: they carry readings and at least 80% of them
+ * answered (the pipeline's rule, advisor/plus5/live MIN_ANSWERED). False on a fallback morning (the model's
+ * order) and on rows from before the reading. Given only a morning's settled picks, the share is of those.
+ */
+export function rankedByPremarket(picks: ChancePick[]): boolean {
+  const read = picks.filter((p) => p.premarketStatus !== null)
+  if (read.length === 0) return false
+  const answered = read.filter((p) => p.premarketStatus === 'priced' || p.premarketStatus === 'no_trades').length
+  return answered >= MIN_ANSWERED * read.length
+}
+
+/** The two orders' top N on the same mornings: as listed (by the pre-market move) and the model's. */
+export interface ChanceComparison {
+  /** The mornings ranked by the pre-market move among the picks given. */
+  mornings: number
+  listed: ChanceTally
+  model: ChanceTally
+}
+
+/**
+ * The top N as listed (`rank`) against the model's top N (`modelRank`), both from the same mornings: those
+ * ranked by the pre-market move. Fallback mornings and rows from before the reading are in neither.
+ */
+export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison {
+  const days = new Map<string, ChancePick[]>()
+  for (const p of picks) {
+    const day = days.get(p.day)
+    if (day) day.push(p)
+    else days.set(p.day, [p])
+  }
+  const ranked = [...days.values()].filter(rankedByPremarket)
+  const rows = ranked.flat()
+  return {
+    mornings: ranked.length,
+    listed: tallyOf(rows, top, (p) => p.rank),
+    model: tallyOf(rows, top, (p) => p.modelRank),
+  }
+}
+
+/** "Model #4 of 30"; null on rows from before the pre-market reading. */
+export const modelRankLine = (p: ChancePick): string | null =>
+  p.modelRank === null ? null : `Model #${p.modelRank} of 30`
+
+/**
+ * The day the order changed (the first morning with a pre-market reading, a fallback one too) in one line;
+ * null before it.
+ */
+export function orderChangedLine(picks: ChancePick[]): string | null {
+  let first: string | null = null
+  for (const p of picks) if (p.premarketStatus !== null && (first === null || p.day < first)) first = p.day
+  if (first === null) return null
+  return `The order changed on ${longDay(first)}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`
+}
+
+/** The newest test's top 3 (the model's order) in one line; empty when the test has no top 3 result. */
 export function testLine(model: ChanceModel): string {
   const { reached, avgNetPct } = model.top['3']
   if (reached === null || avgNetPct === null) return ''
   return (
-    `In testing since ${model.from.slice(0, 4)} on stocks still listed today, the top 3 reached +5% on ` +
+    `The model's order, in testing since ${model.from.slice(0, 4)} on stocks still listed today: the top 3 reached +5% on ` +
     `${Math.round(reached * 100)}% of picks; average after costs ${fmtPct(avgNetPct)} a pick`
   )
 }

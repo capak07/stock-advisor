@@ -2,9 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   CHANCE_LINE,
   EMPTY_LINE,
+  FALLBACK_LINE,
   LIKELY_HIGH_NOTE,
+  STUDY_LINE,
   chanceNotice,
+  comparisonOf,
   modelLine,
+  modelRankLine,
+  orderChangedLine,
+  rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
   testLine,
@@ -13,6 +19,7 @@ import {
   type ChanceStatus,
   type ChanceTest,
 } from './chance'
+import type { PremarketStatus } from './premarket'
 
 /** A pick opened at 2.00 with a likely high of +8% (2.16); the highs by rank: 2.20, 2.05, 2.12, then 2.30. */
 const HIGHS: Record<number, number> = { 1: 2.2, 2: 2.05, 3: 2.12 }
@@ -34,6 +41,11 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     close: settled ? 2.1 : null,
     status,
     resultPct,
+    modelRank: null,
+    premarketStatus: null,
+    premarketPrice: null,
+    premarketMove: null,
+    premarketAt: null,
   }
 }
 
@@ -75,6 +87,111 @@ describe('recordOf', () => {
   })
 })
 
+/** A settled pick of `day` at `rank` (shown) and `modelRank` (by chance), read before the open as `premarket`. */
+const at = (
+  day: string,
+  rank: number,
+  modelRank: number | null,
+  status: ChanceStatus,
+  resultPct: number | null,
+  premarket: PremarketStatus | null = 'priced',
+): ChancePick => ({
+  ...pick(rank, status, resultPct, 1),
+  id: Number(day.replaceAll('-', '')) * 100 + rank,
+  day,
+  modelRank,
+  premarketStatus: premarket,
+  premarketPrice: premarket === 'priced' ? 2.1 : null,
+  premarketMove: premarket === 'priced' ? 0.05 : null,
+  premarketAt: premarket === 'priced' ? `${day}T13:25:00Z` : null,
+})
+
+/** A morning of 30 open picks: the first `answered` read `priced` or `no_trades` (alternately), the rest `failed`. */
+const morning = (answered: number): ChancePick[] =>
+  Array.from({ length: 30 }, (_, i) =>
+    at('2026-12-01', i + 1, i + 1, 'open', null, i < answered ? (i % 2 === 0 ? 'priced' : 'no_trades') : 'failed'),
+  )
+
+describe('rankedByPremarket', () => {
+  it('is true when at least 80% of the pool answered (priced or no trades)', () => {
+    expect(rankedByPremarket(morning(30))).toBe(true)
+    expect(rankedByPremarket(morning(24))).toBe(true)
+  })
+  it('is false below 80%: the list fell back to the model', () => {
+    expect(rankedByPremarket(morning(23))).toBe(false)
+    expect(rankedByPremarket(morning(0))).toBe(false)
+  })
+  it('is false for rows without a status (before the pre-market reading) and for no rows', () => {
+    expect(rankedByPremarket([pick(1, 'hit', 5, 1), pick(2, 'miss', -3, 1)])).toBe(false)
+    expect(rankedByPremarket([])).toBe(false)
+  })
+})
+
+describe('comparisonOf', () => {
+  const RANKED = '2026-12-01'
+  const ranked = [
+    at(RANKED, 1, 4, 'hit', 5),
+    at(RANKED, 2, 1, 'miss', -10, 'no_trades'),
+    at(RANKED, 3, 2, 'hit', 5),
+    at(RANKED, 4, 3, 'miss', -2),
+    at(RANKED, 5, 5, 'open', null),
+  ]
+  /** A fallback morning: rank = model rank, nearly every reading failed. */
+  const fallback = [
+    at('2026-11-30', 1, 1, 'hit', 5, 'failed'),
+    at('2026-11-30', 2, 2, 'hit', 5, 'failed'),
+    at('2026-11-30', 3, 3, 'miss', -4, 'priced'),
+  ]
+  /** A morning from before the change: no model rank, no reading. */
+  const old = [at('2026-11-27', 1, null, 'hit', 5, null), at('2026-11-27', 2, null, 'hit', 5, null)]
+
+  it('tallies the top N as listed and by the model on the mornings ranked by the pre-market move', () => {
+    expect(comparisonOf(ranked, 3)).toEqual({
+      mornings: 1,
+      listed: { top: 3, settled: 3, hits: 2, reachedMid: 1, dollars: 0, dollarsNet: -3 },
+      model: { top: 3, settled: 3, hits: 1, reachedMid: 1, dollars: -7, dollarsNet: -10 },
+    })
+  })
+  it('leaves fallback mornings and old rows out of both orders', () => {
+    expect(comparisonOf([...ranked, ...fallback, ...old], 3)).toEqual(comparisonOf(ranked, 3))
+    expect(comparisonOf([...fallback, ...old], 5)).toEqual({
+      mornings: 0,
+      listed: { top: 5, settled: 0, hits: 0, reachedMid: 0, dollars: 0, dollarsNet: 0 },
+      model: { top: 5, settled: 0, hits: 0, reachedMid: 0, dollars: 0, dollarsNet: 0 },
+    })
+  })
+  it('counts the same mornings for both orders', () => {
+    const second = [at('2026-11-26', 1, 9, 'miss', -1), at('2026-11-26', 7, 1, 'hit', 5)]
+    const both = comparisonOf([...ranked, ...second], 3)
+    expect(both.mornings).toBe(2)
+    expect(both.listed.settled).toBe(4) // three on Dec 1, the listed #1 on Nov 26
+    expect(both.model.settled).toBe(4) // three on Dec 1, the model's #1 on Nov 26
+  })
+  it('keeps the as-listed record counting every morning, old and fallback ones too', () => {
+    expect(recordOf([...ranked, ...fallback, ...old], 3).settled).toBe(3 + 3 + 2)
+  })
+})
+
+describe('modelRankLine', () => {
+  it("gives the model's rank of the 30, or nothing without one", () => {
+    expect(modelRankLine(at('2026-12-01', 1, 4, 'open', null))).toBe('Model #4 of 30')
+    expect(modelRankLine(pick(1, 'open', null, 1))).toBeNull()
+  })
+})
+
+describe('orderChangedLine', () => {
+  it('names the first morning with a pre-market reading, a fallback one too', () => {
+    const picks = [at('2026-12-01', 1, 1, 'open', null), at('2026-11-30', 1, 1, 'hit', 5, 'failed'), at('2026-11-27', 1, null, 'hit', 5, null)]
+    expect(orderChangedLine(picks)).toBe(
+      "The order changed on Nov 30, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.",
+    )
+  })
+  it('gives nothing before the first reading', () => {
+    expect(orderChangedLine([pick(1, 'hit', 5, 1)])).toBeNull()
+    expect(orderChangedLine([])).toBeNull()
+  })
+})
+
 describe('reachedLikelyHigh', () => {
   it('is true when the high got to the likely high, false when it stayed below', () => {
     expect(reachedLikelyHigh(pick(1, 'hit', 5, 2))).toBe(true)
@@ -91,7 +208,7 @@ describe('reachedLikelyHigh', () => {
 describe('testLine', () => {
   it('reads the top 3 test with a real minus sign', () => {
     expect(testLine(model({ from: '2021-01-04', reached: 0.708, avgNetPct: -1.74 }))).toBe(
-      'In testing since 2021 on stocks still listed today, the top 3 reached +5% on 71% of picks; average after costs −1.7% a pick',
+      "The model's order, in testing since 2021 on stocks still listed today: the top 3 reached +5% on 71% of picks; average after costs −1.7% a pick",
     )
   })
   it('signs a gain', () => {
@@ -161,8 +278,12 @@ describe('modelLine', () => {
 describe('copy', () => {
   it('is the fixed text', () => {
     expect(CHANCE_LINE).toBe(
-      "Ranked by the model's chance of reaching +5% above the open. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered.",
+      "The model's top 30 by chance, ranked by how far each traded above or below yesterday's close before the open (about 8:25 ET). Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered.",
     )
+    expect(STUDY_LINE).toBe(
+      "Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%).",
+    )
+    expect(FALLBACK_LINE).toBe('Ranked by the model: pre-market prices did not load this morning.')
     expect(EMPTY_LINE).toBe('The first list appears the morning after the next training run.')
     expect(LIKELY_HIGH_NOTE).toBe(
       "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not.",

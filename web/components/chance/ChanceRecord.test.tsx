@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ChanceList } from './ChanceList'
 import { ChanceRecord } from './ChanceRecord'
-import type { ChanceModel, ChancePick, ChanceTally, ChanceTest } from '@/lib/chance'
+import { STUDY_LINE, type ChanceComparison, type ChanceModel, type ChancePick, type ChanceTally, type ChanceTest } from '@/lib/chance'
 
 const test = (over: Partial<ChanceTest> = {}): ChanceTest => ({
   picks: 1200,
@@ -48,24 +48,37 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   close: 2.05,
   status: 'hit',
   resultPct: 5,
+  modelRank: null,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   ...over,
+})
+
+const compare = (top: 3 | 5, mornings: number, listed: Partial<ChanceTally>, model: Partial<ChanceTally>): ChanceComparison => ({
+  mornings,
+  listed: tally({ top, ...listed }),
+  model: tally({ top, ...model }),
 })
 
 describe('ChanceRecord', () => {
   it('reads each group and the test line', () => {
     const html = renderToStaticMarkup(
-      <ChanceRecord records={[{ top: 3, settled: 3, hits: 2, reachedMid: 1, dollars: 0, dollarsNet: -5.5 }]} model={model} />,
+      <ChanceRecord comparisons={[]} changed={null} records={[{ top: 3, settled: 3, hits: 2, reachedMid: 1, dollars: 0, dollarsNet: -5.5 }]} model={model} />,
     )
     expect(html).toContain('Top 3: 2 of 3 reached +5%')
     expect(html).toContain('1 of 3 reached the likely high')
     expect(html).toContain('−US$5.50')
-    expect(html).toContain('In testing since 2021 on stocks still listed today')
+    expect(html).toContain("The model&#x27;s order, in testing since 2021 on stocks still listed today: the top 3")
     expect(html).toContain('Model trained Nov 29, 2026, on data to Nov 27, 2026.')
   })
 
   it('shows the $100 totals before and after costs for every group', () => {
     const html = renderToStaticMarkup(
       <ChanceRecord
+        comparisons={[]}
+        changed={null}
         records={[tally(), tally({ top: 5, settled: 5, hits: 3, reachedMid: 2, dollars: 7.25, dollarsNet: 1.5 }), tally({ top: 10, settled: 0, hits: 0, reachedMid: 0, dollars: 0, dollarsNet: 0 })]}
         model={model}
       />,
@@ -77,15 +90,22 @@ describe('ChanceRecord', () => {
   })
 
   it('leaves the test line out without a model or without test numbers', () => {
-    expect(renderToStaticMarkup(<ChanceRecord records={[tally()]} model={null} />)).not.toContain('In testing')
-    expect(renderToStaticMarkup(<ChanceRecord records={[tally()]} model={null} />)).not.toContain('Model trained')
+    expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} />)).not.toContain('in testing')
+    expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} />)).not.toContain('Model trained')
     const blank: ChanceModel = { ...model, top: { ...model.top, '3': test({ reached: null, avgNetPct: null }) } }
-    expect(renderToStaticMarkup(<ChanceRecord records={[tally()]} model={blank} />)).not.toContain('In testing')
+    expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={blank} />)).not.toContain('in testing')
   })
 
   it('never says buy, will rise or recommend', () => {
     const html = (
-      renderToStaticMarkup(<ChanceRecord records={[tally(), tally({ top: 5 }), tally({ top: 10, settled: 0 })]} model={model} />) +
+      renderToStaticMarkup(
+        <ChanceRecord
+          comparisons={[compare(3, 2, {}, {}), compare(5, 2, {}, {})]}
+          changed="The order changed on Dec 1, 2026."
+          records={[tally(), tally({ top: 5 }), tally({ top: 10, settled: 0 })]}
+          model={model}
+        />,
+      ) +
       renderToStaticMarkup(
         <ChanceList
           day="2026-12-01"
@@ -94,10 +114,49 @@ describe('ChanceRecord', () => {
             pick({ id: 2, rank: 2, symbol: 'SNDL', status: 'miss', resultPct: -8.4, high: 2.1 }),
             pick({ id: 3, rank: 3, symbol: 'MULN', status: 'open', open: null, high: null, close: null, resultPct: null }),
             pick({ id: 4, rank: 4, symbol: 'GNS', status: 'no_price', open: null, high: null, close: null, resultPct: null }),
+            pick({ id: 5, rank: 5, symbol: 'ZQX', modelRank: 4, premarketStatus: 'priced', premarketMove: 0.05, premarketAt: '2026-12-01T13:25:00Z' }),
           ]}
         />,
       )
     ).toLowerCase()
     for (const word of ['buy', 'will rise', 'recommend']) expect(html).not.toContain(word)
+  })
+
+  it('gives the study line, with or without a model', () => {
+    const study = STUDY_LINE.replaceAll("'", '&#x27;')
+    expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={model} />)).toContain(study)
+    expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} />)).toContain(study)
+  })
+
+  it('says when the order changed', () => {
+    const changed = "The order changed on Dec 1, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order."
+    const html = renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={changed} records={[tally()]} model={model} />)
+    expect(html).toContain(changed.replaceAll("'", '&#x27;'))
+  })
+
+  it('compares the top 3 and 5 as listed with the model on the same mornings', () => {
+    const comparisons = [
+      compare(3, 2, { settled: 6, hits: 4, dollars: 3, dollarsNet: -1.5 }, { settled: 6, hits: 2, dollars: -9, dollarsNet: -14 }),
+      compare(5, 2, { settled: 10, hits: 6 }, { settled: 10, hits: 5 }),
+    ]
+    const html = renderToStaticMarkup(<ChanceRecord comparisons={comparisons} changed={null} records={[tally()]} model={model} />)
+    expect(html).toContain('On the same 2 mornings ranked by the pre-market move')
+    expect(html).toContain('Top 3 as listed: 4 of 6 reached +5%')
+    expect(html).toContain('+US$3.00')
+    expect(html).toContain('Model&#x27;s top 3: 2 of 6 reached +5%')
+    expect(html).toContain('−US$14.00')
+    expect(html).toContain('Top 5 as listed: 6 of 10 reached +5%')
+    expect(html).toContain('Model&#x27;s top 5: 5 of 10 reached +5%')
+  })
+
+  it('says one morning in the singular, and when no morning ranked by the pre-market move has settled', () => {
+    const one = [compare(3, 1, {}, {})]
+    expect(renderToStaticMarkup(<ChanceRecord comparisons={one} changed={null} records={[tally()]} model={model} />)).toContain(
+      'On the same 1 morning ranked by the pre-market move',
+    )
+    const none = [compare(3, 0, { settled: 0, hits: 0 }, { settled: 0, hits: 0 })]
+    const html = renderToStaticMarkup(<ChanceRecord comparisons={none} changed={null} records={[tally()]} model={model} />)
+    expect(html).toContain('No settled morning ranked by the pre-market move yet.')
+    expect(html).not.toContain('as listed:')
   })
 })

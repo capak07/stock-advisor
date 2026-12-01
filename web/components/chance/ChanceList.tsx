@@ -1,7 +1,15 @@
 import Link from 'next/link'
 import { shortDay } from '@/lib/dates'
-import { LIKELY_HIGH_NOTE, reachedLikelyHigh, type ChancePick } from '@/lib/chance'
+import {
+  FALLBACK_LINE,
+  LIKELY_HIGH_NOTE,
+  modelRankLine,
+  rankedByPremarket,
+  reachedLikelyHigh,
+  type ChancePick,
+} from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
+import { premarketLine } from '@/lib/premarket'
 import { tickerHref } from '@/lib/ticker'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
@@ -24,8 +32,14 @@ function Result({ p }: { p: ChancePick }) {
   )
 }
 
+/** The picks a list shows: the top 10 of the day's 30. */
+const SHOWN = 10
+
 function Row({ p }: { p: ChancePick }) {
   const mid = reachedLikelyHigh(p)
+  const model = modelRankLine(p)
+  const premarket = premarketLine(p)
+  const premarketTone = p.premarketStatus === 'priced' && p.premarketMove !== null ? toneOf(p.premarketMove) : ''
   return (
     <tr data-testid="chance-pick">
       <td className="num">{p.rank}</td>
@@ -35,7 +49,14 @@ function Row({ p }: { p: ChancePick }) {
         </Link>
         {p.name && <div className="sub">{p.name}</div>}
       </td>
-      <td className="r num">{`${Math.round(p.chance * 100)}%`}</td>
+      <td className="r">
+        <span className="num">{`${Math.round(p.chance * 100)}%`}</span>
+        {model && (
+          <div className="sub" data-testid="chance-model-rank">
+            {model}
+          </div>
+        )}
+      </td>
       <td>
         <span className="num">{`Likely high ${fmtPct(p.highMidPct)}`}</span>
         {mid !== null && <div className="sub">{mid ? 'Reached the likely high' : 'Below the likely high'}</div>}
@@ -43,6 +64,11 @@ function Row({ p }: { p: ChancePick }) {
       <td className="r">
         <span className="num">{fmtPrice(p.prevClose, 'USD')}</span>
         {p.prevChange !== null && <div className={`sub num ${toneOf(p.prevChange)}`}>{fmtPct(p.prevChange * 100)}</div>}
+        {premarket && (
+          <div className={`sub num ${premarketTone}`} data-testid="chance-premarket">
+            {premarket}
+          </div>
+        )}
       </td>
       <td className="r">
         <Result p={p} />
@@ -52,19 +78,27 @@ function Row({ p }: { p: ChancePick }) {
 }
 
 /**
- * One morning's list: the picks by rank with the model's chance of reaching +5% above the open, its
- * likely high, the previous close and its move, and, once settled, what US$100 at the open did. With `note`,
- * the likely-high note follows the table (the page shows it once, under the newest list). Display only:
- * nothing is ordered.
+ * One morning's list: given the day's picks by rank (up to 30), the top 10 with the model's chance of reaching
+ * +5% above the open and its rank by chance ("Model #4 of 30"), its likely high, the previous close and its move,
+ * the pre-market move, and, once settled, what US$100 at the open did. A morning whose pre-market prices did not
+ * load (it has readings, fewer than 80% answered) says the list is in the model's order; rows from before the
+ * reading show no pre-market line, model rank or fallback line. With `note`, the likely-high note follows the
+ * table (the page shows it once, under the newest list). Display only: nothing is ordered.
  */
 export function ChanceList({ day, picks, note = false }: { day: string; picks: ChancePick[]; note?: boolean }) {
   const id = `chance-${day}-h`
+  const fallback = picks.some((p) => p.premarketStatus !== null) && !rankedByPremarket(picks)
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="chance-list">
       <div className="section-head" style={{ marginBottom: 4 }}>
         <h2 id={id}>{dayTitle(day)}</h2>
         <span className="label">US$100 at the open each</span>
       </div>
+      {fallback && (
+        <p className="sub" style={{ margin: '0 0 8px' }} data-testid="chance-fallback">
+          {FALLBACK_LINE}
+        </p>
+      )}
       <div className="dt-scroll">
         <table className="data-table dt-table" aria-labelledby={id}>
           <thead>
@@ -78,9 +112,11 @@ export function ChanceList({ day, picks, note = false }: { day: string; picks: C
             </tr>
           </thead>
           <tbody>
-            {picks.map((p) => (
-              <Row key={p.id} p={p} />
-            ))}
+            {picks
+              .filter((p) => p.rank <= SHOWN)
+              .map((p) => (
+                <Row key={p.id} p={p} />
+              ))}
           </tbody>
         </table>
       </div>

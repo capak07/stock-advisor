@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ChanceList } from './ChanceList'
-import { LIKELY_HIGH_NOTE, type ChancePick } from '@/lib/chance'
+import { FALLBACK_LINE, LIKELY_HIGH_NOTE, type ChancePick } from '@/lib/chance'
 
 /** A pick on 2026-12-01 opened at 2.00 with a likely high of +9.2% (2.184), still open. */
 const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
@@ -20,8 +20,32 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   close: null,
   status: 'open',
   resultPct: null,
+  modelRank: null,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
   ...over,
 })
+
+/** A morning of 30 made-up picks ranked by the pre-market move: rank r is the model's (31 - r)th; the first
+ * `answered` read priced (+12.3% at 8:25 AM on the first, less after), then no trades on rank 2, the rest failed. */
+const morning = (answered = 30): ChancePick[] =>
+  Array.from({ length: 30 }, (_, i) => {
+    const rank = i + 1
+    const status = i >= answered ? 'failed' : rank === 2 ? 'no_trades' : 'priced'
+    return pick({
+      id: 100 + rank,
+      rank,
+      modelRank: 31 - rank,
+      symbol: `ZQ${String.fromCharCode(64 + (rank % 26) + 1)}${rank}`,
+      name: null,
+      premarketStatus: status,
+      premarketPrice: status === 'priced' ? 1.5 : null,
+      premarketMove: status === 'priced' ? 0.123 - i / 100 : null,
+      premarketAt: status === 'priced' ? '2026-12-01T13:25:00Z' : null,
+    })
+  })
 
 const hit = pick({ id: 1, rank: 1, symbol: 'JAGX', status: 'hit', resultPct: 5, open: 2, high: 2.3, close: 2.05 })
 const miss = pick({ id: 2, rank: 2, symbol: 'SNDL', name: null, chance: 0.64, status: 'miss', resultPct: -10, open: 2, high: 2.08, close: 1.8 })
@@ -76,5 +100,36 @@ describe('ChanceList', () => {
     expect(page.split(note).length - 1).toBe(1)
     expect(page.indexOf(note)).toBeLessThan(page.indexOf('Monday, Nov 30'))
     expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={[open]} />)).not.toContain(note)
+  })
+
+  it('shows the top 10 of a 30-pick morning in rank order, each with its pre-market line and model rank', () => {
+    const picks = morning()
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} />)
+    expect(html.split('data-testid="chance-pick"').length - 1).toBe(10)
+    const at = picks.slice(0, 10).map((p) => html.indexOf(`>${p.symbol}<`))
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(html).not.toContain(`>${picks[10].symbol}<`)
+    expect(html).toContain('Pre-market +12.3% at 8:25 AM')
+    expect(html).toContain('No pre-market trades')
+    expect(html).toContain('Model #30 of 30')
+    expect(html).toContain('Model #21 of 30')
+    expect(html).not.toContain('Model #20 of 30')
+    expect(html).not.toContain(FALLBACK_LINE)
+  })
+
+  it('says the list fell back to the model when fewer than 80% of the morning answered', () => {
+    const fallback = morning(23).map((p) => ({ ...p, rank: p.modelRank ?? p.rank }))
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={fallback} />)
+    expect(html).toContain(FALLBACK_LINE)
+    expect(html).toContain('Pre-market price unavailable')
+    expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning(24)} />)).not.toContain(FALLBACK_LINE)
+  })
+
+  it('gives rows from before the pre-market reading no pre-market line, model rank or fallback line', () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-11-27" picks={[hit, miss, open]} />)
+    expect(html).not.toContain('Pre-market')
+    expect(html).not.toContain('Model #')
+    expect(html).not.toContain(FALLBACK_LINE)
   })
 })

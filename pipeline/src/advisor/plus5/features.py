@@ -83,8 +83,11 @@ def in_universe(s: Series) -> np.ndarray:
             & (s.close * s.volume >= MIN_DOLLAR_VOLUME))
 
 
-def spreads(s: Series) -> np.ndarray:
-    """cost.spread_pct(s, i) for every bar i: the median two-day spread of bars max(1, i-19) .. i-1, clamped."""
+def spreads(s: Series, floor: float = SPREAD_FLOOR) -> np.ndarray:
+    """cost.spread_pct(s, i) for every bar i: the median two-day spread of bars max(1, i-19) .. i-1, clamped.
+
+    `floor` is the lowest spread in percent: the app's 1% by default; the weekly top 5 passes its own 0.10%.
+    """
     h, lo = np.asarray(s.high, dtype=float), np.asarray(s.low, dtype=float)
     two_day = np.full(len(h), np.nan)  # two_day[j]: the spread of the pair (j-1, j)
     if len(h) >= 2:
@@ -94,4 +97,4 @@ def spreads(s: Series) -> np.ndarray:
             alpha = (np.sqrt(2 * beta) - np.sqrt(beta)) / _K - np.sqrt(gamma / _K)
             two_day[1:] = np.maximum(0.0, 2 * (np.exp(alpha) - 1) / (1 + np.exp(alpha))) * 100
     med = pd.Series(two_day).rolling(SPREAD_SESSIONS - 1, min_periods=1).median().shift(1).to_numpy()
-    return np.clip(np.where(np.isnan(med), SPREAD_FLOOR, med), SPREAD_FLOOR, CAP)
+    return np.clip(np.where(np.isnan(med), floor, med), floor, CAP)

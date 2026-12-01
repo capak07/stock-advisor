@@ -1330,6 +1330,70 @@ def test_plus5_listed_is_true_once_a_day_has_rows(db):
     assert repo.plus5_listed(db, date(2026, 12, 2)) is False
 
 
+def weekly5_pick(**over):
+    row = {
+        "week_of": date(2026, 12, 7), "rank": 1, "symbol": "AAA", "p_up": 0.3, "p_drop": 0.1,
+        "prev_close": 50.0, "spread_pct": 0.2,
+    }
+    row.update(over)
+    return row
+
+
+def weekly5_model(**over):
+    row = {
+        "data_to": date(2026, 11, 27), "settings": {"hold": 5}, "up_model": "up-1",
+        "drop_model": "drop-1", "backtest": {"hit_rate": 0.3},
+    }
+    row.update(over)
+    return row
+
+
+def test_weekly5_models_newest_first_and_pruned(db):
+    assert repo.latest_weekly5_model(db) is None
+    ids = [
+        repo.insert_weekly5_model(db, weekly5_model(up_model=f"up-{n}", settings={"hold": n})) for n in (1, 2, 3)
+    ]
+    assert ids == sorted(ids)
+    latest = repo.latest_weekly5_model(db)
+    assert (latest["id"], latest["up_model"], latest["drop_model"], latest["settings"], latest["backtest"],
+            latest["data_to"]) == (ids[2], "up-3", "drop-1", {"hold": 3}, {"hit_rate": 0.3}, date(2026, 11, 27))
+    assert repo.prune_weekly5_models(db, keep=2) == 1
+    left = [r["id"] for r in db.execute("select id from weekly5_models order by id").fetchall()]
+    assert left == ids[1:]
+
+
+def test_weekly5_picks_round_trip(db):
+    week, next_week = date(2026, 12, 7), date(2026, 12, 14)
+    assert repo.weekly5_listed(db, week) is False
+    assert repo.insert_weekly5_picks(db, [
+        weekly5_pick(rank=2, symbol="BBB", name="B Corp"), weekly5_pick(),
+    ]) == 2
+    assert repo.weekly5_listed(db, week) is True
+    assert repo.weekly5_listed(db, next_week) is False
+    first, second = repo.unsettled_weekly5_picks(db)
+    assert (first["symbol"], first["name"], first["status"]) == ("AAA", None, "open")
+    assert (second["symbol"], second["name"]) == ("BBB", "B Corp")
+    repo.update_weekly5_pick(
+        db, first["id"], entry=50.5, target=55.55, stop=47.98, last_day=date(2026, 12, 9), last_close=55.0,
+        exit_day=date(2026, 12, 9), exit_price=55.55, status="target", skip_reason=None, result_pct=9.6,
+    )
+    assert [p["symbol"] for p in repo.unsettled_weekly5_picks(db)] == ["BBB"]
+    row = db.execute("select * from weekly5_picks where id = %s", (first["id"],)).fetchone()
+    assert (float(row["entry"]), float(row["target"]), float(row["stop"]), row["last_day"], float(row["last_close"]),
+            row["exit_day"], float(row["exit_price"]), row["status"], row["skip_reason"], float(row["result_pct"])) == (
+        50.5, 55.55, 47.98, date(2026, 12, 9), 55.0, date(2026, 12, 9), 55.55, "target", None, 9.6,
+    )
+    assert repo.prune_weekly5_picks(db, before=next_week) == 2
+    assert db.execute("select count(*) as n from weekly5_picks").fetchone()["n"] == 0
+
+
+def test_weekly5_pick_columns_are_checked(db):
+    with pytest.raises(ValueError):
+        repo.insert_weekly5_picks(db, [{"bogus": 1}])
+    with pytest.raises(ValueError):
+        repo.update_weekly5_pick(db, 1, bogus=1)
+
+
 def test_holding_actions_round_trip_their_exit_plan(db):
     run_id = repo.create_run(db, RunKind.PRE_OPEN, DAY)
     plan = {"version": 1, "basis": "volatility", "horizon": 21, "sell_at": [{"price": 25.5, "chance": 0.33}]}

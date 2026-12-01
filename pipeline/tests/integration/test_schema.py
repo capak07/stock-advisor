@@ -806,6 +806,67 @@ def test_premarket_status_is_priced_no_trades_or_failed_on_both_tables(db):
             db.execute(f"update {table} set premarket_status = 'late'")
 
 
+WEEKLY5_MODEL = (
+    "insert into weekly5_models (data_to, settings, up_model, drop_model, backtest)"
+    " values ('2026-11-27', '{}', 'up weights', 'drop weights', '{}')"
+)
+WEEKLY5_PICK = (
+    "insert into weekly5_picks (week_of, rank, symbol, p_up, p_drop, prev_close, spread_pct)"
+    " values ('2026-12-07', 1, 'AAA', 0.3, 0.1, 50.0, 0.2)"
+)
+
+
+def test_weekly5_models_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(WEEKLY5_MODEL)
+        assert owned_db.execute("update weekly5_models set up_model = 'newer'").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert owned_db.execute("select count(*) as n from weekly5_models").fetchone()["n"] == 1
+        assert owned_db.execute("delete from weekly5_models").rowcount == 0
+        assert owned_db.execute("update weekly5_models set up_model = 'mine'").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(WEEKLY5_MODEL)
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from weekly5_models").fetchall() == []
+    assert owned_db.execute("select up_model from weekly5_models").fetchone()["up_model"] == "newer"
+
+
+def test_weekly5_picks_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(WEEKLY5_PICK)  # status defaults to 'open'
+        assert owned_db.execute("update weekly5_picks set status = 'target'").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert owned_db.execute("select count(*) as n from weekly5_picks").fetchone()["n"] == 1
+        assert owned_db.execute("delete from weekly5_picks").rowcount == 0
+        assert owned_db.execute("update weekly5_picks set status = 'stop'").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(WEEKLY5_PICK.replace("'AAA'", "'BBB'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from weekly5_picks").fetchall() == []
+    assert owned_db.execute("select status from weekly5_picks").fetchone()["status"] == "target"
+
+
+def test_weekly5_picks_keep_one_row_per_week_and_symbol_and_per_week_and_rank(db):
+    row = {"week_of": date(2026, 12, 7), "rank": 1, "symbol": "AAA", "p_up": 0.3, "p_drop": 0.1,
+           "prev_close": 50.0, "spread_pct": 0.2}
+    assert repo.insert_weekly5_picks(db, [row]) == 1
+    assert repo.insert_weekly5_picks(db, [row | {"rank": 2}]) == 0  # same week and symbol
+    assert repo.insert_weekly5_picks(db, [row | {"symbol": "BBB"}]) == 0  # same week and rank
+    assert repo.insert_weekly5_picks(db, [row | {"week_of": date(2026, 12, 14)}]) == 1  # another week
+
+
+def test_weekly5_picks_check_rank_chances_and_status(db):
+    base = {"week_of": date(2026, 12, 7), "rank": 1, "symbol": "AAA", "p_up": 0.3, "p_drop": 0.1,
+            "prev_close": 50.0, "spread_pct": 0.2}
+    for bad in ({"rank": 6}, {"rank": 0}, {"p_up": 1.2}, {"p_drop": -0.1}):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            repo.insert_weekly5_picks(db, [base | bad])
+    repo.insert_weekly5_picks(db, [base])
+    pick = repo.unsettled_weekly5_picks(db)[0]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.update_weekly5_pick(db, pick["id"], status="hit")
+
+
 def test_runners_max_loss_defaults_to_50(owned_db):
     assert float(owned_db.execute("select runners_max_loss_cad as v from settings").fetchone()["v"]) == 50
 

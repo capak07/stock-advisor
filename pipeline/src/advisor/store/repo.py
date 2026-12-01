@@ -1510,3 +1510,83 @@ def update_plus5_pick(conn: psycopg.Connection, id: int, **fields: Any) -> None:
 def prune_plus5_picks(conn: psycopg.Connection, before: date) -> int:
     """Delete picks from days before `before`. Returns how many went."""
     return conn.execute("delete from plus5_picks where day < %s", (before,)).rowcount
+
+
+def insert_weekly5_model(conn: psycopg.Connection, row: Mapping[str, Any]) -> int:
+    """Store a trained weekly top 5 model pair with its settings and backtest. Returns its id."""
+    r = conn.execute(
+        "insert into weekly5_models (data_to, settings, up_model, drop_model, backtest)"
+        " values (%s, %s, %s, %s, %s) returning id",
+        (row["data_to"], Jsonb(row["settings"]), row["up_model"], row["drop_model"], Jsonb(row["backtest"])),
+    ).fetchone()
+    return r["id"]
+
+
+def latest_weekly5_model(conn: psycopg.Connection) -> dict | None:
+    """The newest weekly top 5 model; None before one is trained."""
+    return conn.execute("select * from weekly5_models order by trained_at desc, id desc limit 1").fetchone()
+
+
+def prune_weekly5_models(conn: psycopg.Connection, keep: int) -> int:
+    """Keep the newest `keep` weekly top 5 models (by trained_at, then id); delete the rest. Returns how many went."""
+    return conn.execute(
+        "delete from weekly5_models where id not in ("
+        " select id from weekly5_models order by trained_at desc, id desc limit %s)",
+        (keep,),
+    ).rowcount
+
+
+def weekly5_listed(conn: psycopg.Connection, week_of: date) -> bool:
+    """True once the week starting `week_of` has stored picks."""
+    return conn.execute(
+        "select exists (select 1 from weekly5_picks where week_of = %s) as ok", (week_of,)
+    ).fetchone()["ok"]
+
+
+# Every column the pipeline may set when it stores a weekly pick; the SQL names come only from here.
+_WEEKLY5_PICK_COLUMNS = ("week_of", "rank", "symbol", "name", "p_up", "p_drop", "prev_close", "spread_pct")
+# The columns update_weekly5_pick may change; its SQL names come only from here.
+WEEKLY5_PICK_FIELDS = (
+    "entry", "target", "stop", "last_day", "last_close", "exit_day", "exit_price", "status", "skip_reason",
+    "result_pct",
+)
+
+
+def insert_weekly5_picks(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Store a week's picks; a pick whose week and symbol or week and rank is taken is ignored.
+
+    `name` may be left out (stored as null). Returns how many rows went in.
+    """
+    inserted = 0
+    for row in rows:
+        unknown = sorted(set(row) - set(_WEEKLY5_PICK_COLUMNS))
+        if unknown:
+            raise ValueError(f"unknown weekly5_picks columns: {', '.join(unknown)}")
+        cols = [c for c in _WEEKLY5_PICK_COLUMNS if c in row]
+        inserted += conn.execute(
+            f"insert into weekly5_picks ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))})"
+            " on conflict do nothing",
+            [row[c] for c in cols],
+        ).rowcount
+    return inserted
+
+
+def unsettled_weekly5_picks(conn: psycopg.Connection) -> list[dict]:
+    """Weekly picks still open, oldest week first, best rank first."""
+    return conn.execute("select * from weekly5_picks where status = 'open' order by week_of, rank").fetchall()
+
+
+def update_weekly5_pick(conn: psycopg.Connection, id: int, **fields: Any) -> None:
+    unknown = sorted(set(fields) - set(WEEKLY5_PICK_FIELDS))
+    if unknown:
+        raise ValueError(f"unknown weekly5_picks columns: {', '.join(unknown)}")
+    cols = [c for c in WEEKLY5_PICK_FIELDS if c in fields]
+    if not cols:
+        return
+    sets = ", ".join(f"{c} = %s" for c in cols)
+    conn.execute(f"update weekly5_picks set {sets} where id = %s", (*(fields[c] for c in cols), id))
+
+
+def prune_weekly5_picks(conn: psycopg.Connection, before: date) -> int:
+    """Delete picks from weeks before `before`. Returns how many went."""
+    return conn.execute("delete from weekly5_picks where week_of < %s", (before,)).rowcount

@@ -95,7 +95,9 @@ pre-market facts, and keeps a live record that keeps testing the idea.
 - After the day's ignitions are found and before they are stored, fetch pre-market prices for those symbols and
   store, with each new signal, the pre-market status, price, move and time. Fading = `priced` with a move below 0.
   `no_trades` shows "No pre-market trades"; `failed` shows "Pre-market price unavailable"; neither is fading.
-- Tracking, warnings and the plan are unchanged. The fields are written once, when the signal is stored.
+- Tracking, warnings and the plan are unchanged. The fields are written once: when the signal is stored on a US
+  session morning, or, for a signal stored on a morning with no US session (only the TSX open), on the next US
+  session morning, its entry morning (final review, 2026-12-01). An existing reading is never overwritten.
 
 ### Database (migration 0023)
 

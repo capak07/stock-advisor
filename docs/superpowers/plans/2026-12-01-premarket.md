@@ -17,7 +17,7 @@
 - Pre-market price: the close of the last 5-minute bar that starts before 9:30 ET and is complete (start + 5 min <= now). Move = price / previous close - 1, the previous close from the same Yahoo answer's meta (`previousClose`, else `chartPreviousClose`). Stored as a fraction (0.123 is +12.3%).
 - Yahoo only through `YahooClient` (its hosts, retries and pause); spark `range=1d&interval=5m&includePrePost=true`, `SPARK_MAX` symbols a request.
 - +5% pool: `CHECKED = 40` (split check), `POOL = 30` (the first 30 by chance after dropping split stocks), `model_rank` 1-30 within the pool. Order: move highest first, `no_trades` and `failed` count as 0, ties by `model_rank`. Fallback when fewer than 80% of the pool are `priced` or `no_trades`, or when no fetcher is given: `rank = model_rank`; with a fetcher, the summary names `premarket_error`.
-- Runners: fading = `priced` and move < 0. Fields written once, when the signal is stored.
+- Runners: fading = `priced` and move < 0. Fields written once: when the signal is stored on a US session morning, else on its entry morning (amended after the final review); never overwritten.
 - Web copy (exact):
   - CHANCE_LINE: `The model's top 30 by chance, ranked by how far each traded above or below yesterday's close before the open (about 8:25 ET). Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered.`
   - STUDY_LINE: `Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%).`

@@ -14,6 +14,7 @@ Yahoo left it out), and the stage decides what a morning with many failures mean
 
 import json
 import logging
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -39,9 +40,10 @@ class Quote:
     @property
     def move(self) -> float | None:
         """The price over the previous close, minus one (0.123 is +12.3%); None unless priced."""
-        if self.status != "priced" or self.price is None or not self.prev_close or self.prev_close <= 0:
+        close = self.prev_close
+        if self.status != "priced" or self.price is None or close is None or not math.isfinite(close) or close <= 0:
             return None
-        return self.price / self.prev_close - 1
+        return self.price / close - 1
 
 
 FAILED = Quote("failed")

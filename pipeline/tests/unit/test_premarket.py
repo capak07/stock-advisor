@@ -219,3 +219,9 @@ def test_quotes_for_measures_each_move_from_the_close_it_is_given():
     assert got[0].prev_close == 1.43 and got[0].move == pytest.approx(1.18 / 1.43 - 1)
     assert (got[1].status, got[1].price, got[1].prev_close, got[1].move) == ("priced", 2.0, None, None)  # no close
     assert got[2].status == "no_trades" and got[2].move is None
+
+
+def test_a_close_that_is_not_a_number_gives_no_move():
+    at = _at(8, 20)
+    got, _ = quotes_for(lambda symbols: {"X": Quote("priced", 1.2, None, at)}, ["X"], {"X": float("nan")})
+    assert got[0].price == 1.2 and got[0].move is None

@@ -321,8 +321,10 @@ AT = datetime(2026, 12, 1, 8, 25, tzinfo=ET)
 
 
 def premarket_of(moves: dict[str, float | str], asked: list | None = None):
-    """A fetcher: each symbol in `moves` priced at that move from a $2.00 close, or the status given
-    ('no_trades', 'failed'); a symbol not in `moves` is priced flat; a symbol named 'missing' is left out."""
+    """A fetcher for `ten_by_gain` stocks: each symbol in `moves` priced at that move from its own D close
+    (S{k}: $2.00 x (1 + k/100)), or the status given ('no_trades', 'failed'); a symbol not in `moves` is priced
+    flat; a symbol named 'missing' is left out. Each answer carries $2.00 as Yahoo's previous close: the close
+    before D, as Yahoo answers before the open (owner report 2026-12-02), which the stage must not measure from."""
 
     def fetch(symbols):
         if asked is not None:
@@ -332,12 +334,13 @@ def premarket_of(moves: dict[str, float | str], asked: list | None = None):
             got = moves.get(s, 0.0)
             if got == "missing":
                 continue
+            d_close = 2.0 * (1 + int(s[1:]) / 100)
             if got == "no_trades":
                 out[s] = Quote("no_trades", prev_close=2.0)
             elif got == "failed":
                 out[s] = Quote("failed")
             else:
-                out[s] = Quote("priced", 2.0 * (1 + got), 2.0, AT)
+                out[s] = Quote("priced", d_close * (1 + got), 2.0, AT)
         return out
 
     return fetch
@@ -361,7 +364,7 @@ def test_the_pool_is_ranked_by_the_premarket_move_and_all_thirty_are_stored(db):
     by = {r["symbol"]: r for r in rows}
     up = by["S05"]
     assert (up["premarket_status"], float(up["premarket_price"]), up["premarket_at"]) == (
-        "priced", pytest.approx(2.4), AT)
+        "priced", pytest.approx(2.1 * 1.2), AT)  # S05's D close is $2.10
     assert float(up["premarket_move"]) == pytest.approx(0.20)
     assert (by["S03"]["premarket_status"], by["S03"]["premarket_price"], by["S03"]["premarket_move"]) == (
         "no_trades", None, None)

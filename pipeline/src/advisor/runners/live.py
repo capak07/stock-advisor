@@ -96,15 +96,18 @@ def _add_warnings(
     return error
 
 
-def _add_premarket(rows: list[dict], premarket: Premarket | None) -> dict[str, int] | None:
+def _add_premarket(
+    rows: list[dict], premarket: Premarket | None, closes: Mapping[str, float]
+) -> dict[str, int] | None:
     """Each row's pre-market status, price, move and time, and the counts by status; None when nothing was asked.
 
-    One fetch for all the rows (`quotes_for`: a fetcher that raises, a symbol it leaves out or answers with
-    anything but a Quote, is failed), so nothing here raises into the stage.
+    The move is measured from the symbol's signal-day close in `closes` (from this run's bars), never from
+    Yahoo's own previous close. One fetch for all the rows (`quotes_for`: a fetcher that raises, a symbol it
+    leaves out or answers with anything but a Quote, is failed), so nothing here raises into the stage.
     """
     if premarket is None or not rows:
         return None
-    quotes, _ = quotes_for(premarket, [row["symbol"] for row in rows])
+    quotes, _ = quotes_for(premarket, [row["symbol"] for row in rows], closes)
     for row, q in zip(rows, quotes, strict=True):
         row.update(premarket_status=q.status, premarket_price=q.price, premarket_move=q.move, premarket_at=q.at)
     return {status: sum(q.status == status for q in quotes) for status in ("priced", "no_trades", "failed")}
@@ -192,7 +195,8 @@ def runners_stage(
     tally = None
     if premarket is not None and market_close_et(today) is not None:  # no US session: no pre-market to read
         unread = [dict(row) for row in repo.runner_signals_without_premarket(conn, d)]
-        tally = _add_premarket([*(row for row in found if row["symbol"] not in stored), *unread], premarket)
+        closes = {symbol: float(s.close[-1]) for symbol, s in series.items() if s.days[-1] == d}  # D's close
+        tally = _add_premarket([*(row for row in found if row["symbol"] not in stored), *unread], premarket, closes)
     counts: dict[str, int | str | dict[str, int]] = {
         "signals": 0, "split_suspect": suspect, "entered": 0, "closed": 0, "open": 0, "unchecked": 0,
         "split_wait": 0,

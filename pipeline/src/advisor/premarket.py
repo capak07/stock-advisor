@@ -2,8 +2,10 @@
 
 The pre-open run (about 8:15 ET) asks Yahoo's spark endpoint for the day's 5-minute closes with
 the pre/post-market bars. A stock's pre-market price is the close of the last bar that starts
-before 9:30 ET and is complete at the fetch time; its move is that price over the previous
-regular close from the same answer, minus one (both on Yahoo's unadjusted scale).
+before 9:30 ET and is complete at the fetch time; its move is that price over the previous session's
+close, minus one. The caller gives that close from its own daily bars (`quotes_for`): before the open,
+Yahoo's own previousClose in the same answer is the close two sessions back (owner report 2026-12-02:
+AMBR read +83.6% against it, -17.5% against the day before's close), so it is never read.
 
 Both lists are display-only, so the fetcher never raises into a stage: every symbol asked ends
 `priced`, `no_trades` (Yahoo answered, with no pre-market bar) or `failed` (its batch errored or
@@ -12,8 +14,8 @@ Yahoo left it out), and the stage decides what a morning with many failures mean
 
 import json
 import logging
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -31,7 +33,7 @@ BAR = timedelta(minutes=BAR_MIN)
 class Quote:
     status: Literal["priced", "no_trades", "failed"]
     price: float | None = None
-    prev_close: float | None = None
+    prev_close: float | None = None  # the previous session's close, from the caller's daily bars (`quotes_for`)
     at: datetime | None = None  # ET, the end of the priced bar: the price is the last trade by then
 
     @property
@@ -74,15 +76,23 @@ def yahoo_premarket(client: YahooClient, now: Callable[[], datetime]) -> Premark
     return fetch
 
 
-def quotes_for(premarket: Premarket, symbols: Sequence[str]) -> tuple[list[Quote], str | None]:
+def quotes_for(
+    premarket: Premarket, symbols: Sequence[str], closes: Mapping[str, float]
+) -> tuple[list[Quote], str | None]:
     """One Quote per symbol, in order, from one call to `premarket`, and the call's error; never raises.
 
-    A symbol the fetcher left out, or answered with anything but a Quote, is FAILED; a fetcher that raises
-    fails every symbol and its error (type and message, cut to 200 characters) is returned.
+    Each answered Quote's previous close is the symbol's close in `closes` (the previous session's, from the
+    caller's daily bars), so its move is measured from it; a symbol missing from `closes` keeps its price and
+    has no move. A symbol the fetcher left out, or answered with anything but a Quote, is FAILED; a fetcher that
+    raises fails every symbol and its error (type and message, cut to 200 characters) is returned.
     """
     try:
         got = premarket(list(symbols))
-        return [q if isinstance(q := got.get(s), Quote) else FAILED for s in symbols], None
+        return [
+            replace(q, prev_close=closes.get(s)) if isinstance(q := got.get(s), Quote) and q.status != "failed"
+            else FAILED
+            for s in symbols
+        ], None
     except Exception as exc:  # noqa: BLE001 - display only: a failed fetch must not reach the stage
         return [FAILED] * len(symbols), f"{type(exc).__name__}: {exc}"[:200]
 
@@ -114,9 +124,6 @@ def _quote_or_failed(sym: str, resp: dict[str, Any], cutoff: datetime) -> Quote:
 
 
 def _quote(resp: dict[str, Any], cutoff: datetime) -> Quote:
-    meta = resp.get("meta") or {}
-    prev = meta.get("previousClose") or meta.get("chartPreviousClose")
-    prev_close = float(prev) if prev else None
     stamps = resp.get("timestamp") or []
     closes = ((resp.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
     if len(closes) > len(stamps):
@@ -131,5 +138,5 @@ def _quote(resp: dict[str, Any], cutoff: datetime) -> Quote:
         if last is None or start > last[0]:
             last = (start, float(close))
     if last is None:
-        return Quote("no_trades", prev_close=prev_close)
-    return Quote("priced", last[1], prev_close, last[0] + BAR)
+        return Quote("no_trades")
+    return Quote("priced", last[1], None, last[0] + BAR)

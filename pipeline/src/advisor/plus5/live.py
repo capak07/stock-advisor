@@ -128,7 +128,8 @@ def _ordered(pool: list[dict], premarket: Premarket | None) -> tuple[list[dict],
     rows = [{**row, "model_rank": k} for k, row in enumerate(pool, start=1)]
     if premarket is None or not rows:
         return [{**row, "rank": row["model_rank"]} for row in rows], {}
-    quotes, error = quotes_for(premarket, [row["symbol"] for row in rows])
+    closes = {row["symbol"]: row["prev_close"] for row in rows}  # D's close, from this run's bars
+    quotes, error = quotes_for(premarket, [row["symbol"] for row in rows], closes)
     tally = {status: sum(q.status == status for q in quotes) for status in ("priced", "no_trades", "failed")}
     answered = tally["priced"] + tally["no_trades"]
     if error is None and answered < MIN_ANSWERED * len(rows):

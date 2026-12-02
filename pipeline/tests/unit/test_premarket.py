@@ -63,14 +63,14 @@ def test_last_complete_premarket_bar_priced():
     bars = [(4, 0, 9.5), (8, 5, 10.0), (8, 10, 11.0), (8, 15, 12.0), (8, 16, 40, 12.5)]
     got = _fetch(Yahoo({"ABC": _item("ABC", bars)}), _at(8, 17))(["ABC"])
     # 8:15 is still forming at 8:17 and 8:16:40 is the live tick: the 8:10 bar is the last complete one
-    assert got == {"ABC": Quote("priced", 11.0, 10.0, _at(8, 15))}
-    assert got["ABC"].move == pytest.approx(0.10)
+    assert got == {"ABC": Quote("priced", 11.0, None, _at(8, 15))}
+    assert got["ABC"].move is None  # the move is the caller's, from its own previous close (quotes_for)
 
 
 def test_regular_session_bars_ignored():
     bars = [(9, 20, 11.0), (9, 25, 11.5), (9, 30, 13.0), (9, 35, 14.0)]
     got = _fetch(Yahoo({"ABC": _item("ABC", bars)}), _at(9, 42))(["ABC"])
-    assert got["ABC"] == Quote("priced", 11.5, 10.0, _at(9, 30))
+    assert got["ABC"] == Quote("priced", 11.5, None, _at(9, 30))
 
 
 def test_a_bar_complete_exactly_at_the_fetch_counts():
@@ -93,7 +93,7 @@ def test_no_premarket_bars_is_no_trades():
     got = _fetch(Yahoo(items), _at(8, 17))(list(items))
     assert {s: q.status for s, q in got.items()} == dict.fromkeys(items, "no_trades")
     assert all(q.price is None and q.at is None and q.move is None for q in got.values())
-    assert got["EMPTY"].prev_close == 10.0
+    assert got["EMPTY"].prev_close is None  # the caller supplies the previous close
 
 
 def test_symbol_missing_from_the_answer_failed():
@@ -138,23 +138,17 @@ def test_45_symbols_take_3_requests():
     assert all(q.status == "priced" for q in got.values()) and len(got) == 45
 
 
-def test_move_from_previous_close_else_chart_previous_close():
-    items = {
-        "BOTH": _item("BOTH", [(8, 5, 11.0)], prev=10.0, chart_prev=8.0),
-        "CHART": _item("CHART", [(8, 5, 11.0)], prev=None, chart_prev=8.0),
-        "NONE": _item("NONE", [(8, 5, 11.0)], prev=None, chart_prev=None),
-        "ZERO": _item("ZERO", [(8, 5, 11.0)], prev=0, chart_prev=0),
-    }
-    got = _fetch(Yahoo(items), _at(8, 17))(list(items))
-    assert got["BOTH"].prev_close == 10.0 and got["BOTH"].move == pytest.approx(0.10)
-    assert got["CHART"].prev_close == 8.0 and got["CHART"].move == pytest.approx(0.375)
-    assert got["NONE"].status == "priced" and got["NONE"].move is None
-    assert got["ZERO"].status == "priced" and got["ZERO"].move is None
+def test_the_fetcher_leaves_the_previous_close_to_the_caller():
+    """Before the open Yahoo's previousClose is the close two sessions back (owner report 2026-12-02: AMBR's read
+    $0.643, not the day before's $1.43), so the fetcher reads no previous close and gives no move."""
+    items = {"AMBR": _item("AMBR", [(8, 15, 1.18)], prev=0.643, chart_prev=0.643)}
+    got = _fetch(Yahoo(items), _at(8, 22))(["AMBR"])["AMBR"]
+    assert (got.status, got.price, got.prev_close, got.move) == ("priced", 1.18, None, None)
 
 
 def test_falling_price_gives_a_negative_move():
-    got = _fetch(Yahoo({"ABC": _item("ABC", [(8, 5, 9.0)])}), _at(8, 17))(["ABC"])
-    assert got["ABC"].move == pytest.approx(-0.10)
+    fetch = _fetch(Yahoo({"ABC": _item("ABC", [(8, 5, 9.0)])}), _at(8, 17))
+    assert quotes_for(fetch, ["ABC"], {"ABC": 10.0})[0][0].move == pytest.approx(-0.10)
 
 
 def test_share_class_asked_in_yahoo_form_keyed_as_given():
@@ -195,14 +189,14 @@ def test_one_odd_symbol_fails_alone_and_is_logged(caplog):
     yahoo = Yahoo({"ABC": _item("ABC", [(8, 5, 11.0)]), "ODD": odd})
     with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
         got = _fetch(yahoo, _at(8, 17))(["ABC", "ODD"])
-    assert got == {"ABC": Quote("priced", 11.0, 10.0, _at(8, 10)), "ODD": FAILED}
+    assert got == {"ABC": Quote("priced", 11.0, None, _at(8, 10)), "ODD": FAILED}
     [rec] = caplog.records
     assert rec.levelno == logging.WARNING and "ODD" in rec.getMessage() and rec.exc_info is not None
 
 
 def test_quotes_for_keeps_the_order_and_coerces_anything_but_a_quote_to_failed():
     priced = Quote("priced", 1.2, 1.0, _at(8, 20))
-    got = quotes_for(lambda symbols: {"A": priced, "B": None, "C": "oops"}, ["A", "B", "C", "D"])
+    got = quotes_for(lambda symbols: {"A": priced, "B": None, "C": "oops"}, ["A", "B", "C", "D"], {"A": 1.0})
     assert got == ([priced, FAILED, FAILED, FAILED], None)  # D left out
 
 
@@ -210,5 +204,18 @@ def test_quotes_for_a_raising_fetcher_fails_every_symbol_with_its_error():
     def boom(symbols):
         raise RuntimeError("Yahoo fell over")
 
-    assert quotes_for(boom, ["A", "B"]) == ([FAILED, FAILED], "RuntimeError: Yahoo fell over")
-    assert quotes_for(lambda symbols: ["not", "a", "dict"], ["A"])[0] == [FAILED]
+    assert quotes_for(boom, ["A", "B"], {}) == ([FAILED, FAILED], "RuntimeError: Yahoo fell over")
+    assert quotes_for(lambda symbols: ["not", "a", "dict"], ["A"], {})[0] == [FAILED]
+
+
+def test_quotes_for_measures_each_move_from_the_close_it_is_given():
+    """Owner report 2026-12-02: AMBR read +83.6% before the open, against Yahoo's close two sessions back ($0.643);
+    against the day before's close ($1.43) it was -17.5%."""
+    at = _at(8, 20)
+    yahoo_like = {"AMBR": Quote("priced", 1.18, 0.643, at), "NOCLOSE": Quote("priced", 2.0, 1.0, at),
+                  "QUIET": Quote("no_trades", prev_close=0.5)}
+    got, error = quotes_for(lambda symbols: yahoo_like, ["AMBR", "NOCLOSE", "QUIET"], {"AMBR": 1.43, "QUIET": 1.0})
+    assert error is None
+    assert got[0].prev_close == 1.43 and got[0].move == pytest.approx(1.18 / 1.43 - 1)
+    assert (got[1].status, got[1].price, got[1].prev_close, got[1].move) == ("priced", 2.0, None, None)  # no close
+    assert got[2].status == "no_trades" and got[2].move is None

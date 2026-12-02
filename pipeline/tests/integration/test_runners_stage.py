@@ -243,9 +243,11 @@ def premarket_four(asked=None):
         if asked is not None:
             asked.append(list(symbols))
         return {
-            "AKAN": Quote("priced", 1.19, 1.36, AT),  # below the close: fading
-            "UP": Quote("priced", 1.63, 1.36, AT),
-            "QUIET": Quote("no_trades", prev_close=1.36),
+            # Yahoo's previous close before the open is the close before D ($0.672), not D's $1.36 (owner
+            # report 2026-12-02): the move must come from D's close, so AKAN is below it (fading).
+            "AKAN": Quote("priced", 1.19, 0.672, AT),
+            "UP": Quote("priced", 1.63, 0.672, AT),
+            "QUIET": Quote("no_trades", prev_close=0.672),
             "DOWN": Quote("failed"),
         }
 
@@ -327,8 +329,9 @@ def signals_before_thanksgiving():
 def premarket_friday(asked):
     def fetch(symbols):
         asked.append(list(symbols))
-        return {"AKAN": Quote("priced", 1.19, 1.36, FRIDAY_AT), "UP": Quote("priced", 1.63, 1.36, FRIDAY_AT),
-                "QUIET": Quote("no_trades", prev_close=1.36)}  # DOWN left out: failed
+        return {"AKAN": Quote("priced", 1.19, 0.672, FRIDAY_AT), "UP": Quote("priced", 1.63, 0.672, FRIDAY_AT),
+                "QUIET": Quote("no_trades", prev_close=0.672)}  # DOWN left out: failed; $0.672 is Yahoo's close
+                # before D, which the stage must not measure from
 
     return fetch
 

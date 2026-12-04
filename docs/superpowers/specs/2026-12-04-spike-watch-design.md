@@ -1,6 +1,6 @@
 # Spike watch: the nightly list on its own page — design
 
-**Status:** draft for the owner's approval, 2026-12-04.
+**Status:** approved by the owner 2026-12-04 ("approved, write the build plan").
 
 ## Why
 

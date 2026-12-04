@@ -1,0 +1,160 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+
+from advisor.spikes.floats import (
+    PARTIAL_BELOW,
+    REFUSALS,
+    SAVED_DAYS,
+    FloatReading,
+    coverage,
+    reading_of,
+    resolve,
+    yahoo_floats,
+)
+
+TODAY = date(2026, 12, 4)
+
+
+def _today() -> date:
+    return TODAY
+
+
+def _no_sleep(_: float) -> None:
+    return None
+
+
+def test_constants():
+    assert (SAVED_DAYS, REFUSALS, PARTIAL_BELOW) == (30, 10, 0.80)
+
+
+def test_yahoo_floats_keeps_answers_and_skips_refusals():
+    def info(symbol: str):
+        if symbol == "FNUC":
+            return {"floatShares": 495741, "sharesOutstanding": 2408778}
+        if symbol == "X":
+            return {}
+        raise RuntimeError("Invalid Crumb")
+
+    lookup = yahoo_floats(info=info, today=_today, sleep=_no_sleep)
+    got = lookup(["FNUC", "X", "Y"])
+
+    assert list(got) == ["FNUC"]
+    assert got["FNUC"] == FloatReading(
+        float_shares=495741.0, shares_out=2408778.0, market_cap=None, short_pct=None, read_on=TODAY
+    )
+    assert got["FNUC"].read_on == _today()
+
+
+def test_yahoo_floats_reads_market_cap_and_short_pct():
+    def info(_: str):
+        return {"floatShares": 1e6, "sharesOutstanding": 2e6, "marketCap": 5e6, "shortPercentOfFloat": 0.12}
+
+    got = yahoo_floats(info=info, today=_today, sleep=_no_sleep)(["ABC"])
+
+    assert got["ABC"] == FloatReading(1e6, 2e6, 5e6, 0.12, TODAY)
+
+
+def test_yahoo_floats_keeps_shares_out_without_a_float():
+    got = yahoo_floats(info=lambda _: {"sharesOutstanding": 2e6}, today=_today, sleep=_no_sleep)(["ABC"])
+
+    assert got["ABC"].float_shares is None
+    assert got["ABC"].shares_out == 2e6
+
+
+def test_yahoo_floats_stops_after_ten_refusals_in_a_row(caplog):
+    calls: list[str] = []
+
+    def refuse(symbol: str):
+        calls.append(symbol)
+        return {}
+
+    symbols = [f"S{i}" for i in range(12)]
+    with caplog.at_level("WARNING"):
+        got = yahoo_floats(info=refuse, today=_today, sleep=_no_sleep)(symbols)
+
+    assert got == {}
+    assert len(calls) == 10
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+    calls.clear()
+
+    def ninth_answers(symbol: str):
+        calls.append(symbol)
+        if len(calls) == 9:
+            return {"floatShares": 1e6}
+        raise RuntimeError("Invalid Crumb")
+
+    symbols = [f"S{i}" for i in range(25)]
+    got = yahoo_floats(info=ninth_answers, today=_today, sleep=_no_sleep)(symbols)
+
+    assert list(got) == ["S8"]
+    assert len(calls) == 19  # 8 refusals, the answer, then 10 refusals in a row
+
+
+def test_yahoo_floats_pauses_between_reads():
+    pauses: list[float] = []
+    yahoo_floats(info=lambda _: {"floatShares": 1.0}, today=_today, pause=0.5, sleep=pauses.append)(["A", "B", "C"])
+
+    assert pauses == [0.5, 0.5]
+
+
+def _reading(read_on: date, float_shares: float | None = 1e6) -> FloatReading:
+    return FloatReading(float_shares=float_shares, shares_out=2e6, market_cap=None, short_pct=None, read_on=read_on)
+
+
+def test_resolve_prefers_yahoo_then_a_saved_reading():
+    fresh = _reading(TODAY)
+    old30 = _reading(TODAY - timedelta(days=30))
+    old31 = _reading(TODAY - timedelta(days=31))
+
+    assert resolve("A", {"A": fresh}, {"A": old30}, None, TODAY) == (fresh, "yahoo")
+    assert resolve("A", {}, {"A": old30}, None, TODAY) == (old30, "saved")
+    assert resolve("A", {}, {"A": old31}, None, TODAY) == (None, "unknown")
+    assert resolve("A", {}, {"A": old30}, old30.read_on, TODAY) == (None, "unknown")
+    assert resolve("A", {}, {"A": old30}, old30.read_on + timedelta(days=5), TODAY) == (None, "unknown")
+    assert resolve("A", {}, {}, None, TODAY) == (None, "unknown")
+
+    no_float = _reading(TODAY, float_shares=None)
+    assert resolve("A", {"A": no_float}, {"A": old30}, None, TODAY) == (no_float, "none")
+
+
+def test_resolve_keeps_a_saved_reading_after_a_split_and_marks_one_without_a_float():
+    saved = _reading(TODAY - timedelta(days=3))
+    assert resolve("A", {}, {"A": saved}, saved.read_on - timedelta(days=1), TODAY) == (saved, "saved")
+
+    saved_no_float = _reading(TODAY - timedelta(days=3), float_shares=None)
+    assert resolve("A", {}, {"A": saved_no_float}, None, TODAY) == (saved_no_float, "none")
+
+
+def test_coverage_counts_yahoo_and_saved():
+    assert coverage(["yahoo", "saved", "none", "unknown"]) == 0.5
+    assert coverage([]) == 1.0
+
+
+def test_reading_of_converts_decimals_and_keeps_nulls():
+    row = {
+        "symbol": "FNUC",
+        "float_shares": Decimal("495741"),
+        "shares_out": Decimal("2408778"),
+        "market_cap": None,
+        "short_pct": Decimal("0.125"),
+        "read_on": date(2026, 12, 1),
+    }
+
+    got = reading_of(row)
+
+    assert got == FloatReading(495741.0, 2408778.0, None, 0.125, date(2026, 12, 1))
+    assert isinstance(got.float_shares, float)
+
+
+@pytest.mark.parametrize("value", ["Infinity", "n/a", float("nan")])
+def test_yahoo_floats_ignores_values_that_are_not_numbers(value):
+    got = yahoo_floats(
+        info=lambda _: {"floatShares": 1e6, "sharesOutstanding": 2e6, "marketCap": value},
+        today=_today,
+        sleep=_no_sleep,
+    )(["A"])
+
+    assert got["A"].market_cap is None

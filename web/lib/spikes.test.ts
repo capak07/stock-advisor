@@ -1,0 +1,316 @@
+import { describe, expect, it } from 'vitest'
+import {
+  EMPTY_DAY_LINE,
+  EMPTY_LINE,
+  NOTES,
+  ORDER_NOTE,
+  PARTIAL_LINE,
+  RESEARCH_LINE,
+  SPIKES_LINE,
+  coverageLine,
+  listMark,
+  missesLine,
+  orderRows,
+  partialMornings,
+  reasonsLine,
+  spikesNotice,
+  tallyOf,
+  type SpikeDay,
+  type SpikeRow,
+} from './spikes'
+
+/** A listed stock on Dec 4 (J = Dec 3), List A only, no float, nothing settled; made-up symbols. */
+const row = (over: Partial<SpikeRow> = {}): SpikeRow => ({
+  id: 1,
+  day: '2026-12-04',
+  jDay: '2026-12-03',
+  symbol: 'ZZAA',
+  name: 'Zeta Alpha Corp',
+  onA: true,
+  onF: false,
+  jClose: 2.0,
+  jChange: 0.25,
+  run5Change: 0.4,
+  volumeX: 3.2,
+  dollarVolume: 1_500_000,
+  up20: true,
+  prior100: false,
+  run5: false,
+  volx10: false,
+  splitDay: '2026-11-12',
+  splitRatio: 0.1,
+  sessionsSinceSplit: 15,
+  floatShares: null,
+  floatSource: 'unknown',
+  floatValue: null,
+  shortPct: null,
+  premarketStatus: null,
+  premarketPrice: null,
+  premarketMove: null,
+  premarketAt: null,
+  dOpen: null,
+  dHigh: null,
+  dLow: null,
+  dClose: null,
+  dDollar: null,
+  highChange: null,
+  closeChange: null,
+  doubled: null,
+  up50: null,
+  status: 'open',
+  ...over,
+})
+
+const day = (over: Partial<SpikeDay> = {}): SpikeDay => ({
+  day: '2026-12-04',
+  jDay: '2026-12-03',
+  priced: 5000,
+  heat: 137,
+  onA: 20,
+  onF: 30,
+  listed: 48,
+  droppedSplit: 0,
+  floatYahoo: 0,
+  floatSaved: 126,
+  floatNone: 3,
+  floatUnknown: 8,
+  floatPartial: false,
+  settledAt: '2026-12-05T13:20:00Z',
+  pricedD: 4900,
+  up50Count: 12,
+  doubled: [],
+  ...over,
+})
+
+const settled = (over: Partial<SpikeRow>): SpikeRow =>
+  row({ status: 'settled', doubled: false, up50: false, closeChange: 0, ...over })
+
+describe('copy', () => {
+  it('is the fixed page copy', () => {
+    expect(SPIKES_LINE).toBe(
+      'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday. About 1 in 30 doubles the next day, and the typical one falls. A watch list, not picks: nothing is ordered.',
+    )
+    expect(RESEARCH_LINE).toBe('In the research, about 2 to 3 in 100 of these doubled the next day, and the typical one fell about 3%.')
+    expect(ORDER_NOTE).toBe('Order: stocks on both lists first, then the smallest float. Not a ranking: no order within the list has been tested.')
+    expect(PARTIAL_LINE).toBe('Too few floats this morning: List F is partial and left out of its record.')
+    expect(EMPTY_DAY_LINE).toBe('No stock matched either list this morning.')
+    expect(EMPTY_LINE).toBe('The first list appears before the next US open.')
+    expect(NOTES).toEqual([
+      "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in; each row says where its float came from.",
+      'New listings join after 25 sessions of history.',
+      'Prices are daily bars adjusted for splits; results are settled the next morning.',
+      'The research had no delisted stocks, which flatters it.',
+      'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
+    ])
+  })
+})
+
+describe('orderRows', () => {
+  it('puts both-lists rows first, then the smallest float value, rows without a float last, ties by symbol', () => {
+    const rows = [
+      row({ symbol: 'ZNOF', onA: true, onF: false, floatValue: null }),
+      row({ symbol: 'ZBIG', onA: false, onF: true, floatValue: 1_800_000 }),
+      row({ symbol: 'ZBTH', onA: true, onF: true, floatValue: 900_000 }),
+      row({ symbol: 'ZSML', onA: false, onF: true, floatValue: 300_000 }),
+      row({ symbol: 'ZABT', onA: true, onF: true, floatValue: 900_000 }),
+      row({ symbol: 'ZANF', onA: true, onF: false, floatValue: null }),
+      row({ symbol: 'ZTIE', onA: true, onF: false, floatValue: 300_000 }),
+    ]
+    expect(orderRows(rows).map((r) => r.symbol)).toEqual(['ZABT', 'ZBTH', 'ZSML', 'ZTIE', 'ZBIG', 'ZANF', 'ZNOF'])
+  })
+
+  it('leaves the given array alone', () => {
+    const rows = [row({ symbol: 'ZB' }), row({ symbol: 'ZA' })]
+    orderRows(rows)
+    expect(rows.map((r) => r.symbol)).toEqual(['ZB', 'ZA'])
+  })
+})
+
+describe('listMark', () => {
+  it('names the list', () => {
+    expect(listMark(row({ onA: true, onF: true }))).toBe('Both lists')
+    expect(listMark(row({ onA: true, onF: false }))).toBe('List A')
+    expect(listMark(row({ onA: false, onF: true }))).toBe('List F')
+  })
+})
+
+describe('reasonsLine', () => {
+  it('reads a GOVX-like row: the change, the split and the float', () => {
+    const line = reasonsLine(
+      row({
+        symbol: 'ZGVX',
+        onA: true,
+        onF: true,
+        jClose: 2.31,
+        jChange: 0.323,
+        run5Change: 0.81,
+        volumeX: 12.4,
+        splitRatio: 1 / 24,
+        sessionsSinceSplit: 15,
+        floatShares: 520_000,
+        floatSource: 'yahoo',
+        floatValue: 1_201_200,
+      }),
+    )
+    expect(line).toContain('+32.3%')
+    expect(line).toContain('1-for-24, 15 sessions ago')
+    expect(line).toContain('float 0.52M')
+    expect(line).toBe('yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago · float 0.52M (US$1.2M, Yahoo)')
+  })
+
+  it('says where a saved float came from, and when there is none', () => {
+    expect(reasonsLine(row({ floatShares: 760_000, floatValue: 95_000, floatSource: 'saved' }))).toContain('float 0.76M (US$95K, saved)')
+    expect(reasonsLine(row({ floatSource: 'none' }))).toContain('no float from Yahoo')
+    expect(reasonsLine(row({ floatSource: 'unknown' }))).toContain('float unknown')
+  })
+
+  it('leaves out what is missing: no 5-session change, no volume, no split', () => {
+    const line = reasonsLine(row({ run5Change: null, volumeX: null, splitRatio: null, sessionsSinceSplit: null, jChange: -0.05 }))
+    expect(line).toBe('yesterday −5.0% · float unknown')
+  })
+
+  it('counts one session and a split on yesterday', () => {
+    expect(reasonsLine(row({ splitRatio: 0.04, sessionsSinceSplit: 1 }))).toContain('split 1-for-25, 1 session ago')
+    expect(reasonsLine(row({ splitRatio: 0.04, sessionsSinceSplit: 0 }))).toContain('split 1-for-25, yesterday')
+  })
+})
+
+describe('coverageLine', () => {
+  it('counts the floats known on a morning Yahoo refused (Review Focus 1)', () => {
+    expect(coverageLine(day({ heat: 137, floatYahoo: 0, floatSaved: 126 }))).toBe(
+      'Float known for 126 of 137 stocks with heat (Yahoo 0, saved 126).',
+    )
+  })
+})
+
+describe('tallyOf', () => {
+  const days = [
+    day({ day: '2026-12-01', floatPartial: false }),
+    day({ day: '2026-12-02', floatPartial: true }),
+    day({ day: '2026-12-03', floatPartial: false }),
+  ]
+
+  it('counts settled rows only: open, void and no_price are left out (Review Focus 3)', () => {
+    const rows = [
+      settled({ day: '2026-12-01', symbol: 'ZS1', closeChange: -0.1 }),
+      row({ day: '2026-12-01', symbol: 'ZOP', status: 'open' }),
+      row({ day: '2026-12-01', symbol: 'ZVD', status: 'void', doubled: true, closeChange: 1.2 }),
+      row({ day: '2026-12-01', symbol: 'ZNP', status: 'no_price' }),
+    ]
+    expect(tallyOf(rows, days, 'A')).toEqual({ names: 1, mornings: 3, doubled: 0, up50: 0, medianClose: -0.1, closedUp: 0 })
+  })
+
+  it("leaves a partial day's F rows out of F but keeps its A rows in either", () => {
+    const rows = [
+      settled({ day: '2026-12-01', symbol: 'ZF1', onA: false, onF: true, doubled: true, up50: true, closeChange: 0.3 }),
+      settled({ day: '2026-12-02', symbol: 'ZF2', onA: false, onF: true, closeChange: -0.2 }),
+      settled({ day: '2026-12-02', symbol: 'ZA2', onA: true, onF: false, up50: true, closeChange: 0 }),
+      settled({ day: '2026-12-02', symbol: 'ZB2', onA: true, onF: true, closeChange: -0.1 }),
+      settled({ day: '2026-12-03', symbol: 'ZA3', onA: true, onF: false, closeChange: 0.1 }),
+    ]
+    expect(tallyOf(rows, days, 'F')).toEqual({ names: 1, mornings: 2, doubled: 1, up50: 1, medianClose: 0.3, closedUp: 1 })
+    expect(tallyOf(rows, days, 'A')).toEqual({ names: 3, mornings: 3, doubled: 0, up50: 1, medianClose: 0, closedUp: 1 })
+    const either = tallyOf(rows, days, 'either')
+    expect(either.names).toBe(4)
+    expect(either.mornings).toBe(3)
+    expect(either.doubled).toBe(1)
+    expect(either.up50).toBe(2)
+    expect(either.closedUp).toBe(2)
+  })
+
+  it('takes the median of the next closes: [−0.1, 0.0, 0.3] is 0.0, and an even count averages the middle two', () => {
+    const three = [-0.1, 0.0, 0.3].map((c, i) => settled({ day: '2026-12-01', symbol: `ZM${i}`, closeChange: c }))
+    expect(tallyOf(three, days, 'A').medianClose).toBe(0)
+    const four = [0.3, -0.1, 0.1, -0.3].map((c, i) => settled({ day: '2026-12-01', symbol: `ZM${i}`, closeChange: c }))
+    expect(tallyOf(four, days, 'A').medianClose).toBeCloseTo(0)
+  })
+
+  it('reads nothing as no median and counts the mornings alone', () => {
+    expect(tallyOf([], days, 'either')).toEqual({ names: 0, mornings: 3, doubled: 0, up50: 0, medianClose: null, closedUp: 0 })
+  })
+
+  it('counts only settled days, and only rows of those days', () => {
+    const waiting = [...days, day({ day: '2026-12-04', settledAt: null })]
+    const rows = [settled({ day: '2026-12-04', symbol: 'ZW', doubled: true }), settled({ day: '2026-12-03', symbol: 'ZD' })]
+    expect(tallyOf(rows, waiting, 'A')).toMatchObject({ names: 1, mornings: 3, doubled: 0 })
+  })
+})
+
+describe('partialMornings', () => {
+  it('counts the settled partial mornings', () => {
+    const days = [day({ day: '2026-12-01', floatPartial: true }), day({ day: '2026-12-02' }), day({ day: '2026-12-03', floatPartial: true, settledAt: null })]
+    expect(partialMornings(days)).toBe(1)
+  })
+})
+
+describe('missesLine', () => {
+  it('counts every doubler and those on a list the night before', () => {
+    const days = [
+      day({
+        day: '2026-12-02',
+        doubled: [
+          { symbol: 'ZD1', high: 1.4, close: 0.5, on: 'A' },
+          { symbol: 'ZD2', high: 1.1, close: 0.2, on: 'heat' },
+          { symbol: 'ZD3', high: 1.0, close: -0.1, on: 'none' },
+        ],
+      }),
+      day({
+        day: '2026-12-03',
+        doubled: [
+          { symbol: 'ZD4', high: 2.0, close: 0.9, on: 'split' },
+          { symbol: 'ZD5', high: 1.2, close: 0.3, on: 'heat' },
+        ],
+      }),
+    ]
+    expect(missesLine(days)).toBe('Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1.')
+  })
+
+  it('says morning for one, and counts A+F and F as listed', () => {
+    const days = [
+      day({
+        doubled: [
+          { symbol: 'ZD1', high: 1.4, close: 0.5, on: 'A+F' },
+          { symbol: 'ZD2', high: 1.1, close: 0.2, on: 'F' },
+        ],
+      }),
+    ]
+    expect(missesLine(days)).toBe('Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 2.')
+  })
+
+  it('leaves out days not settled yet', () => {
+    const days = [day({ doubled: [] }), day({ day: '2026-12-05', settledAt: null, doubled: null })]
+    expect(missesLine(days)).toBe('Across all cheap stocks, 0 doubled on 1 morning; on a list the night before: 0.')
+  })
+})
+
+describe('spikesNotice', () => {
+  const today = '2026-12-04'
+
+  it("is null when the newest list is today's", () => {
+    expect(spikesNotice(today, today, { day: today, error: 'RuntimeError: boom', skipped: null })).toBeNull()
+  })
+
+  it("says this morning's check failed", () => {
+    expect(spikesNotice('2026-12-03', today, { day: today, error: 'RuntimeError: boom', skipped: null })).toEqual({
+      failed: true,
+      text: "This morning's spike check failed: RuntimeError: boom",
+    })
+  })
+
+  it("says this morning's list was skipped and why", () => {
+    expect(spikesNotice('2026-12-03', today, { day: today, error: null, skipped: 'split check failed: TimeoutError' })).toEqual({
+      failed: false,
+      text: "This morning's list was skipped: split check failed: TimeoutError",
+    })
+  })
+
+  it("says this morning's list isn't stored yet, and an earlier morning's failure reads the same", () => {
+    const text = "This morning's list isn't stored yet. The newest list is from Thursday, Dec 3."
+    expect(spikesNotice('2026-12-03', today, null)).toEqual({ failed: false, text })
+    expect(spikesNotice('2026-12-03', today, { day: '2026-12-03', error: 'old', skipped: null })).toEqual({ failed: false, text })
+  })
+
+  it('is null with no list and nothing wrong this morning', () => {
+    expect(spikesNotice(null, today, null)).toBeNull()
+  })
+})

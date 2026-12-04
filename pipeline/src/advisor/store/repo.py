@@ -1590,3 +1590,138 @@ def update_weekly5_pick(conn: psycopg.Connection, id: int, **fields: Any) -> Non
 def prune_weekly5_picks(conn: psycopg.Connection, before: date) -> int:
     """Delete picks from weeks before `before`. Returns how many went."""
     return conn.execute("delete from weekly5_picks where week_of < %s", (before,)).rowcount
+
+
+def spikes_listed(conn: psycopg.Connection, day: date) -> bool:
+    """True once Spike watch has stored its `day` (a spike_days row, even for a morning that listed nothing)."""
+    return conn.execute("select exists (select 1 from spike_days where day = %s) as ok", (day,)).fetchone()["ok"]
+
+
+# Every column the pipeline may set when it stores a morning's spike_days row; the SQL names come only from here.
+_SPIKE_DAY_COLUMNS = (
+    "day", "j_day", "priced", "heat", "on_a", "on_f", "listed", "dropped_split", "float_yahoo", "float_saved",
+    "float_none", "float_unknown", "float_partial",
+)
+# Every column the pipeline may set when it stores a spike_watch row; the SQL names come only from here.
+_SPIKE_ROW_COLUMNS = (
+    "day", "j_day", "symbol", "name", "on_a", "on_f", "j_close", "j_change", "run5_change", "volume_x",
+    "dollar_volume", "up20", "prior100", "run5", "volx10", "split_day", "split_ratio", "sessions_since_split",
+    "float_shares", "float_source", "float_value", "short_pct", "premarket_status", "premarket_price",
+    "premarket_move", "premarket_at",
+)
+# The columns update_spike_row may change (the settle); its SQL names come only from here.
+SPIKE_ROW_FIELDS = (
+    "d_open", "d_high", "d_low", "d_close", "d_dollar", "high_change", "close_change", "doubled", "up50", "status",
+)
+# The columns of a saved float reading; save_floats' SQL names come only from here.
+_SPIKE_FLOAT_COLUMNS = ("symbol", "float_shares", "shares_out", "market_cap", "short_pct", "read_on")
+
+
+def insert_spike_day(conn: psycopg.Connection, row: Mapping[str, Any]) -> bool:
+    """Store a morning's spike_days row once: a second one for the same day is ignored. True when inserted.
+
+    The counts from `dropped_split` on may be left out (stored as 0, `float_partial` as false).
+    """
+    unknown = sorted(set(row) - set(_SPIKE_DAY_COLUMNS))
+    if unknown:
+        raise ValueError(f"unknown spike_days columns: {', '.join(unknown)}")
+    cols = [c for c in _SPIKE_DAY_COLUMNS if c in row]
+    cur = conn.execute(
+        f"insert into spike_days ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))})"
+        " on conflict (day) do nothing",
+        [row[c] for c in cols],
+    )
+    return cur.rowcount == 1
+
+
+def insert_spike_rows(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Store a morning's listed stocks; a row whose day and symbol is taken is ignored. Returns how many went in.
+
+    Every key must be a spike_watch column the pipeline sets (`_SPIKE_ROW_COLUMNS`); a nullable one left out is null.
+    """
+    inserted = 0
+    for row in rows:
+        unknown = sorted(set(row) - set(_SPIKE_ROW_COLUMNS))
+        if unknown:
+            raise ValueError(f"unknown spike_watch columns: {', '.join(unknown)}")
+        cols = [c for c in _SPIKE_ROW_COLUMNS if c in row]
+        inserted += conn.execute(
+            f"insert into spike_watch ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))})"
+            " on conflict (day, symbol) do nothing",
+            [row[c] for c in cols],
+        ).rowcount
+    return inserted
+
+
+def open_spike_rows(conn: psycopg.Connection, through: date) -> list[dict]:
+    """Spike watch rows not yet settled from days on or before `through`, oldest day first, then by symbol."""
+    return conn.execute(
+        "select * from spike_watch where status = 'open' and day <= %s order by day, symbol", (through,)
+    ).fetchall()
+
+
+def update_spike_row(conn: psycopg.Connection, id: int, **fields: Any) -> None:
+    unknown = sorted(set(fields) - set(SPIKE_ROW_FIELDS))
+    if unknown:
+        raise ValueError(f"unknown spike_watch columns: {', '.join(unknown)}")
+    cols = [c for c in SPIKE_ROW_FIELDS if c in fields]
+    if not cols:
+        return
+    sets = ", ".join(f"{c} = %s" for c in cols)
+    conn.execute(f"update spike_watch set {sets} where id = %s", (*(fields[c] for c in cols), id))
+
+
+def unsettled_spike_days(conn: psycopg.Connection, through: date) -> list[dict]:
+    """Spike days on or before `through` whose whole-market count is not stored yet, oldest first."""
+    return conn.execute(
+        "select * from spike_days where settled_at is null and day <= %s order by day", (through,)
+    ).fetchall()
+
+
+def spike_marks(conn: psycopg.Connection, day: date) -> dict[str, tuple[bool, bool]]:
+    """Each stock listed on `day`, by symbol: whether it was on list A and on list F."""
+    rows = conn.execute("select symbol, on_a, on_f from spike_watch where day = %s", (day,)).fetchall()
+    return {row["symbol"]: (row["on_a"], row["on_f"]) for row in rows}
+
+
+def settle_spike_day(
+    conn: psycopg.Connection, day: date, *, priced_d: int, up50_count: int, doubled: list[dict]
+) -> None:
+    """Store a spike day's whole-market count and its doublers ([{symbol, high, close, on}]) and mark it settled."""
+    conn.execute(
+        "update spike_days set priced_d = %s, up50_count = %s, doubled = %s, settled_at = now() where day = %s",
+        (priced_d, up50_count, Jsonb(doubled), day),
+    )
+
+
+def saved_floats(conn: psycopg.Connection, symbols: Sequence[str]) -> dict[str, dict]:
+    """The saved float reading of each of `symbols` that has one, by symbol."""
+    if not symbols:
+        return {}
+    rows = conn.execute("select * from spike_floats where symbol = any(%s)", (list(symbols),)).fetchall()
+    return {row["symbol"]: row for row in rows}
+
+
+def save_floats(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Save fresh float readings, one per symbol. A reading replaces the symbol's saved one whole: a field it leaves
+    out is stored as null. `symbol` and `read_on` are required."""
+    for row in rows:
+        unknown = sorted(set(row) - set(_SPIKE_FLOAT_COLUMNS))
+        if unknown:
+            raise ValueError(f"unknown spike_floats columns: {', '.join(unknown)}")
+        updates = ", ".join(f"{c} = excluded.{c}" for c in _SPIKE_FLOAT_COLUMNS if c != "symbol")
+        conn.execute(
+            f"insert into spike_floats ({', '.join(_SPIKE_FLOAT_COLUMNS)})"
+            f" values ({', '.join(['%s'] * len(_SPIKE_FLOAT_COLUMNS))})"
+            f" on conflict (symbol) do update set {updates}",
+            [row.get(c) for c in _SPIKE_FLOAT_COLUMNS],
+        )
+
+
+def prune_spikes(conn: psycopg.Connection, before: date) -> int:
+    """Delete Spike watch rows and days from days before `before`. Returns how many went (rows and days together).
+
+    Saved float readings are kept: they are replaced by symbol, not by day.
+    """
+    rows = conn.execute("delete from spike_watch where day < %s", (before,)).rowcount
+    return rows + conn.execute("delete from spike_days where day < %s", (before,)).rowcount

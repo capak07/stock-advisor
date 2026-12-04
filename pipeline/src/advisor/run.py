@@ -71,6 +71,8 @@ from advisor.recommend.stage import recommend_stage
 from advisor.runners.live import Splits, runners_stage
 from advisor.schedule import freshness_floor, overdue_kinds, resolve_run_kind
 from advisor.screener import ScreenRow
+from advisor.spikes.floats import FloatLookup, yahoo_floats
+from advisor.spikes.live import spikes_stage
 from advisor.store import repo
 from advisor.store.db import connect
 from advisor.training.prices import download_history, training_download
@@ -107,6 +109,8 @@ class RunDeps:
     sec: SecEdgar | None = None
     # Each stock's pre-market price, one fetcher for Runners and +5% Chance; tests leave it off (no prices).
     premarket: Premarket | None = None
+    # Yahoo float readings for Spike watch; tests leave it off (no fresh floats).
+    floats: FloatLookup | None = None
 
 
 @dataclass(frozen=True)
@@ -692,6 +696,20 @@ def execute_run(
         elif kind is RunKind.PRE_OPEN:
             weekly5_error = "skipped: the universe did not load"
 
+        # Spike watch: this morning's watch list of cheap stocks with heat and a recent reverse split (List A) or a
+        # float under a million shares (List F), and the settling of earlier lists (display only).
+        spikes_summary, spikes_error = None, None
+        if kind is RunKind.PRE_OPEN and universe_ok:
+            try:
+                spikes_summary = spikes_stage(
+                    conn, bars, universes[Market.US], now_utc,
+                    splits=splits, premarket=deps.premarket, floats=deps.floats,
+                )
+            except Exception as exc:  # display-only: recorded, never fails or degrades the run
+                spikes_error = f"{type(exc).__name__}: {exc}"[:200]
+        elif kind is RunKind.PRE_OPEN:
+            spikes_error = "skipped: the universe did not load"
+
         passes = {
             m: check_market(m, universes[m], limits[m], priority, bars, floors[m]) for m in Market
         }
@@ -916,6 +934,10 @@ def execute_run(
             summary["weekly5"] = weekly5_summary
         if weekly5_error is not None:
             summary["weekly5_error"] = weekly5_error
+        if spikes_summary is not None:
+            summary["spikes"] = spikes_summary
+        if spikes_error is not None:
+            summary["spikes_error"] = spikes_error
         model_version = ",".join(m["version"] for m in model_summary.values() if "version" in m)
         held_crypto = {ref.symbol for ref in held if ref.asset_type is AssetType.CRYPTO}
         status = decide_status(
@@ -1016,6 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
                 split_download=training_download,
                 sec=sec,
                 premarket=yahoo_premarket(YahooClient(), lambda: datetime.now(UTC)),
+                floats=yahoo_floats(),
             )
             outcome = execute_run(deps, kind, now)
 

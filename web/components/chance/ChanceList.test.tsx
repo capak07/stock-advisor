@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ChanceList } from './ChanceList'
-import { FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, type ChancePick } from '@/lib/chance'
+import { ChanceList, ChanceMorning } from './ChanceList'
+import {
+  FALLBACK_LINE,
+  LIKELY_HIGH_NOTE,
+  MODEL_ORDER_LINE,
+  MODEL_ORDER_TITLE,
+  PREMARKET_ORDER_TITLE,
+  type ChancePick,
+} from '@/lib/chance'
 
 /** A pick on 2026-12-01 opened at 2.00 with a likely high of +9.2% (2.184), still open. */
 const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
@@ -137,5 +144,105 @@ describe('ChanceList', () => {
     expect(html).not.toContain('Pre-market')
     expect(html).not.toContain('Model #')
     expect(html).not.toContain(FALLBACK_LINE)
+  })
+})
+
+/**
+ * `morning()` with the two orders far apart as on the owner's mornings: the model's #2 is listed #25 (and the
+ * model's #6, the reverse's #25, is listed #29), hidden from the top 10 as listed. The model's #2 reached +5%.
+ */
+const buried = (): ChancePick[] =>
+  morning().map((p) => {
+    if (p.rank === 29) return { ...p, modelRank: 6 }
+    if (p.rank !== 25) return p
+    return { ...p, modelRank: 2, status: 'hit', resultPct: 5, open: 2, high: 2.3, close: 2.05 }
+  })
+
+/** The section `testId` opens, up to the next list's (or the end). */
+const section = (html: string, testId: string): string => {
+  const from = html.indexOf(`data-testid="${testId}"`)
+  const next = html.indexOf('data-testid="chance-model-list"', from + 1)
+  return html.slice(from, testId === 'chance-list' && next > 0 ? next : undefined)
+}
+
+/** The rows of a table section by their testid, each from its <tr> to the next. */
+const rowsOf = (html: string, testId: string): string[] => html.split(`<tr data-testid="${testId}">`).slice(1)
+
+describe('ChanceMorning', () => {
+  const MODEL_TITLE = MODEL_ORDER_TITLE.replaceAll("'", '&#x27;')
+  const NOTE = LIKELY_HIGH_NOTE.replaceAll("'", '&#x27;')
+  const count = (html: string, text: string) => html.split(text).length - 1
+
+  it('shows a morning with both orders as two lists under one heading: as listed, then by the model', () => {
+    const html = renderToStaticMarkup(<ChanceMorning day="2026-12-01" picks={buried()} />)
+    expect(count(html, 'data-testid="chance-list"')).toBe(1)
+    expect(count(html, 'data-testid="chance-model-list"')).toBe(1)
+    expect(html.indexOf('data-testid="chance-list"')).toBeLessThan(html.indexOf('data-testid="chance-model-list"'))
+    expect(count(html, 'Tuesday, Dec 1')).toBe(1)
+    expect(count(html, 'US$100 at the open each')).toBe(1)
+    expect(section(html, 'chance-list')).toContain(PREMARKET_ORDER_TITLE)
+    expect(section(html, 'chance-model-list')).toContain(MODEL_TITLE)
+    expect(html).not.toContain('data-testid="chance-order-line"')
+  })
+
+  it("lists the model's top 10 in its order, each saying where the pre-market order put it", () => {
+    const picks = buried()
+    const html = renderToStaticMarkup(<ChanceMorning day="2026-12-01" picks={picks} />)
+    const rows = rowsOf(section(html, 'chance-model-list'), 'chance-model-pick')
+    expect(rows).toHaveLength(10)
+    expect(rows.map((row) => /^<td class="num">(\d+)<\/td>/.exec(row)?.[1])).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'])
+    const second = picks.find((p) => p.modelRank === 2)!
+    expect(second.rank).toBe(25)
+    expect(rows[1]).toContain(`>${second.symbol}<`)
+    expect(rows[1]).toContain('<div class="sub" data-testid="chance-listed-rank">Listed #25 of 30</div>')
+    expect(rows[0]).toContain('Listed #30 of 30')
+    expect(rows[5]).toContain('Listed #29 of 30')
+    // every other cell as in the list as ranked: the chance, likely high, previous close, pre-market line and result
+    expect(rows[1]).toContain('71%')
+    expect(rows[1]).toContain('Likely high +9.2%')
+    expect(rows[1]).toContain('Reached the likely high')
+    expect(rows[1]).toContain('US$1.36')
+    expect(rows[1]).toContain('+15.3%')
+    expect(rows[1]).toContain('Pre-market −11.7% at 8:25 AM')
+    expect(rows[1]).toContain('Reached +5%')
+    expect(rows[1]).toContain('+US$5.00')
+    expect(rows[0]).toContain('Not settled yet')
+    expect(rows.join('')).not.toContain('Model #')
+  })
+
+  it('keeps the list as ranked as it was: its top 10 by rank, without the model\'s #2', () => {
+    const picks = buried()
+    const html = renderToStaticMarkup(<ChanceMorning day="2026-12-01" picks={picks} />)
+    const listed = section(html, 'chance-list')
+    const rows = rowsOf(listed, 'chance-pick')
+    expect(rows).toHaveLength(10)
+    expect(rows.map((row) => /^<td class="num">(\d+)<\/td>/.exec(row)?.[1])).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'])
+    expect(listed).toContain('Model #30 of 30')
+    expect(listed).not.toContain(`>${picks[24].symbol}<`)
+    expect(listed).not.toContain('chance-model-pick')
+    expect(listed).not.toContain('Listed #')
+  })
+
+  it('shows a fallback morning and a morning with no reading as the one list, exactly as before', () => {
+    const fallback = morning(23).map((p) => ({ ...p, rank: p.modelRank ?? p.rank }))
+    const single = renderToStaticMarkup(<ChanceMorning day="2026-12-01" picks={fallback} note />)
+    expect(single).toBe(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={fallback} note />))
+    expect(single).not.toContain('chance-model-list')
+    const old = renderToStaticMarkup(<ChanceMorning day="2026-11-27" picks={[hit, miss, open]} />)
+    expect(old).toBe(renderToStaticMarkup(<ChanceList day="2026-11-27" picks={[hit, miss, open]} />))
+    expect(old).not.toContain('chance-model-list')
+  })
+
+  it('ends with the likely-high note only when asked, once under both lists', () => {
+    const page = renderToStaticMarkup(
+      <>
+        <ChanceMorning day="2026-12-01" picks={buried()} note />
+        <ChanceMorning day="2026-11-30" picks={buried().map((p) => ({ ...p, id: p.id + 100, day: '2026-11-30' }))} />
+      </>,
+    )
+    expect(count(page, NOTE)).toBe(1)
+    expect(page.indexOf(NOTE)).toBeGreaterThan(page.indexOf('data-testid="chance-model-list"'))
+    expect(page.indexOf(NOTE)).toBeLessThan(page.indexOf('Monday, Nov 30'))
+    expect(renderToStaticMarkup(<ChanceMorning day="2026-12-01" picks={buried()} />)).not.toContain(NOTE)
   })
 })

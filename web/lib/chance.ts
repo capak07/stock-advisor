@@ -88,6 +88,12 @@ export const FALLBACK_LINE = 'Ranked by the model: pre-market prices did not loa
 /** Under a morning with no pre-market reading at all (from before the reading began): its list is the model's order. */
 export const MODEL_ORDER_LINE = "Ranked by the model's chance."
 
+/** Over a morning's list as ranked, when its list by the model's order sits beside it (hasBothOrders). */
+export const PREMARKET_ORDER_TITLE = 'Ranked by the 8:20 pre-market move'
+
+/** Over a morning's list by the model's order (modelTop), beside the list as ranked. */
+export const MODEL_ORDER_TITLE = "Ranked by the model's chance"
+
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
 export const LIKELY_HIGH_NOTE =
@@ -184,6 +190,24 @@ export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison 
 /** "Model #4 of 30"; null on rows from before the pre-market reading. */
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`
+
+/**
+ * Whether a morning's picks are in two orders: some pick's model rank differs from its rank (the list was ranked
+ * by the pre-market move). False on a fallback morning (rank = model rank) and on rows with no model rank (from
+ * before the pre-market reading): their list is the model's order already.
+ */
+export const hasBothOrders = (picks: ChancePick[]): boolean =>
+  picks.some((p) => p.modelRank !== null && p.modelRank !== p.rank)
+
+/** The model's top N of a morning (model rank 1 to N), in the model's order; picks with no model rank are left out. */
+export function modelTop(picks: ChancePick[], top = 10): ChancePick[] {
+  return picks
+    .filter((p) => p.modelRank !== null && p.modelRank <= top)
+    .sort((a, b) => (a.modelRank ?? 0) - (b.modelRank ?? 0))
+}
+
+/** "Listed #25 of 30": where the list as ranked put a pick, of the morning's `count` picks. */
+export const listedLine = (p: ChancePick, count: number): string => `Listed #${p.rank} of ${count}`
 
 /**
  * The day the order changed (the first morning ranked by the pre-market move; a fallback morning is in the

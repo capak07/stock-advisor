@@ -1,6 +1,6 @@
 import { Info } from 'lucide-react'
 import type { Metadata } from 'next'
-import { ChanceList } from '@/components/chance/ChanceList'
+import { ChanceMorning } from '@/components/chance/ChanceList'
 import { ChanceRecord } from '@/components/chance/ChanceRecord'
 import { ownerClient } from '@/lib/auth'
 import { CHANCE_LINE, EMPTY_LINE, chanceNotice, comparisonOf, orderChangedLine, recordOf } from '@/lib/chance'
@@ -19,7 +19,9 @@ const COMPARED = [3, 5] as const
  * The page shows the newest list (its top 10), the record of the settled picks (top 3, 5 and 10 as listed,
  * US$100 each; the day the order changed; the pre-market order against the model's on the same mornings), the
  * newest weekly test and the fixed study line, and the 5 earlier lists; the likely-high note shows once, under
- * the newest list. Display only: nothing here places an order or links to a
+ * the newest list. A morning ranked by the pre-market move also shows the model's top 10 by chance beside its
+ * list, under the same heading (components/chance ChanceMorning), so a top pick of the model's that the move
+ * ranked low is not hidden. Display only: nothing here places an order or links to a
  * broker. Before the first training run there is no model and no list, and the page says when the first one comes.
  * When the newest list is not today's (New York), a line under the heading says why: this morning's stage failed,
  * was skipped (and why), or has not stored a list yet (lib/chance chanceNotice).
@@ -51,7 +53,7 @@ export default async function ChancePage() {
       {!empty && (
         <>
           {newest ? (
-            <ChanceList day={newest.day} picks={newest.picks} note />
+            <ChanceMorning day={newest.day} picks={newest.picks} note />
           ) : (
             <div className="banner info enter">
               <Info />
@@ -65,7 +67,7 @@ export default async function ChancePage() {
             model={model}
           />
           {earlier.map((list) => (
-            <ChanceList key={list.day} day={list.day} picks={list.picks} />
+            <ChanceMorning key={list.day} day={list.day} picks={list.picks} />
           ))}
         </>
       )}

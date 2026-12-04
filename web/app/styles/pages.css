@@ -420,6 +420,24 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .section-head + .dt-note-block { border-top: 0; }
 .dt-notes { margin-top: 8px; gap: 6px; font-size: 13px; color: var(--muted-foreground); }
 
+/* ---------- +5% Chance: a morning's two orders (2026-12-04 owner request; Ledger classes, no mockup file) ---------- */
+/* The list as ranked and the model's top 10 under one heading: side by side on a wide screen (as .dt-two, in
+   halves), stacked below 1200px (as .dt-cards: narrower, beside the sidebar, two six-column tables are too
+   cramped), each then as the one list. Side by side, a cell's lines wrap (as .dt-record's headers) and the cells
+   sit closer, so neither table scrolls sideways; a line under a value wraps without leaving one word alone. */
+.ch-two { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; margin-top: 6px; }
+@media (min-width: 1200px) {
+  .ch-two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; }
+  .ch-two .data-table th, .ch-two .data-table td { white-space: normal; padding-left: 6px; padding-right: 6px; }
+  .ch-two .data-table th { vertical-align: bottom; }
+  .ch-two .data-table th:first-child, .ch-two .data-table td:first-child { padding-left: 0; }
+  .ch-two .data-table th:last-child, .ch-two .data-table td:last-child { padding-right: 0; }
+  .ch-two .data-table td .sub { text-wrap: pretty; }
+  /* The day's high (the fourth cell) keeps "Likely high" on one line: it breaks only before its percent. */
+  .ch-two .data-table td:nth-child(4) > .num { display: inline-block; min-width: 11ch; }
+}
+.ch-order { margin: 0 0 6px; }
+
 /* ---------- today_1.html ---------- */
 .today-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .today-col { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }

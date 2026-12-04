@@ -1,6 +1,17 @@
 import Link from 'next/link'
 import { shortDay } from '@/lib/dates'
-import { LIKELY_HIGH_NOTE, modelOrderLine, modelRankLine, reachedLikelyHigh, type ChancePick } from '@/lib/chance'
+import {
+  LIKELY_HIGH_NOTE,
+  MODEL_ORDER_TITLE,
+  PREMARKET_ORDER_TITLE,
+  hasBothOrders,
+  listedLine,
+  modelOrderLine,
+  modelRankLine,
+  modelTop,
+  reachedLikelyHigh,
+  type ChancePick,
+} from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
 import { premarketLine } from '@/lib/premarket'
 import { tickerHref } from '@/lib/ticker'
@@ -28,14 +39,23 @@ function Result({ p }: { p: ChancePick }) {
 /** The picks a list shows: the top 10 of the day's 30. */
 const SHOWN = 10
 
-function Row({ p }: { p: ChancePick }) {
+/**
+ * The order a table is in: as listed (by `rank`; under each chance, the model's rank) or the model's (by
+ * `modelRank`; under each chance, where the list as ranked put the pick, of the morning's `count` picks).
+ */
+type Order = { by: 'listed' } | { by: 'model'; count: number }
+
+const LISTED: Order = { by: 'listed' }
+
+function Row({ p, order }: { p: ChancePick; order: Order }) {
   const mid = reachedLikelyHigh(p)
-  const model = modelRankLine(p)
+  const byModel = order.by === 'model'
+  const other = order.by === 'model' ? listedLine(p, order.count) : modelRankLine(p)
   const premarket = premarketLine(p)
   const premarketTone = p.premarketStatus === 'priced' && p.premarketMove !== null ? toneOf(p.premarketMove) : ''
   return (
-    <tr data-testid="chance-pick">
-      <td className="num">{p.rank}</td>
+    <tr data-testid={byModel ? 'chance-model-pick' : 'chance-pick'}>
+      <td className="num">{byModel ? p.modelRank : p.rank}</td>
       <td>
         <Link className="sym" href={tickerHref(p.symbol, 'stock')}>
           {p.symbol}
@@ -44,9 +64,9 @@ function Row({ p }: { p: ChancePick }) {
       </td>
       <td className="r">
         <span className="num">{`${Math.round(p.chance * 100)}%`}</span>
-        {model && (
-          <div className="sub" data-testid="chance-model-rank">
-            {model}
+        {other && (
+          <div className="sub" data-testid={byModel ? 'chance-listed-rank' : 'chance-model-rank'}>
+            {other}
           </div>
         )}
       </td>
@@ -70,6 +90,50 @@ function Row({ p }: { p: ChancePick }) {
   )
 }
 
+/** One order's table of the rows given, named by the element(s) `labelledBy` lists. */
+function Table({ rows, order, labelledBy }: { rows: ChancePick[]; order: Order; labelledBy: string }) {
+  return (
+    <div className="dt-scroll">
+      <table className="data-table dt-table" aria-labelledby={labelledBy}>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Stock</th>
+            <th className="r">Chance of +5%</th>
+            <th>Day&apos;s high</th>
+            <th className="r">Previous close</th>
+            <th className="r">Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((p) => (
+            <Row key={p.id} p={p} order={order} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** A morning's heading: its day and the stake. */
+function DayHead({ id, day }: { id: string; day: string }) {
+  return (
+    <div className="section-head" style={{ marginBottom: 4 }}>
+      <h2 id={id}>{dayTitle(day)}</h2>
+      <span className="label">US$100 at the open each</span>
+    </div>
+  )
+}
+
+/** The likely-high note: the page shows it once, under the newest morning's list or lists. */
+function Note() {
+  return (
+    <p className="sub" style={{ margin: '12px 0 0' }} data-testid="chance-note">
+      {LIKELY_HIGH_NOTE}
+    </p>
+  )
+}
+
 /**
  * One morning's list: given the day's picks by rank (up to 30), the top 10 with the model's chance of reaching
  * +5% above the open and its rank by chance ("Model #4 of 30"), its likely high, the previous close and its move,
@@ -85,41 +149,50 @@ export function ChanceList({ day, picks, note = false }: { day: string; picks: C
   const order = modelOrderLine(picks)
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="chance-list">
-      <div className="section-head" style={{ marginBottom: 4 }}>
-        <h2 id={id}>{dayTitle(day)}</h2>
-        <span className="label">US$100 at the open each</span>
-      </div>
+      <DayHead id={id} day={day} />
       {order && (
         <p className="sub" style={{ margin: '0 0 8px' }} data-testid="chance-order-line">
           {order}
         </p>
       )}
-      <div className="dt-scroll">
-        <table className="data-table dt-table" aria-labelledby={id}>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Stock</th>
-              <th className="r">Chance of +5%</th>
-              <th>Day&apos;s high</th>
-              <th className="r">Previous close</th>
-              <th className="r">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {picks
-              .filter((p) => p.rank <= SHOWN)
-              .map((p) => (
-                <Row key={p.id} p={p} />
-              ))}
-          </tbody>
-        </table>
+      <Table rows={picks.filter((p) => p.rank <= SHOWN)} order={LISTED} labelledBy={id} />
+      {note && <Note />}
+    </section>
+  )
+}
+
+/**
+ * One morning on the page. When its picks are in both orders (lib/chance hasBothOrders: the list was ranked by the
+ * pre-market move), two lists under the one heading, side by side on a wide screen and stacked on a narrow one:
+ * the list as ranked, as ChanceList shows it (`chance-list`), and the model's top 10 by chance
+ * (`chance-model-list`), whose # is the model's rank and whose line under each chance says where the list as ranked
+ * put the stock ("Listed #25 of 30"): a top pick of the model's that the pre-market move ranked low still shows.
+ * Otherwise (a fallback morning, or a list from before the pre-market reading: one order) the one list, exactly as
+ * ChanceList. With `note`, the likely-high note follows, once. Display only: nothing is ordered.
+ */
+export function ChanceMorning({ day, picks, note = false }: { day: string; picks: ChancePick[]; note?: boolean }) {
+  if (!hasBothOrders(picks)) return <ChanceList day={day} picks={picks} note={note} />
+  const id = `chance-${day}-h`
+  const listed = `chance-${day}-listed-h`
+  const model = `chance-${day}-model-h`
+  return (
+    <section className="card card-pad enter" aria-labelledby={id} data-testid="chance-morning">
+      <DayHead id={id} day={day} />
+      <div className="ch-two">
+        <section aria-labelledby={`${id} ${listed}`} data-testid="chance-list">
+          <h3 id={listed} className="ch-order">
+            {PREMARKET_ORDER_TITLE}
+          </h3>
+          <Table rows={picks.filter((p) => p.rank <= SHOWN)} order={LISTED} labelledBy={`${id} ${listed}`} />
+        </section>
+        <section aria-labelledby={`${id} ${model}`} data-testid="chance-model-list">
+          <h3 id={model} className="ch-order">
+            {MODEL_ORDER_TITLE}
+          </h3>
+          <Table rows={modelTop(picks, SHOWN)} order={{ by: 'model', count: picks.length }} labelledBy={`${id} ${model}`} />
+        </section>
       </div>
-      {note && (
-        <p className="sub" style={{ margin: '12px 0 0' }} data-testid="chance-note">
-          {LIKELY_HIGH_NOTE}
-        </p>
-      )}
+      {note && <Note />}
     </section>
   )
 }

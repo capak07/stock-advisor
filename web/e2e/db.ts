@@ -2,6 +2,7 @@ import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
 import type { ChancePick } from '../lib/chance'
+import type { SpikeDay, SpikeRow } from '../lib/spikes'
 import { weekStart, type Weekly5Pick } from '../lib/weekly5'
 import type { Backtest, BacktestReport, Runner } from '../lib/runners'
 import { localStack } from './stack'
@@ -18,7 +19,8 @@ export async function resetData() {
   // runs cascades to source_health, features_live, predictions, picks, verdicts and screen ranks; models to model_files
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
-            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks
+            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks,
+            spike_watch, spike_days, spike_floats
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -773,5 +775,132 @@ export async function seedWeekly5Pick(over: Partial<Weekly5Pick> = {}) {
     status: p.status,
     skip_reason: p.skipReason,
     result_pct: p.resultPct,
+  })}`
+}
+
+/** One `spike_days` row (a listing morning). Defaults: today, J yesterday, 40 of 5,000 priced stocks with heat, two
+ * listed (one on each list), floats known for 36 of them (Yahoo 30, saved 6), not partial and not settled. */
+export async function seedSpikeDay(over: Partial<SpikeDay> = {}) {
+  const d: SpikeDay = {
+    day: today(),
+    jDay: daysAgo(1),
+    priced: 5000,
+    heat: 40,
+    onA: 1,
+    onF: 1,
+    listed: 2,
+    droppedSplit: 0,
+    floatYahoo: 30,
+    floatSaved: 6,
+    floatNone: 2,
+    floatUnknown: 2,
+    floatPartial: false,
+    settledAt: null,
+    pricedD: null,
+    up50Count: null,
+    doubled: null,
+    ...over,
+  }
+  await sql`insert into spike_days ${sql({
+    day: d.day,
+    j_day: d.jDay,
+    priced: d.priced,
+    heat: d.heat,
+    on_a: d.onA,
+    on_f: d.onF,
+    listed: d.listed,
+    dropped_split: d.droppedSplit,
+    float_yahoo: d.floatYahoo,
+    float_saved: d.floatSaved,
+    float_none: d.floatNone,
+    float_unknown: d.floatUnknown,
+    float_partial: d.floatPartial,
+    settled_at: d.settledAt,
+    priced_d: d.pricedD,
+    up50_count: d.up50Count,
+    doubled: d.doubled === null ? null : sql.json(d.doubled as unknown as JSONValue),
+  })}`
+}
+
+/** One `spike_watch` row. Defaults: ZS1 (a made-up stock) on List A today, +32.3% yesterday to a US$2.00 close after a
+ * 1-for-24 split 15 sessions earlier, a Yahoo float of 0.52M shares (US$1.04M), no pre-market reading, not settled. */
+export async function seedSpikeRow(over: Partial<SpikeRow> = {}) {
+  const r: SpikeRow = {
+    id: 0,
+    day: today(),
+    jDay: daysAgo(1),
+    symbol: 'ZS1',
+    name: 'Zs One Corp',
+    onA: true,
+    onF: false,
+    jClose: 2,
+    jChange: 0.323,
+    run5Change: 0.81,
+    volumeX: 12.4,
+    dollarVolume: 1_500_000,
+    up20: true,
+    prior100: false,
+    run5: false,
+    volx10: true,
+    splitDay: daysAgo(21),
+    splitRatio: 1 / 24,
+    sessionsSinceSplit: 15,
+    floatShares: 520_000,
+    floatSource: 'yahoo',
+    floatValue: 1_040_000,
+    shortPct: null,
+    premarketStatus: null,
+    premarketPrice: null,
+    premarketMove: null,
+    premarketAt: null,
+    dOpen: null,
+    dHigh: null,
+    dLow: null,
+    dClose: null,
+    dDollar: null,
+    highChange: null,
+    closeChange: null,
+    doubled: null,
+    up50: null,
+    status: 'open',
+    ...over,
+  }
+  await sql`insert into spike_watch ${sql({
+    day: r.day,
+    j_day: r.jDay,
+    symbol: r.symbol,
+    name: r.name,
+    on_a: r.onA,
+    on_f: r.onF,
+    j_close: r.jClose,
+    j_change: r.jChange,
+    run5_change: r.run5Change,
+    volume_x: r.volumeX,
+    dollar_volume: r.dollarVolume,
+    up20: r.up20,
+    prior100: r.prior100,
+    run5: r.run5,
+    volx10: r.volx10,
+    split_day: r.splitDay,
+    split_ratio: r.splitRatio,
+    sessions_since_split: r.sessionsSinceSplit,
+    float_shares: r.floatShares,
+    float_source: r.floatSource,
+    float_value: r.floatValue,
+    short_pct: r.shortPct,
+    premarket_status: r.premarketStatus,
+    premarket_price: r.premarketPrice,
+    premarket_move: r.premarketMove,
+    premarket_at: r.premarketAt,
+    d_open: r.dOpen,
+    d_high: r.dHigh,
+    d_low: r.dLow,
+    d_close: r.dClose,
+    d_dollar: r.dDollar,
+    high_change: r.highChange,
+    close_change: r.closeChange,
+    doubled: r.doubled,
+    up50: r.up50,
+    status: r.status,
   })}`
 }

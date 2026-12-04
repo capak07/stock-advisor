@@ -1,4 +1,4 @@
-import { Activity, ChartCandlestick, Eye, History, PiggyBank, Rocket, Settings, Sparkles, Sun, Target, Wallet, type LucideIcon } from 'lucide-react'
+import { Activity, ChartCandlestick, Eye, Flame, History, PiggyBank, Rocket, Settings, Sparkles, Sun, Target, Wallet, type LucideIcon } from 'lucide-react'
 
 export interface NavItem {
   href: string
@@ -16,7 +16,8 @@ export interface NavItem {
  * 2026-11-15 note that put Watchlist first under More). On a desktop, Sources and Settings sit under a divider.
  * History (results and trades, owner request 2026-11-23) follows Picks. Runners (swing trades under $5) follows
  * Day trade and is the first page under More; +5% Chance (the morning list of cheap stocks most likely to reach +5%
- * above the open, display only) follows Runners.
+ * above the open, display only) follows Runners; Spike watch (the morning watch list of cheap stocks whose tradable
+ * shares just shrank, display only) follows +5% Chance.
  * Track record joins with live grading (Plan 4c).
  */
 export const NAV: readonly NavItem[] = [
@@ -25,6 +26,7 @@ export const NAV: readonly NavItem[] = [
   { href: '/daytrade', label: 'Day trade', icon: ChartCandlestick, tab: true, group: 'main' },
   { href: '/runners', label: 'Runners', icon: Rocket, tab: false, group: 'more' },
   { href: '/chance', label: '+5% Chance', icon: Target, tab: false, group: 'more' },
+  { href: '/spikes', label: 'Spike watch', icon: Flame, tab: false, group: 'more' },
   { href: '/picks', label: 'Picks', icon: Sparkles, tab: true, group: 'main' },
   { href: '/history', label: 'History', icon: History, tab: false, group: 'more' },
   { href: '/invest', label: 'Invest', icon: PiggyBank, tab: false, group: 'more' },

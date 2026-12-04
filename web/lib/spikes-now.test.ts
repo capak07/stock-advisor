@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NOW_MAX, fetchNow, parseNow } from './spikes-now'
+import { NOW_MAX, askedSymbols, fetchNow, isListDay, nowMessage, parseNow, tradedSince, type NowQuote } from './spikes-now'
 
 /** Yahoo's chart answer for a stock at `price`, with the day's high so far (left out when null); made-up values. */
 const chart = (price: number, dayHigh: number | null = price * 1.2) => ({
@@ -100,5 +100,81 @@ describe('fetchNow', () => {
     })
     expect(calls).toBe(1)
     expect(out).toEqual({ quotes: {}, missing: ['ZZAA'] })
+  })
+})
+
+/** A quote at `at` (made-up price). */
+const at = (iso: string): NowQuote => ({ price: 1.45, dayHigh: 1.5, at: iso })
+
+describe('tradedSince', () => {
+  // the list of Monday 2026-12-07: before the open, Yahoo's chart still shows Friday's regular session
+  it("counts a quote from before the list's New York day as not traded yet, across a weekend", () => {
+    expect(tradedSince(at('2026-12-04T21:00:00Z'), '2026-12-07')).toBe(false) // Friday 4:00 PM New York
+    expect(tradedSince(at('2026-12-07T03:00:00Z'), '2026-12-07')).toBe(false) // Sunday 10:00 PM New York
+  })
+
+  it("counts a quote from the list's day or later as now", () => {
+    expect(tradedSince(at('2026-12-07T05:00:00Z'), '2026-12-07')).toBe(true) // Monday 12:00 AM New York
+    expect(tradedSince(at('2026-12-07T14:31:00Z'), '2026-12-07')).toBe(true) // Monday 9:31 AM
+    expect(tradedSince(at('2026-12-08T15:00:00Z'), '2026-12-07')).toBe(true) // Tuesday
+  })
+})
+
+describe('nowMessage', () => {
+  const today = at('2026-12-07T15:00:00Z')
+  const friday = at('2026-12-04T21:00:00Z')
+
+  it('counts the live prices of the stocks asked', () => {
+    expect(nowMessage({ ZZAA: today, ZZBB: today }, '2026-12-07', 3)).toEqual({ ok: true, message: 'Live prices for 2 of 3.' })
+  })
+
+  it('says how many have not traded yet today', () => {
+    expect(nowMessage({ ZZAA: today, ZZBB: friday, ZZCC: friday }, '2026-12-07', 4)).toEqual({
+      ok: true,
+      message: 'Live prices for 1 of 4; 2 not traded yet today.',
+    })
+  })
+
+  it('says live prices start at the open when none has traded yet today', () => {
+    expect(nowMessage({ ZZAA: friday }, '2026-12-07', 1)).toEqual({
+      ok: true,
+      message: 'No trades yet today: live prices start at the 9:30 AM open.',
+    })
+  })
+
+  it("says Yahoo didn't answer when there are no quotes at all", () => {
+    expect(nowMessage({}, '2026-12-07', 2)).toEqual({ ok: false, message: "No live prices: Yahoo didn't answer." })
+    expect(nowMessage({}, '2026-12-07', 61)).toEqual({ ok: false, message: "No live prices: Yahoo didn't answer." })
+  })
+
+  it(`says only the first ${NOW_MAX} were asked on a longer list`, () => {
+    expect(nowMessage({ ZZAA: today }, '2026-12-07', 61)).toEqual({
+      ok: true,
+      message: 'Live prices for 1 of 60. Only the first 60 of 61 were asked.',
+    })
+    expect(nowMessage({ ZZAA: today, ZZBB: friday }, '2026-12-07', 75).message).toBe(
+      'Live prices for 1 of 60; 1 not traded yet today. Only the first 60 of 75 were asked.',
+    )
+    expect(nowMessage({ ZZAA: friday }, '2026-12-07', 61).message).toBe(
+      'No trades yet today: live prices start at the 9:30 AM open. Only the first 60 of 61 were asked.',
+    )
+    expect(nowMessage({ ZZAA: today }, '2026-12-07', 60).message).toBe('Live prices for 1 of 60.')
+  })
+})
+
+describe('askedSymbols', () => {
+  it(`is the first ${NOW_MAX} distinct symbols in list order`, () => {
+    const symbols = Array.from({ length: 61 }, (_, i) => `ZQ${String(i).padStart(2, '0')}`)
+    expect(askedSymbols(symbols)).toEqual(symbols.slice(0, 60))
+    expect(askedSymbols(['ZZBB', 'ZZAA', 'ZZBB'])).toEqual(['ZZBB', 'ZZAA'])
+  })
+})
+
+describe('isListDay', () => {
+  it('takes an ISO date only', () => {
+    expect(isListDay('2026-12-07')).toBe(true)
+    for (const bad of ['2026-12-7', '2026-02-30', '2026-12-07T00:00:00Z', '', 'today', 20261207, null]) {
+      expect(isListDay(bad)).toBe(false)
+    }
   })
 })

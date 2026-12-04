@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { NowCell, SpikeList } from './SpikeList'
 import { EMPTY_DAY_LINE, ORDER_NOTE, PARTIAL_LINE, coverageLine, reasonsLine, type SpikeDay, type SpikeRow } from '@/lib/spikes'
-import type { NowResult } from '@/lib/spikes-now'
+import { NOW_MAX, type NowResult } from '@/lib/spikes-now'
 
 /** A made-up List A stock listed on 2026-12-03 after +32.3% on Dec 2 (close US$2.00), not settled. */
 const row = (over: Partial<SpikeRow> = {}): SpikeRow => ({
@@ -172,17 +172,33 @@ describe('NowCell', () => {
   const table = (cell: React.ReactNode) => renderToStaticMarkup(<table><tbody><tr>{cell}</tr></tbody></table>)
 
   it('is blank before a refresh', () => {
-    expect(table(<NowCell row={row()} quote={undefined} asked={false} />)).toMatch(/data-testid="spike-now"[^>]*><\/td>/)
+    expect(table(<NowCell row={row()} day="2026-12-03" quote={undefined} asked={false} />)).toMatch(/data-testid="spike-now"[^>]*><\/td>/)
+  })
+
+  it(`stays blank after a refresh for a stock past the first ${NOW_MAX}, which was not asked`, () => {
+    const quote = { price: 2.5, dayHigh: 3.1, at: '2026-12-03T15:00:00Z' }
+    const html = table(<NowCell row={row()} day="2026-12-03" quote={quote} asked={false} />)
+    expect(html).toMatch(/data-testid="spike-now"[^>]*><\/td>/)
+    expect(html).not.toContain('No live price')
   })
 
   it("shows the price, its change from J's close and the day's high so far", () => {
-    const html = table(<NowCell row={row()} quote={{ price: 2.5, dayHigh: 3.1, at: '2026-12-03T15:00:00Z' }} asked />)
+    const html = table(<NowCell row={row()} day="2026-12-03" quote={{ price: 2.5, dayHigh: 3.1, at: '2026-12-03T15:00:00Z' }} asked />)
     expect(html).toContain('US$2.50')
     expect(html).toContain('+25.0%')
     expect(html).toContain('high US$3.10')
   })
 
   it('says when Yahoo had no price for the stock', () => {
-    expect(table(<NowCell row={row()} quote={undefined} asked />)).toContain('No live price')
+    expect(table(<NowCell row={row()} day="2026-12-03" quote={undefined} asked />)).toContain('No live price')
+  })
+
+  it("says the stock has not traded yet today when the quote is from before the list's day", () => {
+    // before the 9:30 AM open Yahoo still shows the last session's close: Dec 2 at 4:00 PM New York
+    const html = table(<NowCell row={row()} day="2026-12-03" quote={{ price: 2.5, dayHigh: 3.1, at: '2026-12-02T21:00:00Z' }} asked />)
+    expect(html).toContain('No trades yet today')
+    expect(html).not.toContain('US$2.50')
+    expect(html).not.toContain('+25.0%')
+    expect(html).not.toContain('high')
   })
 })

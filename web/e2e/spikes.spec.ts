@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { EMPTY_DAY_LINE, EMPTY_LINE, NOTES, ORDER_NOTE, PARTIAL_LINE, RESEARCH_LINE, SPIKES_LINE } from '../lib/spikes'
-import { daysAgo, resetData, seedRun, seedSpikeDay, seedSpikeRow, sql, today } from './db'
+import { daysAgo, lastWeekday, resetData, seedRun, seedSpikeDay, seedSpikeRow, sql, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('spike-list')
 
@@ -48,9 +48,11 @@ test('the menu opens Spike watch after +5% Chance and the page shows today\'s li
 })
 
 test("Refresh fills the Now column with the live price, its change from J's close and the day's high", async ({ page }) => {
-  await seedSpikeDay()
-  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50
-  await seedSpikeRow({ symbol: 'ZS1', jClose: 1 })
+  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50, timed on the latest
+  // weekday before today: so the list is that day's, and its quote is from the list's day
+  const day = lastWeekday()
+  await seedSpikeDay({ day, jDay: daysAgo(8) })
+  await seedSpikeRow({ day, jDay: daysAgo(8), symbol: 'ZS1', jClose: 1 })
   await page.goto('/spikes')
   const newest = lists(page).first()
   const now = newest.getByTestId('spike-now')
@@ -60,6 +62,21 @@ test("Refresh fills the Now column with the live price, its change from J's clos
   await expect(now).toContainText('+45.0%')
   await expect(now).toContainText('high US$1.50')
   await expect(newest.getByTestId('spike-now-status')).toHaveText(/^Live prices for 1 of 1\. \d{1,2}:\d{2} [AP]M New York time\.$/)
+})
+
+test('before the open Refresh says no trades yet today, and asks only the first 60 stocks', async ({ page }) => {
+  // today's list; the stub's quote is from the latest weekday before today, as Yahoo's chart is until the 9:30 AM open
+  await seedSpikeDay({ listed: 61 })
+  for (let i = 0; i < 61; i += 1) await seedSpikeRow({ symbol: `ZT${String(i).padStart(2, '0')}`, floatValue: i + 1 })
+  await page.goto('/spikes')
+  const newest = lists(page).first()
+  await newest.getByRole('button', { name: 'Refresh live prices' }).click()
+  await expect(newest.getByTestId('spike-now-status')).toHaveText(
+    /^No trades yet today: live prices start at the 9:30 AM open\. Only the first 60 of 61 were asked\. \d{1,2}:\d{2} [AP]M New York time\.$/,
+  )
+  const now = newest.getByTestId('spike-now')
+  await expect(now).toHaveText([...Array<string>(60).fill('No trades yet today'), '']) // the 61st was not asked
+  await expect(newest).not.toContainText('US$1.45')
 })
 
 test('the record counts a settled double, and the earlier list shows each result', async ({ page }) => {

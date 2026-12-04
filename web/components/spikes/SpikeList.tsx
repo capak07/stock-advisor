@@ -18,7 +18,7 @@ import {
   type SpikeDay,
   type SpikeRow,
 } from '@/lib/spikes'
-import type { NowQuote, NowResult } from '@/lib/spikes-now'
+import { askedSymbols, tradedSince, type NowQuote, type NowResult } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
 const toneOf = (value: number) => (value > 0 ? 'gain' : value < 0 ? 'loss' : '')
@@ -51,13 +51,22 @@ function Result({ row }: { row: SpikeRow }) {
 
 /**
  * The Now cell: the live price, its change from J's close and the day's high so far. Blank until the list's Refresh
- * is pressed (`asked`); then "No live price" for a stock Yahoo didn't price.
+ * is pressed and the stock was asked (`asked`: the first 60 in list order); then "No live price" for a stock Yahoo
+ * didn't price, and "No trades yet today" for a quote from before the list's `day` (before the open Yahoo still shows
+ * the last session, Ruling R12).
  */
-export function NowCell({ row, quote, asked }: { row: SpikeRow; quote: NowQuote | undefined; asked: boolean }) {
-  if (!quote) {
+export function NowCell({ row, day, quote, asked }: { row: SpikeRow; day: string; quote: NowQuote | undefined; asked: boolean }) {
+  if (!quote || !asked) {
     return (
       <td className="r" data-testid="spike-now">
         {asked ? <span className="sub">No live price</span> : null}
+      </td>
+    )
+  }
+  if (!tradedSince(quote, day)) {
+    return (
+      <td className="r" data-testid="spike-now">
+        <span className="sub">No trades yet today</span>
       </td>
     )
   }
@@ -71,7 +80,7 @@ export function NowCell({ row, quote, asked }: { row: SpikeRow; quote: NowQuote 
   )
 }
 
-function Row({ row, now }: { row: SpikeRow; now: { quotes: Record<string, NowQuote>; asked: boolean } | null }) {
+function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Record<string, NowQuote>; asked: Set<string> } | null }) {
   const premarket = premarketLine(row)
   const premarketTone = row.premarketStatus === 'priced' && row.premarketMove !== null ? toneOf(row.premarketMove) : ''
   return (
@@ -92,7 +101,7 @@ function Row({ row, now }: { row: SpikeRow; now: { quotes: Record<string, NowQuo
       <td className="r">
         {premarket ? <span className={`sub num ${premarketTone}`}>{premarket}</span> : <span className="sub">—</span>}
       </td>
-      {now && <NowCell row={row} quote={now.quotes[row.symbol]} asked={now.asked} />}
+      {now && <NowCell row={row} day={day} quote={now.quotes[row.symbol]} asked={now.asked.has(row.symbol)} />}
       <td className="r">
         <Result row={row} />
       </td>
@@ -108,8 +117,9 @@ function Row({ row, now }: { row: SpikeRow; now: { quotes: Record<string, NowQuo
  * so (unless it was partial: then List F could not be checked, and the page says that instead, Review Focus 1).
  *
  * With `refresh` (the page passes the server action `refreshSpikeNow`, Ruling R3), a Now column and a Refresh button:
- * the live price, its change from J's close and the day's high so far, fetched on demand and never stored. Display
- * only: nothing is ordered.
+ * the live price, its change from J's close and the day's high so far, fetched on demand and never stored; the first
+ * 60 stocks in list order are asked, and a quote from before the list's day has no trades yet today. Display only:
+ * nothing is ordered.
  */
 export function SpikeList({
   day,
@@ -119,7 +129,7 @@ export function SpikeList({
 }: {
   day: SpikeDay
   rows: SpikeRow[]
-  refresh?: (symbols: string[]) => Promise<NowResult>
+  refresh?: (symbols: string[], day: string) => Promise<NowResult>
   note?: boolean
 }) {
   const id = `spike-${day.day}-h`
@@ -132,14 +142,16 @@ export function SpikeList({
       if (!refresh) return
       let next: NowResult
       try {
-        next = await refresh(ordered.map((r) => r.symbol))
+        next = await refresh(ordered.map((r) => r.symbol), day.day)
       } catch {
         // the action itself failed (the network, the server): say so and keep the prices already shown
         next = { ok: false, message: 'Live prices could not load.', quotes: result?.quotes ?? {}, at: Date.now() }
       }
       start(() => setResult(next))
     })
-  const now = live ? { quotes: result?.quotes ?? {}, asked: result !== null } : null
+  const now = live
+    ? { quotes: result?.quotes ?? {}, asked: new Set(result !== null ? askedSymbols(ordered.map((r) => r.symbol)) : []) }
+    : null
 
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="spike-list">
@@ -180,7 +192,7 @@ export function SpikeList({
             </thead>
             <tbody>
               {ordered.map((row) => (
-                <Row key={`${row.day}-${row.symbol}`} row={row} now={now} />
+                <Row key={`${row.day}-${row.symbol}`} row={row} day={day.day} now={now} />
               ))}
             </tbody>
           </table>

@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from test_plus5_stage import cheap_bars, infos, with_bar
 
-from advisor.models import ET
+from advisor.models import ET, DailyBar
 from advisor.premarket import Quote
 from advisor.spikes.floats import FloatReading
 from advisor.spikes.live import spikes_stage
@@ -377,3 +377,209 @@ def test_a_symbol_listed_twice_in_the_universe_counts_once(db):
     bars = {"A": hot("A"), "B": quiet("B")}
     got = spikes_stage(db, bars, [*infos(bars), *infos({"A": None})], NOW, floats=floats_of({"A": 1.0}))
     assert (got["priced"], got["heat"], got["listed"]) == (2, 1, 1)
+
+
+# Settling: list on Thursday's run (D = Thu 2026-12-03, J = Wed 2026-12-02), settle on Friday's run (NOW, J = Thu)
+# with D's bar added.
+THU = datetime(2026, 12, 3, 13, 15, tzinfo=UTC)
+WED = date(2026, 12, 2)
+D = date(2026, 12, 3)
+
+
+def wed_hot(symbol: str):
+    """Heat on Wed: closes $2.64 (+32%) on 1M shares."""
+    return cheap_bars(symbol, last_day=WED, last_change=0.32)
+
+
+def wed_quiet(symbol: str, price: float = 2.0):
+    return cheap_bars(symbol, last_day=WED, price=price)
+
+
+def on_a(bars: dict) -> dict:
+    """A reverse split 4 sessions before Wed for each stock: list A when it has heat."""
+    return {symbol: [(back(b, 4), 0.1)] for symbol, b in bars.items()}
+
+
+def d_bar(bars, high: float, close: float, open: float | None = None, volume: float = 1_000_000.0, day: date = D):
+    """The stock's bars with one more bar on `day` (opening at the last close unless `open` is given)."""
+    o = bars[-1].close if open is None else open
+    return [*bars, DailyBar(symbol=bars[-1].symbol, day=day, open=o, high=high, low=min(o, close) * 0.98,
+                            close=close, volume=volume, source="yfinance")]
+
+
+def listed_thursday(db, bars: dict, events: dict | None = None) -> None:
+    got = spikes_stage(db, bars, infos(bars), THU, splits=splits_of(on_a(bars) if events is None else events))
+    assert got["listed"] == len(rows(db, D)) > 0
+
+
+def row_of(db, symbol: str, day: date = D) -> dict:
+    return db.execute("select * from spike_watch where day = %s and symbol = %s", (day, symbol)).fetchone()
+
+
+def test_the_next_morning_settles_a_double_a_fifty_and_a_fall(db):
+    wed = {"DBL": wed_hot("DBL"), "F60": wed_hot("F60"), "FALL": wed_hot("FALL")}
+    listed_thursday(db, wed)
+    fri = {"DBL": d_bar(wed["DBL"], 5.28, 4.0), "F60": d_bar(wed["F60"], 2.64 * 1.6, 3.0),
+           "FALL": d_bar(wed["FALL"], 2.64 * 1.1, 2.0)}
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(on_a(wed)))
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "settled": 3, "days_settled": 1}
+    assert "settle_splits_error" not in got
+    by = {r["symbol"]: r for r in rows(db, D)}
+    assert {s: (r["doubled"], r["up50"], r["status"]) for s, r in by.items()} == {
+        "DBL": (True, True, "settled"), "F60": (False, True, "settled"), "FALL": (False, False, "settled")}
+    dbl = by["DBL"]
+    assert float(dbl["high_change"]) == pytest.approx(1.0)
+    assert float(dbl["close_change"]) == pytest.approx(4.0 / 2.64 - 1)
+    assert (float(dbl["d_open"]), float(dbl["d_high"]), float(dbl["d_close"])) == pytest.approx((2.64, 5.28, 4.0))
+    assert float(dbl["d_low"]) == pytest.approx(2.64 * 0.98)
+    assert float(dbl["d_dollar"]) == pytest.approx(4_000_000.0)
+    assert float(by["F60"]["high_change"]) == pytest.approx(0.6)
+    assert float(by["FALL"]["close_change"]) == pytest.approx(2.0 / 2.64 - 1)
+
+
+def test_a_double_on_thin_dollars_is_not_doubled(db):
+    wed = {"THIN": wed_hot("THIN")}
+    listed_thursday(db, wed)
+    fri = {"THIN": d_bar(wed["THIN"], 5.28, 2.0, volume=100_000.0)}  # $200,000 traded on D
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(on_a(wed)))
+    assert got["settled"] == 1
+    row = row_of(db, "THIN")
+    assert (row["doubled"], row["up50"], row["status"]) == (False, False, "settled")
+    assert float(row["d_dollar"]) == pytest.approx(200_000.0)
+    assert float(row["high_change"]) == pytest.approx(1.0)
+    assert day_row(db, D)["doubled"] == []
+
+
+def test_a_halted_stock_waits_then_is_no_price(db):
+    wed = {"HALT": wed_hot("HALT"), "GAP": wed_hot("GAP")}
+    listed_thursday(db, wed)
+    splits = splits_of(on_a(wed))
+    got = spikes_stage(db, wed, infos(wed), NOW, splits=splits)  # Friday: no bar on Thursday for either
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "open": 2, "days_settled": 1}
+    assert [(r["symbol"], r["status"], r["d_high"]) for r in rows(db, D)] == [
+        ("GAP", "open", None), ("HALT", "open", None)]
+
+    later = {"HALT": wed["HALT"], "GAP": d_bar(wed["GAP"], 3.0, 2.8, day=TODAY)}  # GAP trades again on Friday
+    monday = datetime(2026, 12, 7, 14, 15, tzinfo=UTC)  # J is Fri 12-04
+    got = spikes_stage(db, later, infos(later), monday, splits=splits)
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "no_price": 1, "open": 1}
+    assert row_of(db, "GAP")["status"] == "no_price" and row_of(db, "HALT")["status"] == "open"
+
+    fourth = datetime(2026, 12, 10, 14, 15, tzinfo=UTC)  # Thu 12-10: J is Wed 12-09, the 4th session after D
+    assert spikes_stage(db, later, infos(later), fourth, splits=splits)["open"] == 1
+    assert row_of(db, "HALT")["status"] == "open"
+
+    fifth = datetime(2026, 12, 11, 14, 15, tzinfo=UTC)  # Fri 12-11: J is Thu 12-10, the 5th session after D
+    got = spikes_stage(db, later, infos(later), fifth, splits=splits)
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "no_price": 1}
+    halt = row_of(db, "HALT")
+    assert (halt["status"], halt["doubled"], halt["up50"], halt["d_high"]) == ("no_price", None, None, None)
+
+
+def test_a_split_on_d_voids_the_row(db):
+    wed = {"VOID": wed_hot("VOID")}
+    listed_thursday(db, wed)
+    fri = {"VOID": d_bar(wed["VOID"], 5.28, 4.0)}
+    events = {"VOID": [*on_a(wed)["VOID"], (D, 0.5)]}
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(events))
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "void": 1, "days_settled": 1}
+    row = row_of(db, "VOID")
+    assert (row["status"], row["doubled"], row["d_high"]) == ("void", None, None)
+    day = day_row(db, D)
+    assert (day["doubled"], day["up50_count"], day["priced_d"]) == ([], 1, 1)  # a split is not a real double
+
+
+def test_a_split_day_by_shape_voids_the_row(db):
+    wed = {"SHAPE": wed_hot("SHAPE")}
+    listed_thursday(db, wed)
+    fri = {"SHAPE": d_bar(wed["SHAPE"], 6.0, 5.6, open=5.6, volume=500_000.0)}  # opens 2x up on thin volume
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(on_a(wed)))
+    assert got["void"] == 1
+    assert row_of(db, "SHAPE")["status"] == "void"
+    day = day_row(db, D)
+    assert (day["doubled"], day["up50_count"], day["priced_d"]) == ([], 0, 1)
+
+
+def test_a_failed_split_check_at_settle_time_settles_on_split_days_alone(db):
+    wed = {"DBL": wed_hot("DBL"), "SHAPE": wed_hot("SHAPE")}
+    listed_thursday(db, wed)
+    fri = {"DBL": d_bar(wed["DBL"], 5.28, 4.0), "SHAPE": d_bar(wed["SHAPE"], 6.0, 5.6, open=5.6, volume=500_000.0)}
+
+    def broken(symbols):
+        raise RuntimeError("Yahoo said no " + "x" * 300)
+
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=broken)
+    assert got["settle_splits_error"] == f"RuntimeError: Yahoo said no {'x' * 300}"[:200]
+    assert got["skipped"].startswith("split check failed")  # the listing is skipped; the settling still runs
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "settled": 1, "void": 1, "days_settled": 1}
+    assert (row_of(db, "DBL")["status"], row_of(db, "SHAPE")["status"]) == ("settled", "void")
+    assert [d["symbol"] for d in day_row(db, D)["doubled"]] == ["DBL"]
+
+
+def test_the_day_counts_every_doubler_and_marks_the_misses(db):
+    wed = {"LIST": wed_hot("LIST"), "HEAT": wed_hot("HEAT"), "NONE": wed_quiet("NONE"), "SPLT": wed_quiet("SPLT"),
+           "UP60": wed_quiet("UP60"), "SPLD": wed_quiet("SPLD"), "QUIET": wed_quiet("QUIET"),
+           "HALT": wed_quiet("HALT"), "DEAR": wed_quiet("DEAR", price=25.0)}
+    events = {"LIST": on_a(wed)["LIST"], "SPLT": [(back(wed["SPLT"], 10), 0.1)]}
+    listed_thursday(db, wed, events)
+    assert [r["symbol"] for r in rows(db, D)] == ["LIST"]  # HEAT has heat but no split and no float
+    fri = {
+        "LIST": d_bar(wed["LIST"], 2.64 * 2.5, 5.0),
+        "HEAT": d_bar(wed["HEAT"], 2.64 * 2.2, 4.0),
+        "NONE": d_bar(wed["NONE"], 4.2, 3.0),  # no heat on J, no split: a miss with nothing to see
+        "SPLT": d_bar(wed["SPLT"], 4.1, 2.5),  # no heat on J, a reverse split 10 sessions before
+        "UP60": d_bar(wed["UP60"], 3.2, 2.2),  # up 60%, not doubled
+        "SPLD": d_bar(wed["SPLD"], 4.4, 4.2, open=4.2, volume=500_000.0),  # a split by shape: not counted
+        "QUIET": d_bar(wed["QUIET"], 2.04, 2.0),
+        "HALT": wed["HALT"],  # no bar on D: not priced
+        "DEAR": d_bar(wed["DEAR"], 60.0, 55.0),  # $25 on J: outside the band
+    }
+    asked = []
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(events, asked))
+    assert ["HEAT", "LIST", "NONE", "SPLD", "SPLT"] in asked  # one settle-time call: the row and the candidates
+    assert (got["settled"], got["days_settled"]) == (1, 1)
+    day = day_row(db, D)
+    assert day["settled_at"] is not None
+    assert (day["priced_d"], day["up50_count"]) == (7, 5)
+    assert [(d["symbol"], d["on"]) for d in day["doubled"]] == [
+        ("LIST", "A"), ("HEAT", "heat"), ("NONE", "none"), ("SPLT", "split")]
+    assert [d["high"] for d in day["doubled"]] == pytest.approx([1.5, 1.2, 1.1, 1.05])
+    assert [d["close"] for d in day["doubled"]] == pytest.approx([5.0 / 2.64 - 1, 4.0 / 2.64 - 1, 0.5, 0.25])
+    assert row_of(db, "LIST")["doubled"] is True
+
+
+def test_a_doubler_on_both_lists_is_marked_a_plus_f(db):
+    wed = {"BOTH": wed_hot("BOTH"), "ONLYF": wed_hot("ONLYF")}
+    spikes_stage(db, wed, infos(wed), THU, splits=splits_of({"BOTH": on_a(wed)["BOTH"]}),
+                 floats=floats_of({"BOTH": 300_000.0, "ONLYF": 300_000.0}))
+    fri = {"BOTH": d_bar(wed["BOTH"], 6.0, 5.0), "ONLYF": d_bar(wed["ONLYF"], 5.5, 5.0)}
+    spikes_stage(db, fri, infos(fri), NOW, splits=splits_of({"BOTH": on_a(wed)["BOTH"]}))
+    assert [(d["symbol"], d["on"]) for d in day_row(db, D)["doubled"]] == [("BOTH", "A+F"), ("ONLYF", "F")]
+
+
+def test_todays_list_is_not_settled_the_same_morning(db):
+    a = hot("A")
+    bars = {"A": with_bar(a, TODAY, 2.64, 6.0, 2.6, 5.0)}  # a bar dated today is never read
+    splits = splits_of({"A": [(back(a, 4), 0.1)]})
+    got = spikes_stage(db, bars, infos(bars), NOW, splits=splits)
+    assert got["listed"] == 1 and {k: got[k] for k in SETTLE} == SETTLE
+    assert spikes_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), splits=splits) == SETTLE
+    [row] = rows(db)
+    assert (row["status"], row["d_high"], row["doubled"]) == ("open", None, None)
+    day = day_row(db)
+    assert (day["settled_at"], day["priced_d"], day["doubled"]) == (None, None, None)
+
+
+def test_old_days_are_pruned(db):
+    old, edge = TODAY - timedelta(days=731), TODAY - timedelta(days=730)
+    for day in (old, edge):
+        repo.insert_spike_day(db, {"day": day, "j_day": day - timedelta(days=1), "priced": 1, "heat": 1, "on_a": 1,
+                                   "on_f": 0, "listed": 1})
+        repo.insert_spike_rows(db, [{
+            "day": day, "j_day": day - timedelta(days=1), "symbol": "OLD", "on_a": True, "on_f": False,
+            "j_close": 2.64, "j_change": 0.32, "dollar_volume": 2.64e6, "up20": True, "prior100": False,
+            "run5": False, "volx10": False, "float_source": "unknown"}])
+    bars = {"QUIET": quiet("QUIET")}
+    spikes_stage(db, bars, infos(bars), NOW)
+    assert day_row(db, old) is None and rows(db, old) == []
+    assert day_row(db, edge) is not None and [r["symbol"] for r in rows(db, edge)] == ["OLD"]

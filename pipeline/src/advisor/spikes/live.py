@@ -6,7 +6,9 @@ the holdings advice.
 """
 
 import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime, timedelta
 
 import psycopg
@@ -16,7 +18,7 @@ from advisor.plus5.live import _upto
 from advisor.premarket import Premarket, quotes_for
 from advisor.runners.live import Splits
 from advisor.runners.rule import Series, split_days
-from advisor.schedule import market_close_et, previous_sessions
+from advisor.schedule import market_close_et, previous_sessions, sessions_between
 from advisor.spikes.floats import (
     PARTIAL_BELOW,
     FloatLookup,
@@ -27,13 +29,18 @@ from advisor.spikes.floats import (
 )
 from advisor.spikes.rule import (
     FLOAT_MAX,
+    PRICE_MAX,
+    PRICE_MIN,
     RS_SESSIONS,
     Heat,
+    NextDay,
     SplitEvents,
     eligible,
     heat_at,
+    next_day,
     reverse_split_since,
     split_after,
+    voided,
 )
 from advisor.store import repo
 
@@ -187,17 +194,146 @@ def _row(
     }
 
 
-def _settle(
+@dataclass(frozen=True)
+class _Move:
+    """A priced stock's D against its J, from this run's bars (indices into `s`)."""
+
+    symbol: str
+    s: Series
+    j: int
+    d: int
+    result: NextDay
+
+
+@dataclass(frozen=True)
+class _Settling:
+    """What the settle writes: the summary counts, each row's fields by id and each day's count."""
+
+    counts: dict
+    rows: list[tuple[int, dict]]
+    days: list[tuple[date, dict]]
+
+
+def _at(s: Series | None, day: date) -> int | None:
+    """The index of the stock's bar on `day`, or None without one."""
+    if s is None:
+        return None
+    i = bisect_left(s.days, day)
+    return i if i < len(s.days) and s.days[i] == day else None
+
+
+def _usable(result: NextDay) -> bool:
+    """Every number of D's result is finite, so nothing stored is NaN or infinite."""
+    return all(math.isfinite(getattr(result, f.name)) for f in fields(result) if f.name not in ("doubled", "up50"))
+
+
+def _gave_up(waiting: Sequence[Mapping], j_day: date) -> set[int]:
+    """The ids of the waiting rows whose GIVE_UP-th session after D is on or before J (as +5% Chance)."""
+    if not waiting:
+        return set()
+    sessions = sessions_between(min(row["day"] for row in waiting), j_day)
+    return {row["id"] for row in waiting if bisect_right(sessions, row["day"]) + GIVE_UP - 1 < len(sessions)}
+
+
+def _row_fields(row: Mapping, s: Series | None, events: SplitEvents, gave_up: bool) -> dict:
+    """The settled fields of one listed row; {} leaves it open. No bar on D (or on J) is `no_price` once the stock
+    has a bar after D or it `gave_up`; a split touching J-1, J or D is `void`."""
+    j, d = _at(s, row["j_day"]), _at(s, row["day"])
+    if s is None or j is None or d is None:
+        later = s is not None and s.days[-1] > row["day"]
+        return {"status": "no_price"} if later or gave_up else {}
+    if voided(s, j, d, split_days(s), events):
+        return {"status": "void"}
+    j_close = float(s.close[j])
+    if not (math.isfinite(j_close) and j_close > 0):
+        return {"status": "no_price"}
+    result = next_day(s, j, d)
+    if not _usable(result):
+        return {"status": "no_price"}
+    return {**asdict(result), "status": "settled"}
+
+
+def _moves(series: Mapping[str, Series], symbols: Sequence[str], j_day: date, d_day: date) -> list[_Move]:
+    """The universe stocks priced on both J and D with J's close in the price band: the day's whole market."""
+    found = []
+    for symbol in symbols:
+        s = series.get(symbol)
+        j, d = _at(s, j_day), _at(s, d_day)
+        if s is None or j is None or d is None or not PRICE_MIN <= float(s.close[j]) <= PRICE_MAX:
+            continue
+        found.append(_Move(symbol, s, j, d, next_day(s, j, d)))
+    return found
+
+
+def _on(move: _Move, marks: Mapping[str, tuple[bool, bool]], events: SplitEvents) -> str:
+    """Where a doubler was the night before: on a list, else with heat on J, else after a recent reverse split."""
+    if move.symbol in marks:
+        a, f = marks[move.symbol]
+        return "A+F" if a and f else "A" if a else "F"
+    if move.j >= 1 and heat_at(move.s, move.j, split_days(move.s)).any:
+        return "heat"
+    split = reverse_split_since(move.s, move.j, events)
+    return "split" if split is not None and split[0] <= RS_SESSIONS else "none"
+
+
+def _day_count(moves: Sequence[_Move], marks: Mapping[str, tuple[bool, bool]],
+               events: Mapping[str, SplitEvents]) -> dict:
+    """A day's whole-market count: how many were priced, how many rose 50% (a split by shape left out) and every
+    real doubler (a split touching J-1, J or D left out), biggest high first."""
+    up50 = sum(1 for m in moves if m.result.up50 and not split_days(m.s)[m.d])
+    doubled = []
+    for m in moves:
+        found = events.get(m.symbol, [])
+        if m.result.doubled and _usable(m.result) and not voided(m.s, m.j, m.d, split_days(m.s), found):
+            doubled.append({"symbol": m.symbol, "high": m.result.high_change, "close": m.result.close_change,
+                            "on": _on(m, marks, found)})
+    doubled.sort(key=lambda x: (-x["high"], x["symbol"]))
+    return {"priced_d": len(moves), "up50_count": up50, "doubled": doubled}
+
+
+def _settling(
     conn: psycopg.Connection,
     series: Mapping[str, Series],
     universe: Sequence[SymbolInfo],
-    today: date,
     j_day: date,
     splits: Splits | None,
-) -> dict:
-    """Settle earlier mornings' rows and days from this run's bars. A stub until the settling is built: it settles
-    nothing and returns its counts at zero, so the run summary's keys stay the same."""
-    return {"settled": 0, "void": 0, "no_price": 0, "open": 0, "days_settled": 0}
+) -> _Settling:
+    """Settle earlier mornings from this run's bars (reads and the one split fetch only; nothing is written here).
+
+    Every open row dated J or earlier is graded against its J (`settled`, `void`, `no_price`, or left `open`), and
+    every unsettled day dated J or earlier gets its whole-market count. The split events of the rows with a bar on
+    D and of the days' doubler candidates are fetched in one `splits` call; one that raises is named under
+    `settle_splits_error` and the settling goes on with `split_days` alone.
+    """
+    open_rows = repo.open_spike_rows(conn, j_day)
+    days = repo.unsettled_spike_days(conn, j_day)
+    symbols = sorted({info.symbol for info in universe})
+    moves = {day["day"]: _moves(series, symbols, day["j_day"], day["day"]) for day in days}
+
+    asked = {row["symbol"] for row in open_rows if _at(series.get(row["symbol"]), row["day"]) is not None}
+    asked |= {m.symbol for found in moves.values() for m in found if m.result.doubled}
+    counts: dict = {"settled": 0, "void": 0, "no_price": 0, "open": 0, "days_settled": len(days)}
+    events: Mapping[str, SplitEvents] = {}
+    if splits is not None and asked:
+        try:
+            events = splits(sorted(asked))
+        except Exception as exc:  # noqa: BLE001 - display only: split_days still voids a split by its shape
+            counts["settle_splits_error"] = f"{type(exc).__name__}: {exc}"[:200]
+
+    waiting = [row for row in open_rows if _at(series.get(row["symbol"]), row["day"]) is None]
+    gave_up = _gave_up(waiting, j_day)
+    updates = []
+    for row in open_rows:
+        found = events.get(row["symbol"], [])
+        settled = _row_fields(row, series.get(row["symbol"]), found, row["id"] in gave_up)
+        if not settled:  # no bar on D yet: tried again next run
+            counts["open"] += 1
+            continue
+        updates.append((row["id"], settled))
+        counts[settled["status"]] += 1
+    counted = [(day["day"], _day_count(moves[day["day"]], repo.spike_marks(conn, day["day"]), events))
+               for day in days]
+    return _Settling(counts, updates, counted)
 
 
 def spikes_stage(
@@ -219,9 +355,12 @@ def spikes_stage(
     still runs. Otherwise the stocks with heat on J are checked for splits (`splits`, once), a stock with a split
     after J is dropped, their floats are read (`floats`, once, each fresh reading saved) and the listed stocks'
     pre-market prices fetched (`premarket`, once, display only: it neither filters nor orders the list), all
-    before any write; a float fetch that raises is named under `float_error` and saved readings stand in. The
-    morning's spike_days row, even with nothing listed, and its rows are stored with the settling in one
-    transaction; a listed row the store turned away is named under `store_error`.
+    before any write; a float fetch that raises is named under `float_error` and saved readings stand in.
+
+    Every run settles the rows and days dated J or earlier from this run's bars (see `_settling`; its split fetch
+    also happens before any write) and prunes rows and days older than KEPT. The settling, the pruning, the
+    morning's spike_days row (even with nothing listed) and its rows are written in one transaction; a listed row
+    the store turned away is named under `store_error`.
     """
     today = now_utc.astimezone(ET).date()
     j_day = previous_sessions(today - timedelta(days=1), 1)[0]
@@ -232,12 +371,17 @@ def spikes_stage(
     saves: list[dict] = []
     if market_close_et(today) is not None and not repo.spikes_listed(conn, today):
         listing, day, rows, saves = _listing(conn, series, universe, today, j_day, splits, premarket, floats)
+    settling = _settling(conn, series, universe, j_day, splits)
     with conn.transaction():
-        counts = _settle(conn, series, universe, today, j_day, splits)
+        for row_id, settled in settling.rows:
+            repo.update_spike_row(conn, row_id, **settled)
+        for settled_day, count in settling.days:
+            repo.settle_spike_day(conn, settled_day, **count)
+        repo.prune_spikes(conn, today - KEPT)
         repo.save_floats(conn, saves)
         if day is not None:
             stored = repo.insert_spike_rows(conn, rows) if repo.insert_spike_day(conn, day) else 0
             if stored < len(rows):  # another run's list got there first; this run's list is not stored whole
                 listing["store_error"] = f"stored {stored} of {len(rows)} rows"
             listing["listed"] = stored
-    return {**listing, **counts}
+    return {**listing, **settling.counts}

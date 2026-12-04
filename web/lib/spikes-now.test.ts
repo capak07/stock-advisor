@@ -76,6 +76,22 @@ describe('fetchNow', () => {
     expect(most).toBeLessThanOrEqual(6)
   })
 
+  it("asks the chart base YAHOO_CHART_URL names (the e2e stub), a class share's dot as a dash", async () => {
+    const before = process.env.YAHOO_CHART_URL
+    process.env.YAHOO_CHART_URL = 'http://127.0.0.1:9/chart'
+    try {
+      const asked: string[] = []
+      await fetchNow(['ZZAA', 'ZZ.B'], async (url: string) => {
+        asked.push(url)
+        return Response.json(chart(2))
+      })
+      expect(asked).toEqual(['http://127.0.0.1:9/chart/ZZAA?range=1d&interval=1d', 'http://127.0.0.1:9/chart/ZZ-B?range=1d&interval=1d'])
+    } finally {
+      if (before === undefined) delete process.env.YAHOO_CHART_URL
+      else process.env.YAHOO_CHART_URL = before
+    }
+  })
+
   it('asks once per symbol and never throws when fetch does', async () => {
     let calls = 0
     const out = await fetchNow(['ZZAA', 'ZZAA'], async () => {

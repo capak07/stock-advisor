@@ -47,6 +47,21 @@ test('the menu opens Spike watch after +5% Chance and the page shows today\'s li
   await expect(page.locator('main')).not.toContainText(/\bbuy\b|will rise|will spike|recommend/i)
 })
 
+test("Refresh fills the Now column with the live price, its change from J's close and the day's high", async ({ page }) => {
+  await seedSpikeDay()
+  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50
+  await seedSpikeRow({ symbol: 'ZS1', jClose: 1 })
+  await page.goto('/spikes')
+  const newest = lists(page).first()
+  const now = newest.getByTestId('spike-now')
+  await expect(now).toHaveText('')
+  await newest.getByRole('button', { name: 'Refresh live prices' }).click()
+  await expect(now).toContainText('US$1.45')
+  await expect(now).toContainText('+45.0%')
+  await expect(now).toContainText('high US$1.50')
+  await expect(newest.getByTestId('spike-now-status')).toHaveText(/^Live prices for 1 of 1\. \d{1,2}:\d{2} [AP]M New York time\.$/)
+})
+
 test('the record counts a settled double, and the earlier list shows each result', async ({ page }) => {
   await seedSpikeDay()
   await seedSpikeRow({ symbol: 'ZS1' })

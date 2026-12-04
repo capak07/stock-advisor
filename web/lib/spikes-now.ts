@@ -1,10 +1,12 @@
 /**
  * Spike watch's Now column: the latest price and the day's high so far for the listed stocks, fetched on demand by
  * the page's Refresh (the owner's 2026-10-28 decision: live prices on demand), one Yahoo chart request per stock, as
- * the top bar's Refresh does (lib/quotes.ts). Display only; nothing is stored.
+ * the top bar's Refresh does (lib/quotes.ts), from the chart base the 1D charts use (lib/intraday.ts chartBase, so the
+ * e2e tests reach their Yahoo stub). Display only; nothing is stored.
  */
 
-import { getJson, yahooUrl, type Fetch } from './quotes'
+import { chartBase } from './intraday'
+import { getJson, type Fetch } from './quotes'
 
 /** The most stocks one Refresh asks for. */
 export const NOW_MAX = 60
@@ -27,6 +29,11 @@ export interface NowResult {
   quotes: Record<string, NowQuote>
   at: number
 }
+
+/** Yahoo's daily chart for one stock, from the chart base `YAHOO_CHART_URL` names (the e2e stub) or Yahoo's. Yahoo writes
+ * a class share's dot as a dash (BRK.B is BRK-B). */
+const nowUrl = (symbol: string): string =>
+  `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=1d`
 
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 
@@ -57,9 +64,7 @@ export async function fetchNow(
     const batch = asked.slice(i, i + AT_ONCE)
     const answers = await Promise.all(
       batch.map(async (symbol) => {
-        // Yahoo writes a class share's dot as a dash (BRK.B is BRK-B)
-        const url = yahooUrl(symbol.replaceAll('.', '-'))
-        return parseNow(await getJson(fetchImpl, url, { headers: { 'User-Agent': 'Mozilla/5.0 (stock-advisor)' } }))
+        return parseNow(await getJson(fetchImpl, nowUrl(symbol), { headers: { 'User-Agent': 'Mozilla/5.0 (stock-advisor)' } }))
       }),
     )
     batch.forEach((symbol, k) => {

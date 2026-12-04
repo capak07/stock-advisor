@@ -88,8 +88,11 @@ export const FALLBACK_LINE = 'Ranked by the model: pre-market prices did not loa
 /** Under a morning with no pre-market reading at all (from before the reading began): its list is the model's order. */
 export const MODEL_ORDER_LINE = "Ranked by the model's chance."
 
-/** Over a morning's list as ranked, when its list by the model's order sits beside it (hasBothOrders). */
-export const PREMARKET_ORDER_TITLE = 'Ranked by the 8:20 pre-market move'
+/**
+ * Over a morning's list as ranked, when its list by the model's order sits beside it (hasBothOrders). No time: the
+ * intro says "about 8:25 ET" and each row gives its reading's time.
+ */
+export const PREMARKET_ORDER_TITLE = 'Ranked by the pre-market move'
 
 /** Over a morning's list by the model's order (modelTop), beside the list as ranked. */
 export const MODEL_ORDER_TITLE = "Ranked by the model's chance"

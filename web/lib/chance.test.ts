@@ -369,7 +369,7 @@ describe('copy', () => {
     )
   })
   it('names the two orders', () => {
-    expect(PREMARKET_ORDER_TITLE).toBe('Ranked by the 8:20 pre-market move')
+    expect(PREMARKET_ORDER_TITLE).toBe('Ranked by the pre-market move')
     expect(MODEL_ORDER_TITLE).toBe("Ranked by the model's chance")
   })
 })

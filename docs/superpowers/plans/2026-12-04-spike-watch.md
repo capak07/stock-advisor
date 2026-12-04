@@ -527,6 +527,7 @@ definitions.
 1. The owner reviews the branch, applies migration 0025 to Supabase, then merges and pushes `spike-watch`.
 2. On the first live morning I check two things:
    - the pre-open run summary's `spikes` keys and the page;
-   - the app's list against the PC trial's list for the same night.
-3. With the owner's OK, remove the PC task: `Unregister-ScheduledTask -TaskName 'stock-advisor squeeze watch'`. Its
+   - the app's list against the trial's rules re-run by hand for the same night (`squeeze_watch.py`; nothing
+     scheduled on the PC).
+3. Done on 2026-12-04, before the build finished: the PC task was removed at the owner's request. Its
    `squeeze_watch/record.txt` stays as the trial's record.

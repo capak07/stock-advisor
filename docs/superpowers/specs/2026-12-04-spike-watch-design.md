@@ -27,8 +27,9 @@ their `.txt` outputs; seven years of daily bars on today's listed stocks, then t
   20% over the following year (Kim, Klein and Rosenfeld 2008).
 
 So it is a watch list, not picks: it narrows about 3,500 cheap stocks to 30-50 names a morning, of which about 1 in 30
-doubles. A local trial of the same rules started on the owner's PC on 2026-12-04 (`pipeline/.cache/diag/
-squeeze_watch.py`, run by a Windows scheduled task) and keeps a before-the-fact record until this ships.
+doubles. A local trial of the same rules ran on the owner's PC on 2026-12-04 (`pipeline/.cache/diag/
+squeeze_watch.py`). Its Windows scheduled task was removed the same day at the owner's request (no recurring jobs on
+the PC), so from launch the cloud run is the only place the list is built.
 
 ## Goals
 
@@ -227,6 +228,7 @@ a phone; and the test layout.
 7. A stock with a split dated after J is left off the list, as +5% Chance does.
 8. The 8:20 pre-market move shown but not used to filter or order.
 9. Settled the next morning from daily bars, not live.
-10. The PC trial's nights are not imported, since they use a different universe and build time. The PC task keeps
-    running until the app's first list, then is removed with the owner's OK; its record stays as the trial's.
+10. The PC trial's nights are not imported, since they use a different universe and build time. The PC task was
+    removed on 2026-12-04 at the owner's request ("I don't want it on pc, it won't be running all the time"); its
+    record stays as the trial's.
 11. A list once stored for a morning is never replaced or topped up by a re-run.

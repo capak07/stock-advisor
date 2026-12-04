@@ -93,6 +93,7 @@ def test_successful_run_is_published_with_a_per_market_summary(db, tmp_path):
     row = run_row(db, outcome.run_id)
     assert row["published"] is True
     assert (row["sources_ok"], row["sources_total"]) == (3, 3)
+    assert row["summary"]["spikes"].pop("seconds") >= 0  # the Spike watch stage's time, on the real clock
     assert row["summary"] == {
         "markets": {
             "US": {

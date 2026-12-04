@@ -126,9 +126,10 @@ def heat_at(s: Series, j: int, suspect: np.ndarray, events: SplitEvents = ()) ->
 
 
 def reverse_split_since(s: Series, j: int, events: SplitEvents) -> tuple[int, date, float] | None:
-    """The latest reverse split dated on or before J: (sessions from its bar to J, its day, its ratio)."""
+    """The latest reverse split dated on or before J: (sessions from its bar to J, its day, its ratio). A split dated
+    before the stock's first loaded bar is ignored: its session count is unknown."""
     j_day = s.days[j]
-    reverse = [(day, ratio) for day, ratio in events if ratio < 1 and day <= j_day]
+    reverse = [(day, ratio) for day, ratio in events if ratio < 1 and s.days[0] <= day <= j_day]
     if not reverse:
         return None
     day, ratio = max(reverse, key=lambda e: e[0])

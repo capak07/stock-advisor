@@ -6,8 +6,9 @@ the holdings advice.
 """
 
 import math
+import time
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime, timedelta
 
@@ -23,6 +24,7 @@ from advisor.spikes.floats import (
     PARTIAL_BELOW,
     FloatLookup,
     FloatReading,
+    answered,
     coverage,
     reading_of,
     resolve,
@@ -45,6 +47,7 @@ from advisor.spikes.rule import (
 from advisor.store import repo
 
 MIN_PRICED = 0.80  # the share of the universe with a bar on J below which nothing is listed (a partial fetch)
+MIN_CHECKED = 0.80  # the share of the stocks with heat the split check answered below which nothing is listed
 MIN_ANSWERED = 0.80  # the share of the listed stocks `priced` or `no_trades` below which the pre-market is named thin
 KEPT = timedelta(days=730)
 GIVE_UP = 5  # US sessions after a row's day with still no bar on it before it is `no_price` (as +5% Chance)
@@ -95,12 +98,18 @@ def _listing(
 
     kept = _hot(series, universe, j_day)
     events: Mapping[str, SplitEvents] = {}
+    unchecked = 0
     if splits is not None and kept:
         try:
             events = splits(list(kept))
         except Exception as exc:  # noqa: BLE001 - a list without its split check could list a split's fake heat
             counts["skipped"] = f"split check failed: {type(exc).__name__}: {exc}"[:200]
             return counts, None, [], []
+        checked = {symbol: s for symbol, s in kept.items() if symbol in events}  # a symbol left out: not checked
+        if len(checked) < MIN_CHECKED * len(kept):
+            counts["skipped"] = f"split check failed: only {len(checked)} of {len(kept)} checked"
+            return counts, None, [], []
+        unchecked, kept = len(kept) - len(checked), checked
 
     dropped, hot = 0, {}
     for symbol, s in kept.items():  # pass 2, with the split events
@@ -134,7 +143,7 @@ def _listing(
         reading, source = resolved[symbol]
         on_a = split is not None and split[0] <= RS_SESSIONS
         on_f = (source in ("yahoo", "saved") and reading is not None and reading.float_shares is not None
-                and reading.float_shares < FLOAT_MAX)
+                and 0 < reading.float_shares < FLOAT_MAX)
         if on_a or on_f:
             rows.append(_row(today, j_day, symbol, names_of.get(symbol), s, heat, split, reading, source, on_a, on_f))
 
@@ -154,15 +163,32 @@ def _listing(
 
     on_a = sum(row["on_a"] for row in rows)
     on_f = sum(row["on_f"] for row in rows)
-    counts.update(heat=len(hot), on_a=on_a, on_f=on_f, listed=len(rows), dropped_split=dropped,
-                  float={**tally, "partial": partial})
+    counts.update(heat=len(hot), on_a=on_a, on_f=on_f, listed=len(rows), dropped_split=dropped)
+    if unchecked:
+        counts["unchecked"] = unchecked
+    counts["float"] = {**tally, "partial": partial}
     day = {"day": today, "j_day": j_day, "priced": priced, "heat": len(hot), "on_a": on_a, "on_f": on_f,
            "listed": len(rows), "dropped_split": dropped, "float_yahoo": tally["yahoo"], "float_saved": tally["saved"],
            "float_none": tally["none"], "float_unknown": tally["unknown"], "float_partial": partial}
     saves = [{"symbol": symbol, "float_shares": r.float_shares, "shares_out": r.shares_out,
               "market_cap": r.market_cap, "short_pct": r.short_pct, "read_on": r.read_on}
-             for symbol, r in fresh.items()]
+             for symbol, r in _to_save(fresh, saved).items()]
     return counts, day, rows, saves
+
+
+def _to_save(fresh: Mapping[str, FloatReading], saved: Mapping[str, FloatReading]) -> dict[str, FloatReading]:
+    """The fresh readings to save (a float of 0 or less as no float, refusals left out). A fresh answer without a
+    float never overwrites a saved reading with one."""
+    found = {}
+    for symbol, reading in fresh.items():
+        r = answered(reading)
+        if r is None:
+            continue
+        kept = saved.get(symbol)
+        if r.float_shares is None and kept is not None and kept.float_shares is not None:
+            continue
+        found[symbol] = r
+    return found
 
 
 def _row(
@@ -238,8 +264,11 @@ def _given_up(days: Iterable[date], j_day: date) -> set[date]:
 
 def _row_fields(row: Mapping, s: Series | None, events: SplitEvents, gave_up: bool) -> dict:
     """The settled fields of one listed row; {} leaves it open. No bar on D (or on J) is `no_price` once the stock
-    has a bar after D or it `gave_up`; a split touching J-1, J or D is `void`."""
+    has a bar after D or it `gave_up`; a split touching J-1, J or D is `void`. A bar on D with no volume (a stock
+    halted all day) counts as no bar on D."""
     j, d = _at(s, row["j_day"]), _at(s, row["day"])
+    if s is not None and d is not None and float(s.volume[d]) == 0:
+        d = None
     if s is None or j is None or d is None:
         later = s is not None and s.days[-1] > row["day"]
         return {"status": "no_price"} if later or gave_up else {}
@@ -313,7 +342,8 @@ def _settling(
     `priced` stocks have bars on both its J and D in this run (a thin fetch waits for a later run, counted under
     `days_waiting`), or regardless once GIVE_UP sessions after D are on or before J. The split events of the rows
     with a bar on D and of the counted days' up-50% stocks are fetched in one `splits` call; one that raises is
-    named under `settle_splits_error` and the settling goes on with `split_days` alone.
+    named under `settle_splits_error` and the settling goes on with `split_days` alone; the symbols asked that its
+    answer leaves out (not checked) settle the same way and are counted under `settle_unchecked`.
     """
     open_rows = repo.open_spike_rows(conn, j_day)
     days = repo.unsettled_spike_days(conn, j_day)
@@ -338,6 +368,10 @@ def _settling(
             events = splits(sorted(asked))
         except Exception as exc:  # noqa: BLE001 - display only: split_days still voids a split by its shape
             counts["settle_splits_error"] = f"{type(exc).__name__}: {exc}"[:200]
+        else:
+            missing = sum(1 for symbol in asked if symbol not in events)  # not checked: settled on split_days alone
+            if missing:
+                counts["settle_unchecked"] = missing
 
     updates = []
     for row in open_rows:
@@ -361,23 +395,28 @@ def spikes_stage(
     splits: Splits | None = None,
     premarket: Premarket | None = None,
     floats: FloatLookup | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict:
     """Settle every earlier list, then store this morning's watch list.
 
     J is the last US session before the run's New York date; no bar after J is read. Nothing is listed on a day
     that is not a US session or that already has a list (a list once stored never changes). With fewer than
-    MIN_PRICED of the universe priced for J (a throttled fetch), or a split check that raised, nothing is listed or
+    MIN_PRICED of the universe priced for J (a throttled fetch), or a split check that raised or checked fewer than
+    MIN_CHECKED of the stocks with heat (a symbol its answer leaves out was not checked), nothing is listed or
     written for the morning and the summary says why under `skipped`, so a later run that morning lists; settling
-    still runs. Otherwise the stocks with heat on J are checked for splits (`splits`, once), a stock with a split
-    after J is dropped, their floats are read (`floats`, once, each fresh reading saved) and the listed stocks'
-    pre-market prices fetched (`premarket`, once, display only: it neither filters nor orders the list), all
-    before any write; a float fetch that raises is named under `float_error` and saved readings stand in.
+    still runs. Otherwise the stocks with heat on J are checked for splits (`splits`, once), the ones not checked
+    are left off both lists (counted under `unchecked`), a stock with a split after J is dropped, their floats are
+    read (`floats`, once, each fresh reading saved unless it has no float and the saved one has) and the listed
+    stocks' pre-market prices fetched (`premarket`, once, display only: it neither filters nor orders the list),
+    all before any write; a float fetch that raises is named under `float_error` and saved readings stand in.
 
     Every run settles the rows and days dated J or earlier from this run's bars (see `_settling`; its split fetch
     also happens before any write) and prunes rows and days older than KEPT. The settling, the pruning, the
     morning's spike_days row (even with nothing listed) and its rows are written in one transaction; a listed row
-    the store turned away is named under `store_error`.
+    the store turned away is named under `store_error`. The stage's time on `clock`, in seconds to 0.1, goes under
+    `seconds`.
     """
+    started = clock()
     today = now_utc.astimezone(ET).date()
     j_day = previous_sessions(today - timedelta(days=1), 1)[0]
     series = _upto(bars, j_day)
@@ -400,4 +439,4 @@ def spikes_stage(
             if stored < len(rows):  # another run's list got there first; this run's list is not stored whole
                 listing["store_error"] = f"stored {stored} of {len(rows)} rows"
             listing["listed"] = stored
-    return {**listing, **settling.counts}
+    return {**listing, **settling.counts, "seconds": round(clock() - started, 1)}

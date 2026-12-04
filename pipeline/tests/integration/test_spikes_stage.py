@@ -5,16 +5,21 @@ from test_plus5_stage import cheap_bars, infos, with_bar
 
 from advisor.models import ET, DailyBar
 from advisor.premarket import Quote
+from advisor.spikes import live
 from advisor.spikes.floats import FloatReading
-from advisor.spikes.live import spikes_stage
 from advisor.store import repo
 
 NOW = datetime(2026, 12, 4, 13, 15, tzinfo=UTC)  # Friday 8:15 a.m. in New York: J is Thu 2026-12-03
 J = date(2026, 12, 3)
 TODAY = date(2026, 12, 4)
-SETTLE = {"settled": 0, "void": 0, "no_price": 0, "open": 0, "days_settled": 0}
+SETTLE = {"settled": 0, "void": 0, "no_price": 0, "open": 0, "days_settled": 0, "seconds": 0.0}  # on a still clock
 NO_FLOATS = {"yahoo": 0, "saved": 0, "none": 0, "unknown": 0, "partial": False}
 AT = datetime(2026, 12, 4, 8, 20, tzinfo=ET)
+
+
+def spikes_stage(*args, **kwargs) -> dict:
+    """The stage on a clock that stands still, so every summary's `seconds` is 0.0."""
+    return live.spikes_stage(*args, **{"clock": lambda: 1000.0, **kwargs})
 
 
 def hot(symbol: str, last_change: float = 0.32, **kwargs):
@@ -40,6 +45,12 @@ def splits_of(events: dict, asked: list | None = None):
         return {s: list(events.get(s, [])) for s in symbols}
 
     return splits
+
+
+def splits_missing(events: dict, missing: set[str]):
+    """A split fetcher that leaves the `missing` symbols out of its answer (not checked), as a failed lookup does."""
+    answer = splits_of(events)
+    return lambda symbols: answer([s for s in symbols if s not in missing])
 
 
 def floats_of(table: dict[str, float | None], asked: list | None = None, read_on: date = TODAY):
@@ -101,6 +112,20 @@ def test_a_split_thirty_sessions_back_is_list_a_and_a_forward_split_is_not(db):
     spikes_stage(db, bars, infos(bars), NOW, splits=splits_of({"EDGE": [(back(edge, 30), 0.1)],
                                                                "FWD": [(back(fwd, 5), 2.0)]}))
     assert [(r["symbol"], r["sessions_since_split"]) for r in rows(db)] == [("EDGE", 30)]
+
+
+def test_the_summary_says_how_long_the_stage_took(db):
+    ticks = iter([100.0, 112.34])
+    bars = {"QUIET": quiet("QUIET")}
+    assert spikes_stage(db, bars, infos(bars), NOW, clock=lambda: next(ticks))["seconds"] == 12.3
+
+
+def test_a_split_before_the_first_loaded_bar_is_not_list_a(db):
+    new = hot("NEW", n=31)  # a new listing: 31 bars, its split's session count unknown
+    bars = {"NEW": new}
+    got = spikes_stage(db, bars, infos(bars), NOW, splits=splits_of({"NEW": [(new[0].day - timedelta(days=3), 0.1)]}))
+    assert (got["heat"], got["on_a"], got["listed"]) == (1, 0, 0)
+    assert rows(db) == []
 
 
 def test_a_stock_with_heat_and_a_float_under_a_million_is_on_list_f(db):
@@ -180,6 +205,26 @@ def test_a_yahoo_answer_without_a_float_is_none_and_not_list_f(db):
     assert repo.saved_floats(db, ["NOFL"])["NOFL"]["float_shares"] is None
 
 
+def test_a_saved_float_survives_a_fresh_answer_without_a_float(db):
+    repo.save_floats(db, [{"symbol": "KEEP", "float_shares": 400_000, "shares_out": 2_000_000,
+                           "read_on": TODAY - timedelta(days=10)}])
+    bars = {"KEEP": hot("KEEP")}
+    got = spikes_stage(db, bars, infos(bars), NOW, floats=floats_of({"KEEP": None}))
+    assert got["float"] == {**NO_FLOATS, "none": 1, "partial": True} and got["listed"] == 0  # today's source: none
+    saved = repo.saved_floats(db, ["KEEP"])["KEEP"]
+    assert (float(saved["float_shares"]), saved["read_on"]) == (400_000.0, TODAY - timedelta(days=10))
+
+
+def test_a_float_of_zero_never_lists_a_stock_on_list_f(db):
+    repo.save_floats(db, [{"symbol": "OLDZ", "float_shares": 0, "shares_out": 2_000_000,
+                           "read_on": TODAY - timedelta(days=10)}])
+    bars = {"ZERO": hot("ZERO"), "OLDZ": hot("OLDZ")}
+    got = spikes_stage(db, bars, infos(bars), NOW, floats=floats_of({"ZERO": 0.0}))
+    assert (got["on_f"], got["listed"]) == (0, 0)
+    assert got["float"] == {**NO_FLOATS, "none": 2, "partial": True}
+    assert repo.saved_floats(db, ["ZERO"])["ZERO"]["float_shares"] is None  # saved as no float, not as 0
+
+
 def test_every_float_refused_marks_the_day_partial_and_list_a_still_lists(db):
     a1, a2 = hot("A1"), hot("A2")
     bars = {"A1": a1, "A2": a2, "F1": hot("F1"), "QUIET": quiet("QUIET")}
@@ -224,6 +269,32 @@ def test_a_failed_split_check_lists_nothing_and_a_later_run_lists(db):
                          splits=splits_of({"A": [(back(a, 4), 0.1)]}), floats=floats_of({"A": 10.0}))
     assert (later["listed"], later["on_a"], later["on_f"]) == (1, 1, 1) and "skipped" not in later
     assert [r["symbol"] for r in rows(db)] == ["A"]
+
+
+def test_a_split_check_that_checks_some_stocks_leaves_the_rest_off_the_lists(db):
+    bars = {f"S{k}": hot(f"S{k}") for k in range(10)} | {"QUIET": quiet("QUIET")}
+    events = {s: [(back(b, 4), 0.1)] for s, b in bars.items()}
+    asked = []
+    got = spikes_stage(db, bars, infos(bars), NOW, splits=splits_missing(events, {"S3"}),
+                       floats=floats_of({"S3": 1.0}, asked))
+    assert got == {"day": "2026-12-04", "priced": 11, "heat": 9, "on_a": 9, "on_f": 0, "listed": 9,
+                   "dropped_split": 0, "unchecked": 1, "float": {**NO_FLOATS, "unknown": 9, "partial": True},
+                   **SETTLE}
+    assert "S3" not in [r["symbol"] for r in rows(db)] and len(rows(db)) == 9
+    assert "S3" not in asked[0]  # an unchecked stock's float is not asked
+    assert (day_row(db)["heat"], day_row(db)["listed"]) == (9, 9)
+
+
+def test_a_split_check_at_the_floor_lists_and_one_under_it_skips(db):
+    bars = {f"S{k}": hot(f"S{k}") for k in range(5)}
+    events = {s: [(back(b, 4), 0.1)] for s, b in bars.items()}
+    got = spikes_stage(db, bars, infos(bars), NOW, splits=splits_missing(events, {"S0", "S1"}))
+    assert got == {"day": "2026-12-04", "priced": 5, "skipped": "split check failed: only 3 of 5 checked", **SETTLE}
+    assert day_row(db) is None and rows(db) == []
+
+    got = spikes_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), splits=splits_missing(events, {"S0"}))
+    assert (got["listed"], got["unchecked"]) == (4, 1) and "skipped" not in got  # 4 of 5: exactly 80%
+    assert [r["symbol"] for r in rows(db)] == ["S1", "S2", "S3", "S4"]
 
 
 def test_a_morning_with_no_match_stores_an_empty_day(db):
@@ -478,6 +549,23 @@ def test_a_halted_stock_waits_then_is_no_price(db):
     assert (halt["status"], halt["doubled"], halt["up50"], halt["d_high"]) == ("no_price", None, None, None)
 
 
+def test_a_zero_volume_bar_on_d_is_no_bar_then_no_price(db):
+    wed = {"ZERO": wed_hot("ZERO")}
+    listed_thursday(db, wed)
+    splits = splits_of(on_a(wed))
+    fri = {"ZERO": d_bar(wed["ZERO"], 2.64, 2.64, volume=0.0)}  # halted all day: a flat bar on no shares
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits)
+    assert (got["open"], got["settled"]) == (1, 0)
+    assert (row_of(db, "ZERO")["status"], row_of(db, "ZERO")["d_high"]) == ("open", None)
+
+    later = {"ZERO": d_bar(fri["ZERO"], 3.0, 2.8, day=TODAY)}  # it trades again on Friday
+    monday = datetime(2026, 12, 7, 14, 15, tzinfo=UTC)  # J is Fri 12-04
+    got = spikes_stage(db, later, infos(later), monday, splits=splits)
+    assert (got["no_price"], got["open"], got["settled"]) == (1, 0, 0)
+    row = row_of(db, "ZERO")
+    assert (row["status"], row["doubled"], row["d_high"]) == ("no_price", None, None)
+
+
 def test_a_split_on_d_voids_the_row(db):
     wed = {"VOID": wed_hot("VOID")}
     listed_thursday(db, wed)
@@ -516,6 +604,27 @@ def test_a_failed_split_check_at_settle_time_settles_on_split_days_alone(db):
     assert {k: got[k] for k in SETTLE} == {**SETTLE, "settled": 1, "void": 1, "days_settled": 1}
     assert (row_of(db, "DBL")["status"], row_of(db, "SHAPE")["status"]) == ("settled", "void")
     assert [d["symbol"] for d in day_row(db, D)["doubled"]] == ["DBL"]
+
+
+def test_a_split_answer_naming_no_stock_lists_nothing_and_still_settles(db):
+    wed = {"DBL": wed_hot("DBL")}
+    listed_thursday(db, wed)
+    fri = {"DBL": d_bar(wed["DBL"], 5.28, 4.0), "NEW": hot("NEW")}  # both with heat on Thursday
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=lambda symbols: {})
+    assert got == {"day": "2026-12-04", "priced": 2, "skipped": "split check failed: only 0 of 2 checked",
+                   **SETTLE, "settled": 1, "days_settled": 1, "settle_unchecked": 1}
+    assert day_row(db) is None and rows(db) == [] and not repo.spikes_listed(db, TODAY)
+    assert row_of(db, "DBL")["status"] == "settled"
+
+
+def test_a_settle_time_answer_missing_a_stock_is_counted_and_the_row_settles(db):
+    wed = {"DBL": wed_hot("DBL"), "MISS": wed_hot("MISS")}
+    listed_thursday(db, wed)
+    fri = {"DBL": d_bar(wed["DBL"], 5.28, 4.0), "MISS": d_bar(wed["MISS"], 2.64 * 1.6, 3.0)}
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_missing(on_a(wed), {"MISS"}))
+    assert got["settle_unchecked"] == 1
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "settled": 2, "days_settled": 1}
+    assert (row_of(db, "DBL")["status"], row_of(db, "MISS")["status"]) == ("settled", "settled")
 
 
 def test_the_day_counts_every_doubler_and_marks_the_misses(db):

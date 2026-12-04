@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from advisor.spikes.floats import (
+    FLOAT_BUDGET,
     PARTIAL_BELOW,
     REFUSALS,
     SAVED_DAYS,
@@ -26,7 +27,7 @@ def _no_sleep(_: float) -> None:
 
 
 def test_constants():
-    assert (SAVED_DAYS, REFUSALS, PARTIAL_BELOW) == (30, 10, 0.80)
+    assert (SAVED_DAYS, REFUSALS, PARTIAL_BELOW, FLOAT_BUDGET) == (30, 10, 0.80, 120.0)
 
 
 def test_yahoo_floats_keeps_answers_and_skips_refusals():
@@ -91,6 +92,43 @@ def test_yahoo_floats_stops_after_ten_refusals_in_a_row(caplog):
 
     assert list(got) == ["S8"]
     assert len(calls) == 19  # 8 refusals, the answer, then 10 refusals in a row
+
+
+def test_yahoo_floats_stops_asking_once_its_time_budget_is_spent(caplog):
+    now = [0.0]
+    calls: list[str] = []
+
+    def slow(symbol: str):  # each read takes 50 seconds on the fake clock
+        calls.append(symbol)
+        now[0] += 50.0
+        return {"floatShares": 1e6}
+
+    symbols = [f"S{i}" for i in range(6)]
+    with caplog.at_level("WARNING"):
+        got = yahoo_floats(info=slow, today=_today, sleep=_no_sleep, clock=lambda: now[0])(symbols)
+
+    assert calls == ["S0", "S1", "S2"]  # 100 seconds after two reads is within the budget; 150 is not
+    assert list(got) == ["S0", "S1", "S2"]  # the readings already fetched are kept
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == ["spike floats: the 120 s time budget is spent; stopped after 3 of 6"]
+
+
+def test_yahoo_floats_counts_a_malformed_answer_as_a_refusal():
+    def info(symbol: str):
+        return ["not", "a", "dict"] if symbol == "BAD" else {"floatShares": 1e6}
+
+    got = yahoo_floats(info=info, today=_today, sleep=_no_sleep)(["A", "BAD", "C"])
+
+    assert list(got) == ["A", "C"]
+
+    calls: list[str] = []
+
+    def malformed(symbol: str):
+        calls.append(symbol)
+        return 42
+
+    assert yahoo_floats(info=malformed, today=_today, sleep=_no_sleep)([f"S{i}" for i in range(12)]) == {}
+    assert len(calls) == REFUSALS
 
 
 def test_yahoo_floats_pauses_between_reads():
@@ -158,3 +196,33 @@ def test_yahoo_floats_ignores_values_that_are_not_numbers(value):
     )(["A"])
 
     assert got["A"].market_cap is None
+
+
+@pytest.mark.parametrize("value", [0, -5.0])
+def test_yahoo_floats_counts_a_float_that_is_not_positive_as_no_float(value):
+    def info(symbol: str):
+        return {"floatShares": value, "sharesOutstanding": 2e6} if symbol == "OUT" else {"floatShares": value}
+
+    got = yahoo_floats(info=info, today=_today, sleep=_no_sleep)(["OUT", "BARE"])
+
+    assert list(got) == ["OUT"]  # without shares out it is a refusal
+    assert (got["OUT"].float_shares, got["OUT"].shares_out) == (None, 2e6)
+
+
+def test_resolve_counts_a_float_that_is_not_positive_as_no_float():
+    saved = _reading(TODAY - timedelta(days=3))
+    zero = _reading(TODAY, float_shares=0.0)
+    assert resolve("A", {"A": zero}, {"A": saved}, None, TODAY) == (_reading(TODAY, float_shares=None), "none")
+
+    refused = FloatReading(float_shares=-1.0, shares_out=None, market_cap=None, short_pct=None, read_on=TODAY)
+    assert resolve("A", {"A": refused}, {"A": saved}, None, TODAY) == (saved, "saved")
+    assert resolve("A", {"A": refused}, {}, None, TODAY) == (None, "unknown")
+
+    saved_zero = _reading(TODAY - timedelta(days=3), float_shares=0.0)
+    assert resolve("A", {}, {"A": saved_zero}, None, TODAY) == (
+        _reading(TODAY - timedelta(days=3), float_shares=None), "none")
+
+
+def test_reading_of_counts_a_zero_float_as_none():
+    row = {"float_shares": Decimal("0"), "shares_out": Decimal("2"), "read_on": date(2026, 12, 1)}
+    assert reading_of(row).float_shares is None

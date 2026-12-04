@@ -174,6 +174,16 @@ def test_reverse_split_since_takes_the_latest():
     assert reverse_split_since(s, j, events) == (3, s.days[j - 3], 0.2)
 
 
+def test_reverse_split_since_ignores_a_split_before_the_first_bar():
+    s = _series([QUIET], base=30)  # a new listing: 31 bars
+    j = len(s.days) - 1
+    before = s.days[0] - timedelta(days=3)  # its session count is unknown
+    assert reverse_split_since(s, j, [(before, 0.04)]) is None
+    assert reverse_split_since(s, j, [(s.days[0], 0.04)]) == (j, s.days[0], 0.04)  # the first bar itself counts
+    events = [(before, 0.04), (s.days[j - 2], 0.5)]
+    assert reverse_split_since(s, j, events) == (2, s.days[j - 2], 0.5)
+
+
 def test_split_after_j():
     j_day = date(2026, 12, 3)
     assert split_after([(j_day + timedelta(days=1), 0.04)], j_day)

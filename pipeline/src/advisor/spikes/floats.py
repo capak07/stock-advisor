@@ -2,8 +2,9 @@
 
 The float is Yahoo's `floatShares` only; `sharesOutstanding` is kept but never stands in for it. A saved reading
 counts when it was read in the last SAVED_DAYS days and the stock's latest split (any ratio) came before it was read.
-Yahoo is no longer asked once it refuses REFUSALS stocks in a row (an exception, or neither `floatShares` nor
-`sharesOutstanding`: a rate-limited Yahoo answers `.info` with a nearly empty dict rather than raising).
+Yahoo is no longer asked once it refuses REFUSALS stocks in a row (an exception, a malformed answer, or neither
+`floatShares` nor `sharesOutstanding`: a rate-limited Yahoo answers `.info` with a nearly empty dict rather than
+raising), or once the pass has taken FLOAT_BUDGET seconds. A `floatShares` of 0 or less is no float.
 
 Sources: `yahoo`, `saved`, `none` (answered without a float) and `unknown`. Coverage is (yahoo + saved) over the
 stocks with heat; under PARTIAL_BELOW the day is `float_partial`. Display only: nothing here places an order.
@@ -13,7 +14,7 @@ import logging
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -22,6 +23,7 @@ from advisor.models import ET
 
 SAVED_DAYS = 30
 REFUSALS = 10
+FLOAT_BUDGET = 120.0  # seconds for the whole float pass; the stocks not reached by then are not asked
 PARTIAL_BELOW = 0.80
 
 log = logging.getLogger(__name__)
@@ -50,6 +52,28 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _float_of(value: Any) -> float | None:
+    """A float share count: a positive number, else None (a float of 0 or less is no float)."""
+    number = _number(value)
+    return number if number is not None and number > 0 else None
+
+
+def _cleaned(reading: FloatReading) -> FloatReading:
+    """The reading with a float of 0 or less as no float."""
+    if reading.float_shares is None or reading.float_shares > 0:
+        return reading
+    return replace(reading, float_shares=None)
+
+
+def answered(reading: FloatReading | None) -> FloatReading | None:
+    """A fresh reading with a float of 0 or less as no float; None when it is a refusal (neither a float nor shares
+    out), so it counts as not answered."""
+    if reading is None:
+        return None
+    reading = _cleaned(reading)
+    return reading if reading.float_shares is not None or reading.shares_out is not None else None
+
+
 def _yahoo_info(symbol: str) -> Mapping[str, Any]:
     import yfinance as yf  # imported lazily: slow import, and tests inject a fake
 
@@ -66,25 +90,38 @@ def yahoo_floats(
     today: Callable[[], date] | None = None,
     pause: float = 0.15,
     sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> FloatLookup:
     """A lookup that reads each symbol's float from Yahoo, answered symbols only. It pauses `pause` seconds between
-    reads and stops asking after REFUSALS refusals in a row, logging one warning."""
+    reads and stops asking after REFUSALS refusals in a row or once FLOAT_BUDGET seconds are spent, logging one
+    warning; the stocks not asked are left out of the answer."""
     read = info if info is not None else _yahoo_info
     day = today if today is not None else _today_et
 
     def lookup(symbols: Sequence[str]) -> dict[str, FloatReading]:
+        started = clock()
         read_on = day()
         found: dict[str, FloatReading] = {}
         refused = 0
         for i, symbol in enumerate(symbols):
+            if clock() - started > FLOAT_BUDGET:
+                log.warning(
+                    "spike floats: the %.0f s time budget is spent; stopped after %d of %d",
+                    FLOAT_BUDGET,
+                    i,
+                    len(symbols),
+                )
+                break
             if i:
                 sleep(pause)
             try:
                 answer = read(symbol) or {}
-            except Exception:  # noqa: BLE001 - any failure of one read is a refusal, counted below
-                answer = {}
-            float_shares = _number(answer.get("floatShares"))
-            shares_out = _number(answer.get("sharesOutstanding"))
+                float_shares = _float_of(answer.get("floatShares"))
+                shares_out = _number(answer.get("sharesOutstanding"))
+                market_cap = _number(answer.get("marketCap"))
+                short_pct = _number(answer.get("shortPercentOfFloat"))
+            except Exception:  # noqa: BLE001 - any failure of one read (or a malformed answer) is a refusal
+                float_shares = shares_out = market_cap = short_pct = None
             if float_shares is None and shares_out is None:
                 refused += 1
                 if refused >= REFUSALS:
@@ -100,8 +137,8 @@ def yahoo_floats(
             found[symbol] = FloatReading(
                 float_shares=float_shares,
                 shares_out=shares_out,
-                market_cap=_number(answer.get("marketCap")),
-                short_pct=_number(answer.get("shortPercentOfFloat")),
+                market_cap=market_cap,
+                short_pct=short_pct,
                 read_on=read_on,
             )
         return found
@@ -116,11 +153,13 @@ def resolve(
     last_split: date | None,
     today: date,
 ) -> tuple[FloatReading | None, str]:
-    """The reading to use for `symbol` and its source: Yahoo's fresh one, else a usable saved one, else none."""
-    reading = fresh.get(symbol)
+    """The reading to use for `symbol` and its source: Yahoo's fresh one, else a usable saved one, else none. A float
+    of 0 or less is no float, and a fresh reading with neither a float nor shares out is a refusal."""
+    reading = answered(fresh.get(symbol))
     if reading is not None:
         return reading, "yahoo" if reading.float_shares is not None else "none"
     reading = saved.get(symbol)
+    reading = _cleaned(reading) if reading is not None else None
     if (
         reading is not None
         and reading.read_on >= today - timedelta(days=SAVED_DAYS)
@@ -140,7 +179,7 @@ def coverage(sources: Sequence[str]) -> float:
 def reading_of(row: Mapping[str, Any]) -> FloatReading:
     """A FloatReading from a `spike_floats` row (numeric columns may arrive as Decimal)."""
     return FloatReading(
-        float_shares=_number(row.get("float_shares")),
+        float_shares=_float_of(row.get("float_shares")),
         shares_out=_number(row.get("shares_out")),
         market_cap=_number(row.get("market_cap")),
         short_pct=_number(row.get("short_pct")),

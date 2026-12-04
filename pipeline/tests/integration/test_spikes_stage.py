@@ -455,7 +455,8 @@ def test_a_halted_stock_waits_then_is_no_price(db):
     listed_thursday(db, wed)
     splits = splits_of(on_a(wed))
     got = spikes_stage(db, wed, infos(wed), NOW, splits=splits)  # Friday: no bar on Thursday for either
-    assert {k: got[k] for k in SETTLE} == {**SETTLE, "open": 2, "days_settled": 1}
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "open": 2}
+    assert got["days_waiting"] == 1  # nothing priced on D: the day's count waits too
     assert [(r["symbol"], r["status"], r["d_high"]) for r in rows(db, D)] == [
         ("GAP", "open", None), ("HALT", "open", None)]
 
@@ -471,7 +472,8 @@ def test_a_halted_stock_waits_then_is_no_price(db):
 
     fifth = datetime(2026, 12, 11, 14, 15, tzinfo=UTC)  # Fri 12-11: J is Thu 12-10, the 5th session after D
     got = spikes_stage(db, later, infos(later), fifth, splits=splits)
-    assert {k: got[k] for k in SETTLE} == {**SETTLE, "no_price": 1}
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "no_price": 1, "days_settled": 1}
+    assert "days_waiting" not in got
     halt = row_of(db, "HALT")
     assert (halt["status"], halt["doubled"], halt["up50"], halt["d_high"]) == ("no_price", None, None, None)
 
@@ -486,7 +488,7 @@ def test_a_split_on_d_voids_the_row(db):
     row = row_of(db, "VOID")
     assert (row["status"], row["doubled"], row["d_high"]) == ("void", None, None)
     day = day_row(db, D)
-    assert (day["doubled"], day["up50_count"], day["priced_d"]) == ([], 1, 1)  # a split is not a real double
+    assert (day["doubled"], day["up50_count"], day["priced_d"]) == ([], 0, 1)  # a split is not a real rise
 
 
 def test_a_split_day_by_shape_voids_the_row(db):
@@ -519,8 +521,8 @@ def test_a_failed_split_check_at_settle_time_settles_on_split_days_alone(db):
 def test_the_day_counts_every_doubler_and_marks_the_misses(db):
     wed = {"LIST": wed_hot("LIST"), "HEAT": wed_hot("HEAT"), "NONE": wed_quiet("NONE"), "SPLT": wed_quiet("SPLT"),
            "UP60": wed_quiet("UP60"), "SPLD": wed_quiet("SPLD"), "QUIET": wed_quiet("QUIET"),
-           "HALT": wed_quiet("HALT"), "DEAR": wed_quiet("DEAR", price=25.0)}
-    events = {"LIST": on_a(wed)["LIST"], "SPLT": [(back(wed["SPLT"], 10), 0.1)]}
+           "HALT": wed_quiet("HALT"), "DEAR": wed_quiet("DEAR", price=25.0), "UPSP": wed_quiet("UPSP")}
+    events = {"LIST": on_a(wed)["LIST"], "SPLT": [(back(wed["SPLT"], 10), 0.1)], "UPSP": [(D, 0.5)]}
     listed_thursday(db, wed, events)
     assert [r["symbol"] for r in rows(db, D)] == ["LIST"]  # HEAT has heat but no split and no float
     fri = {
@@ -529,6 +531,7 @@ def test_the_day_counts_every_doubler_and_marks_the_misses(db):
         "NONE": d_bar(wed["NONE"], 4.2, 3.0),  # no heat on J, no split: a miss with nothing to see
         "SPLT": d_bar(wed["SPLT"], 4.1, 2.5),  # no heat on J, a reverse split 10 sessions before
         "UP60": d_bar(wed["UP60"], 3.2, 2.2),  # up 60%, not doubled
+        "UPSP": d_bar(wed["UPSP"], 3.2, 2.2),  # up 60% with a split dated D: not counted
         "SPLD": d_bar(wed["SPLD"], 4.4, 4.2, open=4.2, volume=500_000.0),  # a split by shape: not counted
         "QUIET": d_bar(wed["QUIET"], 2.04, 2.0),
         "HALT": wed["HALT"],  # no bar on D: not priced
@@ -536,11 +539,12 @@ def test_the_day_counts_every_doubler_and_marks_the_misses(db):
     }
     asked = []
     got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(events, asked))
-    assert ["HEAT", "LIST", "NONE", "SPLD", "SPLT"] in asked  # one settle-time call: the row and the candidates
+    # one settle-time call: the row and every stock up 50%
+    assert ["HEAT", "LIST", "NONE", "SPLD", "SPLT", "UP60", "UPSP"] in asked
     assert (got["settled"], got["days_settled"]) == (1, 1)
     day = day_row(db, D)
     assert day["settled_at"] is not None
-    assert (day["priced_d"], day["up50_count"]) == (7, 5)
+    assert (day["priced_d"], day["up50_count"]) == (8, 5)
     assert [(d["symbol"], d["on"]) for d in day["doubled"]] == [
         ("LIST", "A"), ("HEAT", "heat"), ("NONE", "none"), ("SPLT", "split")]
     assert [d["high"] for d in day["doubled"]] == pytest.approx([1.5, 1.2, 1.1, 1.05])
@@ -583,3 +587,53 @@ def test_old_days_are_pruned(db):
     spikes_stage(db, bars, infos(bars), NOW)
     assert day_row(db, old) is None and rows(db, old) == []
     assert day_row(db, edge) is not None and [r["symbol"] for r in rows(db, edge)] == ["OLD"]
+
+
+def thin_thursday(db) -> dict:
+    """List LIST (list A) among five stocks on Thursday's run; Wed's bars."""
+    wed = {"LIST": wed_hot("LIST")} | {f"Q{k}": wed_quiet(f"Q{k}") for k in range(4)}
+    listed_thursday(db, wed, {"LIST": on_a(wed)["LIST"]})
+    return wed
+
+
+def with_d(wed: dict, missing: tuple[str, ...]) -> dict:
+    """D's bars: LIST and Q0 double, the other quiet ones flat; the `missing` ones have no bar on D."""
+    moves = {"LIST": (2.64 * 2.5, 5.0), "Q0": (4.2, 3.0)}
+    return {s: b if s in missing else d_bar(b, *moves.get(s, (2.04, 2.0))) for s, b in wed.items()}
+
+
+def test_a_thin_price_fetch_leaves_the_day_count_for_the_next_run(db):
+    wed = thin_thursday(db)
+    splits = splits_of({"LIST": on_a(wed)["LIST"]})
+    thin = with_d(wed, ("Q1", "Q2", "Q3"))  # 2 of the day's 5 priced on D: under 80%
+    got = spikes_stage(db, thin, infos(thin), NOW, splits=splits)
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "settled": 1}  # the row still settles
+    assert got["days_waiting"] == 1
+    day = day_row(db, D)
+    assert (day["settled_at"], day["priced_d"], day["up50_count"], day["doubled"]) == (None, None, None, None)
+
+    full = with_d(wed, ("Q3",))  # 4 of 5: exactly 80%
+    got = spikes_stage(db, full, infos(full), NOW + timedelta(minutes=30), splits=splits)
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "days_settled": 1} and "days_waiting" not in got
+    day = day_row(db, D)
+    assert day["settled_at"] is not None
+    assert (day["priced_d"], day["up50_count"]) == (4, 2)
+    assert [(d["symbol"], d["on"]) for d in day["doubled"]] == [("LIST", "A"), ("Q0", "none")]
+
+
+def test_a_day_count_settles_anyway_after_five_sessions(db):
+    wed = thin_thursday(db)
+    splits = splits_of({"LIST": on_a(wed)["LIST"]})
+    thin = with_d(wed, ("Q1", "Q2", "Q3"))
+    fourth = datetime(2026, 12, 10, 14, 15, tzinfo=UTC)  # J is Wed 12-09, the 4th session after D
+    got = spikes_stage(db, thin, infos(thin), fourth, splits=splits)
+    assert (got["days_settled"], got["days_waiting"]) == (0, 1)
+    assert day_row(db, D)["settled_at"] is None
+
+    fifth = datetime(2026, 12, 11, 14, 15, tzinfo=UTC)  # J is Thu 12-10, the 5th session after D
+    got = spikes_stage(db, thin, infos(thin), fifth, splits=splits)
+    assert got["days_settled"] == 1 and "days_waiting" not in got
+    day = day_row(db, D)
+    assert day["settled_at"] is not None
+    assert (day["priced_d"], day["up50_count"]) == (2, 2)  # what this run has
+    assert [d["symbol"] for d in day["doubled"]] == ["LIST", "Q0"]

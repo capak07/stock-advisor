@@ -149,6 +149,21 @@ def test_a_saved_float_stands_in_when_yahoo_refuses(db):
     assert repo.saved_floats(db, ["SAVED"])["SAVED"]["read_on"] == TODAY - timedelta(days=10)  # kept as it was
 
 
+def test_a_raising_float_fetch_lists_with_saved_floats_and_names_the_error(db):
+    repo.save_floats(db, [{"symbol": "SAVED", "float_shares": 400_000, "read_on": TODAY - timedelta(days=10)}])
+    bars = {"SAVED": hot("SAVED"), "OTHER": hot("OTHER")}
+
+    def broken(symbols):
+        raise RuntimeError("Invalid Crumb " + "x" * 300)
+
+    got = spikes_stage(db, bars, infos(bars), NOW, floats=broken)
+    assert got["float_error"] == f"RuntimeError: Invalid Crumb {'x' * 300}"[:200]
+    assert got["float"] == {**NO_FLOATS, "saved": 1, "unknown": 1, "partial": True}
+    assert (got["listed"], got["on_f"]) == (1, 1)
+    assert [(r["symbol"], r["float_source"]) for r in rows(db)] == [("SAVED", "saved")]
+    assert day_row(db)["float_saved"] == 1
+
+
 def test_a_saved_float_read_before_the_last_split_does_not_count(db):
     repo.save_floats(db, [{"symbol": "STALE", "float_shares": 400_000, "read_on": TODAY - timedelta(days=10)}])
     stale = hot("STALE")

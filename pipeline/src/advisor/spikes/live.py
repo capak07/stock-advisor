@@ -108,7 +108,12 @@ def _listing(
 
     names = list(hot)
     saved = {symbol: reading_of(row) for symbol, row in repo.saved_floats(conn, names).items()} if names else {}
-    fresh = floats(names) if floats is not None and names else {}
+    fresh: Mapping[str, FloatReading] = {}
+    if floats is not None and names:
+        try:
+            fresh = floats(names)
+        except Exception as exc:  # noqa: BLE001 - display only: saved readings still stand in, the list still lists
+            counts["float_error"] = f"{type(exc).__name__}: {exc}"[:200]
     resolved: dict[str, tuple[FloatReading | None, str]] = {}
     for symbol, (_, _, found, _) in hot.items():
         last_split = max((day for day, _ in found), default=None)
@@ -214,8 +219,9 @@ def spikes_stage(
     still runs. Otherwise the stocks with heat on J are checked for splits (`splits`, once), a stock with a split
     after J is dropped, their floats are read (`floats`, once, each fresh reading saved) and the listed stocks'
     pre-market prices fetched (`premarket`, once, display only: it neither filters nor orders the list), all
-    before any write. The morning's spike_days row, even with nothing listed, and its rows are stored with the
-    settling in one transaction; a listed row the store turned away is named under `store_error`.
+    before any write; a float fetch that raises is named under `float_error` and saved readings stand in. The
+    morning's spike_days row, even with nothing listed, and its rows are stored with the settling in one
+    transaction; a listed row the store turned away is named under `store_error`.
     """
     today = now_utc.astimezone(ET).date()
     j_day = previous_sessions(today - timedelta(days=1), 1)[0]

@@ -9,11 +9,15 @@ import { fmtPct, fmtPrice } from '@/lib/format'
 import { premarketLine } from '@/lib/premarket'
 import {
   EMPTY_DAY_LINE,
-  ORDER_NOTE,
   PARTIAL_LINE,
+  RANK_NOTE,
+  TOP,
+  UNRANKED_NOTE,
   coverageLine,
+  hasPremarketMove,
   listMark,
-  orderRows,
+  moreLine,
+  rankRows,
   reasonsLine,
   type SpikeDay,
   type SpikeRow,
@@ -51,9 +55,9 @@ function Result({ row }: { row: SpikeRow }) {
 
 /**
  * The Now cell: the live price, its change from J's close and the day's high so far. Blank until the list's Refresh
- * is pressed and the stock was asked (`asked`: the first 60 in list order); then "No live price" for a stock Yahoo
- * didn't price, and "No trades yet today" for a quote from before the list's `day` (before the open Yahoo still shows
- * the last session, Ruling R12).
+ * is pressed and the stock was asked (`asked`: the stocks shown); then "No live price" for a stock Yahoo didn't price,
+ * and "No trades yet today" for a quote from before the list's `day` (before the open Yahoo still shows the last
+ * session, Ruling R12).
  */
 export function NowCell({ row, day, quote, asked }: { row: SpikeRow; day: string; quote: NowQuote | undefined; asked: boolean }) {
   if (!quote || !asked) {
@@ -110,16 +114,18 @@ function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Rec
 }
 
 /**
- * One morning's list, in the display order (`orderRows`: both lists first, then the smallest float; not a ranking):
- * each stock's symbol and name, its list, why it is listed (J's close, the changes, volume, the split and the
- * float), the 8:20 pre-market reading and its next-day result. Under it, the day's float coverage and, on a partial
- * morning, that List F is partial; with `note`, that the order is not a ranking. A morning that listed nothing says
- * so (unless it was partial: then List F could not be checked, and the page says that instead, Review Focus 1).
+ * One morning's list, ranked by the pre-market move (`rankRows`: the biggest move first, then the stocks without one in
+ * the old order, both lists first and then the smallest float), its top `TOP` shown: each stock's symbol and name, its
+ * list, why it is listed (J's close, the changes, volume, the split and the float), the 8:20 pre-market reading and
+ * its next-day result. Under it, how many more matched, the day's float coverage and, on a partial morning, that List
+ * F is partial. Then the order note: with `note` (today's list), that the list is ranked, or that with no pre-market
+ * prices it keeps the usual order; without, only the latter (Review Focus 1). A morning that listed nothing says so
+ * (unless it was partial: then List F could not be checked, and the page says that instead).
  *
  * With `refresh` (the page passes the server action `refreshSpikeNow`, Ruling R3), a Now column and a Refresh button:
- * the live price, its change from J's close and the day's high so far, fetched on demand and never stored; the first
- * 60 stocks in list order are asked, and a quote from before the list's day has no trades yet today. Display only:
- * nothing is ordered.
+ * the live price, its change from J's close and the day's high so far, fetched on demand and never stored; only the
+ * stocks shown are asked, and a quote from before the list's day has no trades yet today. Display only: nothing is
+ * ordered.
  */
 export function SpikeList({
   day,
@@ -133,16 +139,19 @@ export function SpikeList({
   note?: boolean
 }) {
   const id = `spike-${day.day}-h`
-  const ordered = orderRows(rows)
+  const shown = rankRows(rows).slice(0, TOP)
+  const more = rows.length - shown.length
+  const ranked = rows.some(hasPremarketMove)
+  const orderNote = shown.length === 0 ? null : ranked ? (note ? RANK_NOTE : null) : UNRANKED_NOTE
   const [result, setResult] = useState<NowResult | null>(null)
   const [pending, start] = useTransition()
-  const live = refresh !== undefined && ordered.length > 0
+  const live = refresh !== undefined && shown.length > 0
   const ask = () =>
     start(async () => {
       if (!refresh) return
       let next: NowResult
       try {
-        next = await refresh(ordered.map((r) => r.symbol), day.day)
+        next = await refresh(shown.map((r) => r.symbol), day.day)
       } catch {
         // the action itself failed (the network, the server): say so and keep the prices already shown
         next = { ok: false, message: 'Live prices could not load.', quotes: result?.quotes ?? {}, at: Date.now() }
@@ -150,7 +159,7 @@ export function SpikeList({
       start(() => setResult(next))
     })
   const now = live
-    ? { quotes: result?.quotes ?? {}, asked: new Set(result !== null ? askedSymbols(ordered.map((r) => r.symbol)) : []) }
+    ? { quotes: result?.quotes ?? {}, asked: new Set(result !== null ? askedSymbols(shown.map((r) => r.symbol)) : []) }
     : null
 
   return (
@@ -177,7 +186,7 @@ export function SpikeList({
           {`${result.message} ${etClock(new Date(result.at).toISOString())} New York time.`}
         </p>
       )}
-      {ordered.length > 0 ? (
+      {shown.length > 0 ? (
         <div className="dt-scroll">
           <table className="data-table dt-table" aria-labelledby={id}>
             <thead>
@@ -191,7 +200,7 @@ export function SpikeList({
               </tr>
             </thead>
             <tbody>
-              {ordered.map((row) => (
+              {shown.map((row) => (
                 <Row key={`${row.day}-${row.symbol}`} row={row} day={day.day} now={now} />
               ))}
             </tbody>
@@ -204,6 +213,11 @@ export function SpikeList({
           </p>
         )
       )}
+      {more > 0 && (
+        <p className="sub" style={{ margin: '8px 0 0' }} data-testid="spike-more">
+          {moreLine(more)}
+        </p>
+      )}
       <p className="sub" style={{ margin: '12px 0 0' }} data-testid="spike-coverage">
         {coverageLine(day)}
       </p>
@@ -212,9 +226,9 @@ export function SpikeList({
           {PARTIAL_LINE}
         </p>
       )}
-      {note && ordered.length > 0 && (
+      {orderNote && (
         <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-order-note">
-          {ORDER_NOTE}
+          {orderNote}
         </p>
       )}
     </section>

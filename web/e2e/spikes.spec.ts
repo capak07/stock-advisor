@@ -1,15 +1,15 @@
 import { expect, test, type Page } from '@playwright/test'
-import { EMPTY_DAY_LINE, EMPTY_LINE, NOTES, ORDER_NOTE, PARTIAL_LINE, RESEARCH_LINE, SPIKES_LINE } from '../lib/spikes'
+import { EMPTY_DAY_LINE, EMPTY_LINE, NOTES, PARTIAL_LINE, RANK_NOTE, RESEARCH_LINE, SPIKES_LINE, UNRANKED_NOTE } from '../lib/spikes'
 import { daysAgo, lastWeekday, resetData, seedRun, seedSpikeDay, seedSpikeRow, sql, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('spike-list')
 
 test.beforeEach(resetData)
 
-test('the menu opens Spike watch after +5% Chance and the page shows today\'s list in order', async ({ page }) => {
+test('the menu opens Spike watch after +5% Chance and the page shows today\'s list ranked', async ({ page }) => {
   await seedSpikeDay()
-  // ZS1 is on List A only with the smaller float; ZS2 is on both lists, so it comes first
-  await seedSpikeRow({ symbol: 'ZS1', name: 'Zs One Corp', floatValue: 500_000 })
+  // ZS1, on List A only, moved +30% before the open; ZS2 is on both lists but has no pre-market reading, so ZS1 comes first
+  await seedSpikeRow({ symbol: 'ZS1', name: 'Zs One Corp', floatValue: 500_000, premarketStatus: 'priced', premarketMove: 0.3 })
   await seedSpikeRow({ symbol: 'ZS2', name: 'Zs Two Inc', onF: true, floatShares: 450_000, floatValue: 900_000 })
 
   await page.goto('/')
@@ -28,12 +28,14 @@ test('the menu opens Spike watch after +5% Chance and the page shows today\'s li
   const newest = lists(page).first()
   const rows = newest.getByTestId('spike-row')
   await expect(rows).toHaveCount(2)
-  expect(await rows.locator('a.sym').allTextContents()).toEqual(['ZS2', 'ZS1'])
-  await expect(rows.nth(0)).toContainText('Both lists')
-  await expect(rows.nth(1)).toContainText('List A')
-  await expect(rows.nth(1)).toContainText('yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago')
+  expect(await rows.locator('a.sym').allTextContents()).toEqual(['ZS1', 'ZS2'])
+  await expect(rows.nth(0)).toContainText('List A')
+  await expect(rows.nth(0)).toContainText('Pre-market +30.0%')
+  await expect(rows.nth(0)).toContainText('yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago')
+  await expect(rows.nth(1)).toContainText('Both lists')
   await expect(newest).toContainText('Float known for 36 of 40 stocks with heat (Yahoo 30, saved 6).')
-  await expect(newest).toContainText(ORDER_NOTE)
+  await expect(newest).toContainText(RANK_NOTE)
+  await expect(newest.getByTestId('spike-more')).toHaveCount(0)
   await expect(newest).not.toContainText(PARTIAL_LINE)
   // live prices on demand: a Refresh button, and the Now cells blank until it is pressed
   await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeVisible()
@@ -51,31 +53,36 @@ test("Refresh fills the Now column with the live price, its change from J's clos
   // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50, timed on the latest
   // weekday before today: so the list is that day's, and its quote is from the list's day
   const day = lastWeekday()
-  await seedSpikeDay({ day, jDay: daysAgo(8) })
-  await seedSpikeRow({ day, jDay: daysAgo(8), symbol: 'ZS1', jClose: 1 })
+  await seedSpikeDay({ day, jDay: daysAgo(8), listed: 12 })
+  for (let i = 0; i < 12; i += 1) {
+    await seedSpikeRow({ day, jDay: daysAgo(8), symbol: `ZS${String(i).padStart(2, '0')}`, floatValue: i + 1, jClose: 1 })
+  }
   await page.goto('/spikes')
   const newest = lists(page).first()
   const now = newest.getByTestId('spike-now')
-  await expect(now).toHaveText('')
+  await expect(now).toHaveText(Array<string>(10).fill(''))
   await newest.getByRole('button', { name: 'Refresh live prices' }).click()
-  await expect(now).toContainText('US$1.45')
-  await expect(now).toContainText('+45.0%')
-  await expect(now).toContainText('high US$1.50')
-  await expect(newest.getByTestId('spike-now-status')).toHaveText(/^Live prices for 1 of 1\. \d{1,2}:\d{2} [AP]M New York time\.$/)
+  await expect(now.first()).toContainText('US$1.45')
+  await expect(now.first()).toContainText('+45.0%')
+  await expect(now.first()).toContainText('high US$1.50')
+  // only the 10 shown were asked
+  await expect(newest.getByTestId('spike-now-status')).toHaveText(/^Live prices for 10 of 10\. \d{1,2}:\d{2} [AP]M New York time\.$/)
 })
 
-test('before the open Refresh says no trades yet today, and asks only the first 60 stocks', async ({ page }) => {
+test('before the open Refresh says no trades yet today, and asks only the 10 shown', async ({ page }) => {
   // today's list; the stub's quote is from the latest weekday before today, as Yahoo's chart is until the 9:30 AM open
-  await seedSpikeDay({ listed: 61 })
-  for (let i = 0; i < 61; i += 1) await seedSpikeRow({ symbol: `ZT${String(i).padStart(2, '0')}`, floatValue: i + 1 })
+  await seedSpikeDay({ listed: 12 })
+  for (let i = 0; i < 12; i += 1) await seedSpikeRow({ symbol: `ZT${String(i).padStart(2, '0')}`, floatValue: i + 1 })
   await page.goto('/spikes')
   const newest = lists(page).first()
+  await expect(newest.getByTestId('spike-row')).toHaveCount(10)
+  await expect(newest.getByTestId('spike-more')).toHaveText('2 more stocks matched the rules.')
   await newest.getByRole('button', { name: 'Refresh live prices' }).click()
   await expect(newest.getByTestId('spike-now-status')).toHaveText(
-    /^No trades yet today: live prices start at the 9:30 AM open\. Only the first 60 of 61 were asked\. \d{1,2}:\d{2} [AP]M New York time\.$/,
+    /^No trades yet today: live prices start at the 9:30 AM open\. \d{1,2}:\d{2} [AP]M New York time\.$/,
   )
   const now = newest.getByTestId('spike-now')
-  await expect(now).toHaveText([...Array<string>(60).fill('No trades yet today'), '']) // the 61st was not asked
+  await expect(now).toHaveText(Array<string>(10).fill('No trades yet today'))
   await expect(newest).not.toContainText('US$1.45')
 })
 
@@ -114,10 +121,10 @@ test('the record counts a settled double, and the earlier list shows each result
   await expect(rows.nth(0)).toContainText('Doubled')
   await expect(rows.nth(1)).toContainText('−3.0%')
   await expect(rows.nth(2)).toContainText('Void: split')
-  // only today's list has live prices and the order note
+  // only today's list has live prices; neither list has pre-market prices, so each says it keeps the usual order
   await expect(earlier.getByTestId('spike-now')).toHaveCount(0)
   await expect(earlier.getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
-  await expect(page.getByText(ORDER_NOTE)).toHaveCount(1)
+  await expect(page.getByText(UNRANKED_NOTE)).toHaveCount(2)
 })
 
 test("when the newest list is not today's the page says why", async ({ page }) => {

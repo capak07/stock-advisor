@@ -1,8 +1,8 @@
 /**
  * Spike watch (owner 2026-12-04): a display-only watch list of cheap US stocks whose tradable shares just shrank (a
  * recent reverse split, List A, or a float under a million shares, List F) and that showed heat on the last session
- * (J). The pipeline lists them before the open (advisor/spikes) and settles each day the next morning. Nothing here
- * places an order, sizes a position or ranks a stock.
+ * (J). The pipeline lists them before the open (advisor/spikes) and settles each day the next morning. Each list is
+ * ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Nothing is ordered or sized.
  */
 
 import { fmtPct } from './format'
@@ -117,13 +117,16 @@ export interface SpikeTally {
 }
 
 export const SPIKES_LINE =
-  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday. About 1 in 30 doubles the next day, and the typical one falls. A watch list, not picks: nothing is ordered.'
+  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.'
 
 export const RESEARCH_LINE =
   'In the research, about 2 to 3 in 100 of these doubled the next day, and the typical one fell about 3%.'
 
-export const ORDER_NOTE =
-  'Order: stocks on both lists first, then the smallest float. Not a ranking: no order within the list has been tested.'
+export const RANK_NOTE =
+  'Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.'
+
+export const UNRANKED_NOTE =
+  'No pre-market prices for this list, so it keeps the usual order: both lists first, then the smallest float.'
 
 export const PARTIAL_LINE = 'Too few floats this morning: List F is partial and left out of its record.'
 
@@ -136,27 +139,53 @@ export const NOTES: readonly string[] = [
   "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in; each row says where its float came from.",
   'New listings join after 25 sessions of history.',
   'Prices are daily bars adjusted for splits; results are settled the next morning.',
+  "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
+  'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed 2% below its open.',
   'The research had no delisted stocks, which flatters it.',
   'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
 ]
 
+/** How many stocks each list shows: its top 10 by `rankRows`. */
+export const TOP = 10
+
 const both = (r: SpikeRow): boolean => r.onA && r.onF
 
-/**
- * The list's display order (not a ranking): stocks on both lists first, then by the smallest float value, stocks
- * without a float last, ties by symbol. A new array.
- */
+/** The old order: stocks on both lists first, then the smallest float value, stocks without a float last, then symbol. */
+const byOldOrder = (a: SpikeRow, b: SpikeRow): number => {
+  if (both(a) !== both(b)) return both(a) ? -1 : 1
+  if (a.floatValue !== b.floatValue) {
+    if (a.floatValue === null) return 1
+    if (b.floatValue === null) return -1
+    return a.floatValue - b.floatValue
+  }
+  return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0
+}
+
+/** The old order (`byOldOrder`), not a ranking: stocks on both lists first, then the smallest float. A new array. */
 export function orderRows(rows: SpikeRow[]): SpikeRow[] {
+  return [...rows].sort(byOldOrder)
+}
+
+/** A priced 8:20 reading with a move; a flat move of 0 counts (Review Focus 2). */
+export const hasPremarketMove = (row: SpikeRow): boolean => row.premarketStatus === 'priced' && row.premarketMove !== null
+
+/**
+ * The list's ranking: stocks with a pre-market move first, the biggest move first; then the rest in the old order
+ * (`byOldOrder`), which also breaks ties in the move. With no move at all, the old order. A new array.
+ */
+export function rankRows(rows: SpikeRow[]): SpikeRow[] {
+  const moveOf = (r: SpikeRow): number | null => (hasPremarketMove(r) ? r.premarketMove : null)
   return [...rows].sort((a, b) => {
-    if (both(a) !== both(b)) return both(a) ? -1 : 1
-    if (a.floatValue !== b.floatValue) {
-      if (a.floatValue === null) return 1
-      if (b.floatValue === null) return -1
-      return a.floatValue - b.floatValue
-    }
-    return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0
+    const moveA = moveOf(a)
+    const moveB = moveOf(b)
+    if ((moveA === null) !== (moveB === null)) return moveA === null ? 1 : -1
+    if (moveA !== null && moveB !== null && moveA !== moveB) return moveB - moveA
+    return byOldOrder(a, b)
   })
 }
+
+/** "1 more stock matched the rules." / "38 more stocks matched the rules." */
+export const moreLine = (n: number): string => `${n} more ${n === 1 ? 'stock' : 'stocks'} matched the rules.`
 
 /** "Both lists", "List A" or "List F". */
 export const listMark = (row: SpikeRow): string => (both(row) ? 'Both lists' : row.onA ? 'List A' : 'List F')

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { NowCell, SpikeList } from './SpikeList'
-import { EMPTY_DAY_LINE, ORDER_NOTE, PARTIAL_LINE, coverageLine, reasonsLine, type SpikeDay, type SpikeRow } from '@/lib/spikes'
+import { EMPTY_DAY_LINE, PARTIAL_LINE, RANK_NOTE, UNRANKED_NOTE, coverageLine, reasonsLine, type SpikeDay, type SpikeRow } from '@/lib/spikes'
 import { NOW_MAX, type NowResult } from '@/lib/spikes-now'
 
 /** A made-up List A stock listed on 2026-12-03 after +32.3% on Dec 2 (close US$2.00), not settled. */
@@ -76,7 +76,7 @@ const symbols = (html: string): string[] => [...html.matchAll(/class="sym"[^>]*>
 const rowsOf = (html: string): string[] => html.split('data-testid="spike-row"').slice(1)
 
 describe('SpikeList', () => {
-  it('shows both lists first, then the smallest float, with each row its mark, reasons and pre-market line', () => {
+  it('puts a stock with a pre-market move first, then both lists, then the smallest float, with each row its mark, reasons and pre-market line', () => {
     const rows = [
       row({ id: 1, symbol: 'ZS1', floatValue: 1_040_000 }),
       row({ id: 2, symbol: 'ZS2', onF: true, floatValue: 3_000_000 }),
@@ -94,23 +94,59 @@ describe('SpikeList', () => {
       }),
     ]
     const html = renderToStaticMarkup(<SpikeList day={day()} rows={rows} />)
-    expect(symbols(html)).toEqual(['ZS2', 'ZS3', 'ZS1', 'ZS4'])
+    expect(symbols(html)).toEqual(['ZS4', 'ZS2', 'ZS3', 'ZS1'])
     const shown = rowsOf(html)
-    expect(shown[0]).toContain('Both lists')
-    expect(shown[1]).toContain('List F')
-    expect(shown[2]).toContain('List A')
-    expect(shown[2]).toContain(reasonsLine(rows[0]))
-    expect(shown[2]).toContain('Zs One Corp')
-    expect(shown[2]).toContain('href="/ticker/ZS1"')
-    expect(shown[3]).toContain('Pre-market +12.3% at 8:20 AM')
+    expect(shown[0]).toContain('Pre-market +12.3% at 8:20 AM')
+    expect(shown[1]).toContain('Both lists')
+    expect(shown[2]).toContain('List F')
+    expect(shown[3]).toContain('List A')
+    expect(shown[3]).toContain(reasonsLine(rows[0]))
+    expect(shown[3]).toContain('Zs One Corp')
+    expect(shown[3]).toContain('href="/ticker/ZS1"')
     expect(html).toContain(coverageLine(day()))
     expect(html).not.toContain(PARTIAL_LINE)
     expect(html).not.toContain(EMPTY_DAY_LINE)
   })
 
-  it('says the order is not a ranking only when asked', () => {
-    expect(renderToStaticMarkup(<SpikeList day={day()} rows={[row()]} note />)).toContain(ORDER_NOTE)
-    expect(renderToStaticMarkup(<SpikeList day={day()} rows={[row()]} />)).not.toContain(ORDER_NOTE)
+  const ranked = (n: number): SpikeRow[] =>
+    Array.from({ length: n }, (_, i) =>
+      row({ id: i + 1, symbol: `ZR${String(i).padStart(2, '0')}`, premarketStatus: 'priced', premarketMove: i / 100 }))
+
+  it('ranks by the pre-market move and shows only the top 10, with how many more matched', () => {
+    const html = renderToStaticMarkup(<SpikeList day={day({ listed: 12 })} rows={ranked(12)} />)
+    expect(symbols(html)).toEqual(['ZR11', 'ZR10', 'ZR09', 'ZR08', 'ZR07', 'ZR06', 'ZR05', 'ZR04', 'ZR03', 'ZR02'])
+    expect(html).toContain('data-testid="spike-more"')
+    expect(html).toContain('2 more stocks matched the rules.')
+  })
+
+  it('shows a list of 10 whole with no more line, and says 1 more for 11 (Review Focus 3)', () => {
+    const ten = renderToStaticMarkup(<SpikeList day={day({ listed: 10 })} rows={ranked(10)} />)
+    expect(symbols(ten)).toHaveLength(10)
+    expect(ten).not.toContain('data-testid="spike-more"')
+    const eleven = renderToStaticMarkup(<SpikeList day={day({ listed: 11 })} rows={ranked(11)} />)
+    expect(symbols(eleven)).toHaveLength(10)
+    expect(eleven).toContain('1 more stock matched the rules.')
+  })
+
+  it("says today's list is ranked, or that it keeps the usual order with no pre-market prices (Review Focus 1)", () => {
+    const priced = [row({ symbol: 'ZP1', premarketStatus: 'priced', premarketMove: 0.3 }), row({ id: 2, symbol: 'ZP2', premarketStatus: 'no_trades' })]
+    expect(renderToStaticMarkup(<SpikeList day={day()} rows={priced} note />)).toContain(RANK_NOTE)
+    const none = [row({ symbol: 'ZP1', premarketStatus: 'failed' }), row({ id: 2, symbol: 'ZP2' })]
+    const html = renderToStaticMarkup(<SpikeList day={day()} rows={none} note />)
+    expect(html).toContain(UNRANKED_NOTE)
+    expect(html).not.toContain(RANK_NOTE)
+  })
+
+  it('notes an earlier list only when it kept the usual order', () => {
+    const priced = renderToStaticMarkup(<SpikeList day={day()} rows={[row({ premarketStatus: 'priced', premarketMove: 0.3 })]} />)
+    expect(priced).not.toContain('data-testid="spike-order-note"')
+    const none = renderToStaticMarkup(<SpikeList day={day()} rows={[row({ premarketStatus: 'no_trades' })]} />)
+    expect(none).toContain(UNRANKED_NOTE)
+  })
+
+  it('has a Now cell for each of the 10 shown only', () => {
+    const html = renderToStaticMarkup(<SpikeList day={day({ listed: 12 })} rows={ranked(12)} refresh={refresh} />)
+    expect([...html.matchAll(/data-testid="spike-now"/g)]).toHaveLength(10)
   })
 
   it('says no stock matched on a morning that listed none', () => {
@@ -118,7 +154,7 @@ describe('SpikeList', () => {
     expect(html).toContain(EMPTY_DAY_LINE)
     expect(html).not.toContain('data-testid="spike-row"')
     expect(html).not.toContain('<table')
-    expect(html).not.toContain(ORDER_NOTE)
+    expect(html).not.toContain('data-testid="spike-order-note"')
     expect(html).not.toContain('Refresh')
     expect(html).toContain(coverageLine(day()))
   })

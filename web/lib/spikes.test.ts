@@ -3,15 +3,20 @@ import {
   EMPTY_DAY_LINE,
   EMPTY_LINE,
   NOTES,
-  ORDER_NOTE,
   PARTIAL_LINE,
+  RANK_NOTE,
   RESEARCH_LINE,
   SPIKES_LINE,
+  TOP,
+  UNRANKED_NOTE,
   coverageLine,
+  hasPremarketMove,
   listMark,
   missesLine,
+  moreLine,
   orderRows,
   partialMornings,
+  rankRows,
   reasonsLine,
   spikesNotice,
   tallyOf,
@@ -88,10 +93,13 @@ const settled = (over: Partial<SpikeRow>): SpikeRow =>
 describe('copy', () => {
   it('is the fixed page copy', () => {
     expect(SPIKES_LINE).toBe(
-      'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday. About 1 in 30 doubles the next day, and the typical one falls. A watch list, not picks: nothing is ordered.',
+      'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.',
     )
     expect(RESEARCH_LINE).toBe('In the research, about 2 to 3 in 100 of these doubled the next day, and the typical one fell about 3%.')
-    expect(ORDER_NOTE).toBe('Order: stocks on both lists first, then the smallest float. Not a ranking: no order within the list has been tested.')
+    expect(RANK_NOTE).toBe(
+      'Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.',
+    )
+    expect(UNRANKED_NOTE).toBe('No pre-market prices for this list, so it keeps the usual order: both lists first, then the smallest float.')
     expect(PARTIAL_LINE).toBe('Too few floats this morning: List F is partial and left out of its record.')
     expect(EMPTY_DAY_LINE).toBe('No stock matched either list this morning.')
     expect(EMPTY_LINE).toBe('The first list appears before the next US open.')
@@ -99,6 +107,8 @@ describe('copy', () => {
       "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in; each row says where its float came from.",
       'New listings join after 25 sessions of history.',
       'Prices are daily bars adjusted for splits; results are settled the next morning.',
+      "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
+      'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed 2% below its open.',
       'The research had no delisted stocks, which flatters it.',
       'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
     ])
@@ -123,6 +133,63 @@ describe('orderRows', () => {
     const rows = [row({ symbol: 'ZB' }), row({ symbol: 'ZA' })]
     orderRows(rows)
     expect(rows.map((r) => r.symbol)).toEqual(['ZB', 'ZA'])
+  })
+})
+
+describe('hasPremarketMove', () => {
+  it('needs a priced reading with a move; a flat move of 0 counts (Review Focus 2)', () => {
+    expect(hasPremarketMove(row({ premarketStatus: 'priced', premarketMove: 0 }))).toBe(true)
+    expect(hasPremarketMove(row({ premarketStatus: 'priced', premarketMove: null }))).toBe(false)
+    expect(hasPremarketMove(row({ premarketStatus: 'no_trades' }))).toBe(false)
+    expect(hasPremarketMove(row({ premarketStatus: 'failed' }))).toBe(false)
+    expect(hasPremarketMove(row())).toBe(false)
+  })
+})
+
+describe('rankRows', () => {
+  it('puts stocks with a pre-market move first, biggest first, then the rest in the old order', () => {
+    const rows = [
+      row({ symbol: 'ZNOT', premarketStatus: 'no_trades' }),
+      row({ symbol: 'ZDWN', premarketStatus: 'priced', premarketMove: -0.05 }),
+      row({ symbol: 'ZBTH', onF: true, floatValue: 900_000, premarketStatus: 'failed' }),
+      row({ symbol: 'ZUP1', premarketStatus: 'priced', premarketMove: 0.12 }),
+      row({ symbol: 'ZNUL' }),
+      row({ symbol: 'ZUP2', premarketStatus: 'priced', premarketMove: 0.83 }),
+      row({ symbol: 'ZPNM', premarketStatus: 'priced', premarketMove: null }),
+    ]
+    expect(rankRows(rows).map((r) => r.symbol)).toEqual(['ZUP2', 'ZUP1', 'ZDWN', 'ZBTH', 'ZNOT', 'ZNUL', 'ZPNM'])
+  })
+
+  it('breaks a tie in the move by the old order', () => {
+    const rows = [
+      row({ symbol: 'ZTB', premarketStatus: 'priced', premarketMove: 0.2, floatValue: 2_000_000 }),
+      row({ symbol: 'ZTA', premarketStatus: 'priced', premarketMove: 0.2, floatValue: 1_000_000 }),
+      row({ symbol: 'ZTC', onF: true, premarketStatus: 'priced', premarketMove: 0.2, floatValue: 3_000_000 }),
+    ]
+    expect(rankRows(rows).map((r) => r.symbol)).toEqual(['ZTC', 'ZTA', 'ZTB'])
+  })
+
+  it('keeps the old order when no stock has a pre-market move (Review Focus 1)', () => {
+    const rows = [
+      row({ symbol: 'ZB', floatValue: 2_000_000, premarketStatus: 'failed' }),
+      row({ symbol: 'ZA', floatValue: 1_000_000, premarketStatus: 'no_trades' }),
+      row({ symbol: 'ZC', floatValue: 500_000 }),
+    ]
+    expect(rankRows(rows).map((r) => r.symbol)).toEqual(['ZC', 'ZA', 'ZB'])
+  })
+
+  it('leaves the given array alone', () => {
+    const rows = [row({ symbol: 'ZB' }), row({ symbol: 'ZA', premarketStatus: 'priced', premarketMove: 0.1 })]
+    rankRows(rows)
+    expect(rows.map((r) => r.symbol)).toEqual(['ZB', 'ZA'])
+  })
+})
+
+describe('moreLine', () => {
+  it('counts the stocks past the top 10', () => {
+    expect(TOP).toBe(10)
+    expect(moreLine(1)).toBe('1 more stock matched the rules.')
+    expect(moreLine(38)).toBe('38 more stocks matched the rules.')
   })
 })
 

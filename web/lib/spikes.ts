@@ -120,7 +120,7 @@ export const SPIKES_LINE =
   'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.'
 
 export const RESEARCH_LINE =
-  'In the research, about 2 to 3 in 100 of these doubled the next day, and the typical one fell about 3%.'
+  'In the research, about 2 to 3 in 100 of all the stocks matching the rules doubled the next day, and the typical one fell about 3%.'
 
 export const RANK_NOTE =
   'Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.'
@@ -183,6 +183,27 @@ export function rankRows(rows: SpikeRow[]): SpikeRow[] {
     return byOldOrder(a, b)
   })
 }
+
+/**
+ * Each morning's top 10 as the page showed it: that day's rows, of any status, ranked by `rankRows` and cut to the
+ * first `TOP`, so a top stock voided later keeps its place and the 11th is not promoted (Review Focus 4). Days in the
+ * order they first appear in `rows`. A new array.
+ */
+export function topOfEachDay(rows: SpikeRow[]): SpikeRow[] {
+  const byDay = new Map<string, SpikeRow[]>()
+  for (const r of rows) {
+    const dayRows = byDay.get(r.day)
+    if (dayRows) dayRows.push(r)
+    else byDay.set(r.day, [r])
+  }
+  return [...byDay.values()].flatMap((dayRows) => rankRows(dayRows).slice(0, TOP))
+}
+
+/** A stock on a morning, as a key: "2026-12-04 ZS1". */
+const dayKey = (day: string, symbol: string): string => `${day} ${symbol}`
+
+/** The keys (`dayKey`) of each morning's top 10 in `rows`. */
+const topKeys = (rows: SpikeRow[]): Set<string> => new Set(topOfEachDay(rows).map((r) => dayKey(r.day, r.symbol)))
 
 /** "1 more stock matched the rules." / "38 more stocks matched the rules." */
 export const moreLine = (n: number): string => `${n} more ${n === 1 ? 'stock' : 'stocks'} matched the rules.`
@@ -256,9 +277,10 @@ const median = (values: number[]): number | null => {
 
 /**
  * A list's record: settled rows only (open, void and no-price rows left out), from settled days only, so the names
- * and the mornings cover the same days. List F, and the F part of either, leave out partial days (`floatPartial`): a
- * stock on both lists still counts in either through List A. Mornings are the settled days counted, an empty morning
- * included; partial ones are left out for List F.
+ * and the mornings cover the same days. The record passes `topOfEachDay(rows)`, so only each morning's top 10 count.
+ * List F, and the F part of either, leave out partial days (`floatPartial`): a stock on both lists still counts in
+ * either through List A. Mornings are the settled days counted, an empty morning included; partial ones are left out
+ * for List F.
  */
 export function tallyOf(rows: SpikeRow[], days: SpikeDay[], list: 'A' | 'F' | 'either'): SpikeTally {
   const counted = settledDays(days)
@@ -283,15 +305,31 @@ export const partialMornings = (days: SpikeDay[]): number => settledDays(days).f
 const LISTED: ReadonlySet<SpikeDoubler['on']> = new Set(['A+F', 'A', 'F'])
 
 /**
- * Every cheap stock that doubled on the settled mornings, and how many were on a list the night before:
- * "Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1."
+ * Every cheap stock that doubled on the settled mornings, how many were on a list the night before, and how many of
+ * those were in that morning's top 10 (`rows` is every row of those days, of any status):
+ * "Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1; in that morning's top 10: 1."
  */
-export function missesLine(days: SpikeDay[]): string {
+export function missesLine(days: SpikeDay[], rows: SpikeRow[]): string {
   const counted = settledDays(days)
-  const doublers = counted.flatMap((d) => d.doubled ?? [])
-  const listed = doublers.filter((d) => LISTED.has(d.on)).length
+  const doublers = counted.flatMap((d) => (d.doubled ?? []).map((doubler) => ({ day: d.day, ...doubler })))
+  const listed = doublers.filter((d) => LISTED.has(d.on))
+  const top = topKeys(rows)
+  const inTop = listed.filter((d) => top.has(dayKey(d.day, d.symbol))).length
   const m = counted.length
-  return `Across all cheap stocks, ${doublers.length} doubled on ${m} ${m === 1 ? 'morning' : 'mornings'}; on a list the night before: ${listed}.`
+  return `Across all cheap stocks, ${doublers.length} doubled on ${m} ${m === 1 ? 'morning' : 'mornings'}; on a list the night before: ${listed.length}; in that morning's top 10: ${inTop}.`
+}
+
+/**
+ * The listed stocks that rose 50% or more the next day (settled rows on settled days), and how many of them were in
+ * that morning's top 10 (`rows` is every row, of any status). Partial mornings count: leaving them out is List F's
+ * tally's rule alone. "Listed stocks that rose 50% or more the next day: 48; in that morning's top 10: 38."
+ */
+export function up50Line(days: SpikeDay[], rows: SpikeRow[]): string {
+  const settledOn = new Set(settledDays(days).map((d) => d.day))
+  const up50 = rows.filter((r) => r.status === 'settled' && settledOn.has(r.day) && r.up50 === true)
+  const top = topKeys(rows)
+  const inTop = up50.filter((r) => top.has(dayKey(r.day, r.symbol))).length
+  return `Listed stocks that rose 50% or more the next day: ${up50.length}; in that morning's top 10: ${inTop}.`
 }
 
 /** "Thursday, Dec 3", as the +5% Chance notice writes the day. */

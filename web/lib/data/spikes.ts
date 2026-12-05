@@ -10,8 +10,8 @@ const LIST_DAYS = 6
 export interface SpikesData {
   /** The newest days' lists, newest first, each with its day and all its rows (unordered: the page orders them). */
   lists: { day: SpikeDay; rows: SpikeRow[] }[]
-  /** Every settled row, newest first. */
-  settled: SpikeRow[]
+  /** Every row, of any status, newest first (by day, then symbol): the record ranks each morning's top 10 from it. */
+  history: SpikeRow[]
   /** Every settled day (its whole-market count in), newest first. */
   days: SpikeDay[]
   /** The latest pre-open run's spike stage: its New York day, its error and its skip reason. Null before the first. */
@@ -168,18 +168,17 @@ const toDay = (d: DayDb): SpikeDay => ({
 })
 
 /**
- * The Spike watch page: the newest 6 mornings with their rows (a morning that listed nothing has none), every
- * settled row and every settled day for the record, and the latest pre-open run's spike stage (read as the +5%
- * Chance loader reads its check).
+ * The Spike watch page: the newest 6 mornings with their rows (a morning that listed nothing has none), every row
+ * (of any status, so each morning's top 10 is ranked as the page showed it) and every settled day for the record, and
+ * the latest pre-open run's spike stage (read as the +5% Chance loader reads its check).
  */
 export async function loadSpikes(supabase: Supabase): Promise<SpikesData> {
-  const [newestDays, settledRows, settledDays, checkRows] = await Promise.all([
+  const [newestDays, historyRows, settledDays, checkRows] = await Promise.all([
     supabase.from('spike_days').select(DAY_COLUMNS).order('day', { ascending: false }).limit(LIST_DAYS),
     fetchAll((from, to) =>
       supabase
         .from('spike_watch')
         .select(ROW_COLUMNS)
-        .eq('status', 'settled')
         .order('day', { ascending: false })
         .order('symbol')
         .range(from, to),
@@ -220,7 +219,7 @@ export async function loadSpikes(supabase: Supabase): Promise<SpikesData> {
   const check = (must(checkRows) as { et_date: string; spikes_error: string | null; spikes_skipped: string | null }[])[0]
   return {
     lists: newest.map((day) => ({ day, rows: rowsByDay.get(day.day) ?? [] })),
-    settled: (settledRows as RowDb[]).map(toRow),
+    history: (historyRows as RowDb[]).map(toRow),
     days: (settledDays as DayDb[]).map(toDay),
     lastCheck: check ? { day: check.et_date, error: check.spikes_error ?? null, skipped: check.spikes_skipped ?? null } : null,
   }

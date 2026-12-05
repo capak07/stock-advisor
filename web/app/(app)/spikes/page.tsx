@@ -35,7 +35,8 @@ function Notes() {
  * demand (its Refresh, the server action `refreshSpikeNow`), the record since the first list, the 5 earlier lists and
  * the notes. When the newest list is not today's (New York), a line under the heading says why (lib/spikes
  * spikesNotice). If the tables cannot be read (migration 0025 not applied yet), it says so instead of failing (Ruling
- * R8). Display only: nothing here places an order or ranks a stock.
+ * R8). Each list is ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Display only: nothing is
+ * ordered.
  */
 export default async function SpikesPage() {
   const supabase = await ownerClient()
@@ -76,7 +77,7 @@ export default async function SpikesPage() {
       {data && newest && (
         <>
           <SpikeList day={newest.day} rows={newest.rows} refresh={refreshSpikeNow} note />
-          <SpikeRecord settled={data.settled} days={data.days} />
+          <SpikeRecord rows={data.history} days={data.days} />
           {earlier.slice(0, EARLIER).map((list) => (
             <SpikeList key={list.day.day} day={list.day} rows={list.rows} />
           ))}

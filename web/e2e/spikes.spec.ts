@@ -112,7 +112,11 @@ test('the record counts a settled double, and the earlier list shows each result
   await expect(record.getByTestId('spike-record-a')).toHaveText(
     'List A: 2 names on 1 morning · 1 doubled the next day (50.0%) · 1 up 50% or more · median next close +28.5% · 1 of 2 closed up',
   )
-  await expect(record.getByTestId('spike-misses')).toHaveText('Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 1.')
+  await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 1.")
+  await expect(record.getByTestId('spike-misses')).toHaveText(
+    "Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 1.",
+  )
+  await expect(record).toContainText('top 10 each morning, since the first list')
 
   await expect(lists(page)).toHaveCount(2)
   const earlier = lists(page).last()
@@ -125,6 +129,49 @@ test('the record counts a settled double, and the earlier list shows each result
   await expect(earlier.getByTestId('spike-now')).toHaveCount(0)
   await expect(earlier.getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
   await expect(page.getByText(UNRANKED_NOTE)).toHaveCount(2)
+})
+
+test('the record counts only the top 10 each morning showed', async ({ page }) => {
+  await seedSpikeDay({
+    day: daysAgo(1),
+    jDay: daysAgo(2),
+    listed: 11,
+    settledAt: new Date().toISOString(),
+    pricedD: 4900,
+    up50Count: 1,
+    doubled: [{ symbol: 'ZT10', high: 1.2, close: 0.6, on: 'A' }],
+  })
+  const settled = { day: daysAgo(1), jDay: daysAgo(2), status: 'settled' as const, dOpen: 2, dLow: 1.9, dDollar: 900_000 }
+  for (let i = 0; i < 10; i += 1) {
+    await seedSpikeRow({
+      ...settled,
+      symbol: `ZT${String(i).padStart(2, '0')}`,
+      premarketStatus: 'priced',
+      premarketMove: 0.2 - i / 100,
+      dHigh: 2.2,
+      dClose: 2.2,
+      highChange: 0.1,
+      closeChange: 0.1,
+      doubled: false,
+      up50: false,
+    })
+  }
+  // the 11th: no pre-market reading, so it ranks last and stays out of the top 10, though it doubled
+  await seedSpikeRow({ ...settled, symbol: 'ZT10', dHigh: 4.4, dClose: 3.2, highChange: 1.2, closeChange: 0.6, doubled: true, up50: true })
+  await page.goto('/spikes')
+
+  const record = page.getByTestId('spike-record')
+  await expect(record.getByTestId('spike-record-a')).toContainText('List A: 10 names on 1 morning · 0 doubled the next day (0.0%)')
+  await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 0.")
+  await expect(record.getByTestId('spike-misses')).toHaveText(
+    "Across all cheap stocks, 1 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
+  )
+
+  const list = lists(page).first()
+  const rows = list.getByTestId('spike-row')
+  await expect(rows).toHaveCount(10)
+  expect(await rows.locator('a.sym').allTextContents()).not.toContain('ZT10')
+  await expect(list.getByTestId('spike-more')).toHaveText('1 more stock matched the rules.')
 })
 
 test("when the newest list is not today's the page says why", async ({ page }) => {

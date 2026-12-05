@@ -20,6 +20,8 @@ import {
   reasonsLine,
   spikesNotice,
   tallyOf,
+  topOfEachDay,
+  up50Line,
   type SpikeDay,
   type SpikeRow,
 } from './spikes'
@@ -95,7 +97,9 @@ describe('copy', () => {
     expect(SPIKES_LINE).toBe(
       'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.',
     )
-    expect(RESEARCH_LINE).toBe('In the research, about 2 to 3 in 100 of these doubled the next day, and the typical one fell about 3%.')
+    expect(RESEARCH_LINE).toBe(
+      'In the research, about 2 to 3 in 100 of all the stocks matching the rules doubled the next day, and the typical one fell about 3%.',
+    )
     expect(RANK_NOTE).toBe(
       'Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.',
     )
@@ -329,7 +333,10 @@ describe('missesLine', () => {
         ],
       }),
     ]
-    expect(missesLine(days)).toBe('Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1.')
+    const rows = [settled({ day: '2026-12-02', symbol: 'ZD1', doubled: true, up50: true })]
+    expect(missesLine(days, rows)).toBe(
+      "Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1; in that morning's top 10: 1.",
+    )
   })
 
   it('says morning for one, and counts A+F and F as listed', () => {
@@ -341,12 +348,54 @@ describe('missesLine', () => {
         ],
       }),
     ]
-    expect(missesLine(days)).toBe('Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 2.')
+    expect(missesLine(days, [])).toBe(
+      "Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 2; in that morning's top 10: 0.",
+    )
   })
 
   it('leaves out days not settled yet', () => {
     const days = [day({ doubled: [] }), day({ day: '2026-12-05', settledAt: null, doubled: null })]
-    expect(missesLine(days)).toBe('Across all cheap stocks, 0 doubled on 1 morning; on a list the night before: 0.')
+    expect(missesLine(days, [])).toBe(
+      "Across all cheap stocks, 0 doubled on 1 morning; on a list the night before: 0; in that morning's top 10: 0.",
+    )
+  })
+})
+
+describe('topOfEachDay', () => {
+  it("keeps each morning's first 10 by rank, a top stock voided later keeping its place (Review Focus 4)", () => {
+    const first = Array.from({ length: 11 }, (_, i) =>
+      settled({ day: '2026-12-01', symbol: `ZT${String(i).padStart(2, '0')}`, premarketStatus: 'priced', premarketMove: (20 - i) / 100 }))
+    first[0] = { ...first[0], status: 'void' }
+    const top = topOfEachDay([...first, settled({ day: '2026-12-02', symbol: 'ZOTH' })])
+    expect(top.filter((r) => r.day === '2026-12-01').map((r) => r.symbol)).toEqual(
+      ['ZT00', 'ZT01', 'ZT02', 'ZT03', 'ZT04', 'ZT05', 'ZT06', 'ZT07', 'ZT08', 'ZT09'])
+    expect(top.filter((r) => r.day === '2026-12-02').map((r) => r.symbol)).toEqual(['ZOTH'])
+  })
+})
+
+describe('up50Line', () => {
+  it('counts the listed stocks that rose 50% or more on settled days, and those in the top 10', () => {
+    const days = [day({ day: '2026-12-03' }), day({ day: '2026-12-04', settledAt: null })]
+    const rows = [
+      settled({ day: '2026-12-03', symbol: 'ZU1', up50: true }),
+      settled({ day: '2026-12-03', symbol: 'ZU2', up50: true, doubled: true }),
+      settled({ day: '2026-12-03', symbol: 'ZU3' }),
+      row({ day: '2026-12-03', symbol: 'ZU4', status: 'void', up50: true }),
+      settled({ day: '2026-12-04', symbol: 'ZU5', up50: true }),
+    ]
+    expect(up50Line(days, rows)).toBe("Listed stocks that rose 50% or more the next day: 2; in that morning's top 10: 2.")
+  })
+
+  it("counts a listed stock outside that morning's top 10 as listed, not in the top 10 (Review Focus 5)", () => {
+    const rows = [
+      ...Array.from({ length: 10 }, (_, i) => settled({ day: '2026-12-04', symbol: `ZT${i}`, premarketStatus: 'priced', premarketMove: 0.1 })),
+      settled({ day: '2026-12-04', symbol: 'ZLATE', doubled: true, up50: true }),
+    ]
+    const days = [day({ doubled: [{ symbol: 'ZLATE', high: 1.5, close: 0.4, on: 'A' }] })]
+    expect(up50Line(days, rows)).toBe("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 0.")
+    expect(missesLine(days, rows)).toBe(
+      "Across all cheap stocks, 1 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
+    )
   })
 })
 

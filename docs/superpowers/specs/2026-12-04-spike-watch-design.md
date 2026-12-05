@@ -76,7 +76,9 @@ earlier are read when listing.
   - **up20:** J's close at least 20% above the previous close;
   - **prior100:** in the 20 sessions through J, a day whose high reached 2x the previous close, leaving out days
     `split_days` marks and, once a stock's split events are known, each split's day and the two sessions after it;
-  - **run5:** J's close at least 100% above the close 5 sessions earlier;
+  - **run5:** J's close at least 100% above the close 5 sessions earlier, unless `split_days` marks one of those 5
+    sessions (added 2026-12-04: an unrecorded consolidation, FCHL's on Dec 3, read as a +12,600% run); the 5-session
+    change is then not stored either, so the page shows no figure for it;
   - **volx10:** J's volume at least 10x the average of the (up to) 50 sessions before J, with at least 20 of them.
   Heat is decided in two passes: first for the whole universe with `split_days` only, then, for the stocks that had
   heat, again with their split events (a split day can fake prior100).

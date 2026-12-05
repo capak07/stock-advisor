@@ -2,7 +2,8 @@
 
 A stock is on the watch list for the session after J when it is in the universe on J (a raw close from $0.20 to
 $20.00, at least 25 earlier bars, not a suspected unrecorded split) and has heat on J: a +20% day, a high at twice the
-previous close in the last 20 bars, a double over 5 bars, or 10x its usual volume. List A adds a reverse split in the
+previous close in the last 20 bars, a double over 5 bars (not across a suspected unrecorded split), or 10x its usual
+volume. List A adds a reverse split in the
 30 sessions through J. The next day D is judged against J's close and is void when a split touches J-1, J or D.
 
 Nothing here places an order, sizes a position or sends an alert. Split events are `(day, ratio)` as Yahoo gives
@@ -87,11 +88,12 @@ def eligible(s: Series, j: int, suspect: np.ndarray) -> bool:
 
 
 def heat_at(s: Series, j: int, suspect: np.ndarray, events: SplitEvents = ()) -> Heat:
-    """The four heat tests on J. Expects j >= 1; `run5` needs j >= RUN_SESSIONS (else NaN and false)."""
+    """The four heat tests on J. Expects j >= 1; `run5` needs j >= RUN_SESSIONS and no bar `suspect` marks among the
+    last RUN_SESSIONS (else NaN and false: a run across a suspected unrecorded split is the split, not a run)."""
     close = s.close
     j_change = float(close[j] / close[j - 1] - 1)
 
-    if j >= RUN_SESSIONS:
+    if j >= RUN_SESSIONS and not bool(suspect[j - RUN_SESSIONS + 1 : j + 1].any()):
         run5_change = float(close[j] / close[j - RUN_SESSIONS] - 1)
     else:
         run5_change = float("nan")

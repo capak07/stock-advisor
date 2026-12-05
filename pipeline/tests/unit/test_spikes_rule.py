@@ -72,6 +72,30 @@ def test_run5_needs_double_the_close_five_bars_back():
     assert short.run5_change == pytest.approx(0.99)
 
 
+SPLIT_JUMP = (40.00, 40.00, 40.00, 40.00, 50_000.0)  # opens at 20x the last close on less volume: split_days marks it
+
+
+def test_run5_ignores_a_run_across_a_suspected_split():
+    # FCHL on 2026-12-04: an unrecorded consolidation the day before made a 5-session "run" of +12,600%.
+    for bars_after in (1, 2, 3, 4):  # the jump on J-1 .. J-4, inside the 5-session window
+        s = _series([SPLIT_JUMP] + [_flat(40.00, 50_000.0)] * bars_after)
+        j = len(s.days) - 1
+        assert split_days(s)[j - bars_after]
+        h = _heat(s)
+        assert not h.run5 and not h.any
+        assert np.isnan(h.run5_change)  # stored empty, so the page shows no "5 sessions" figure
+
+
+def test_run5_counts_a_double_after_a_suspected_split_outside_its_window():
+    after = [(c, c, c, c, 50_000.0) for c in (45.80, 52.40, 60.00, 69.00, 80.00)]  # each day under +20%
+    s = _series([SPLIT_JUMP] + after)  # the jump on J-5: the run compares two post-split closes
+    j = len(s.days) - 1
+    assert split_days(s)[j - 5]
+    h = _heat(s)
+    assert h.run5 and not (h.up20 or h.prior100 or h.volx10)
+    assert h.run5_change == pytest.approx(1.0)
+
+
 def test_volx10_needs_ten_times_the_average_and_twenty_bars():
     hot = _heat(_series([_flat(volume=10_000_000.0)]))
     assert hot.volx10 and hot.any

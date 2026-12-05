@@ -867,6 +867,44 @@ def test_weekly5_picks_check_rank_chances_and_status(db):
         repo.update_weekly5_pick(db, pick["id"], status="hit")
 
 
+SPIKE_INSERTS = {
+    "spike_watch": (
+        "insert into spike_watch (day, j_day, symbol, on_a, on_f, j_close, j_change, dollar_volume, up20, prior100,"
+        " run5, volx10, float_source) values ('2026-12-04', '2026-12-03', 'AAA', true, false, 2.5, 0.32, 1500000,"
+        " true, false, false, true, 'unknown')"
+    ),
+    "spike_days": (
+        "insert into spike_days (day, j_day, priced, heat, on_a, on_f, listed)"
+        " values ('2026-12-04', '2026-12-03', 3500, 12, 1, 0, 1)"
+    ),
+    "spike_floats": "insert into spike_floats (symbol, float_shares, read_on) values ('AAA', 495741, '2026-12-03')",
+}
+# A column each table lets the pipeline change, with the pipeline's value and the owner's attempted one.
+SPIKE_UPDATES = {
+    "spike_watch": ("status", "'settled'", "'void'"),
+    "spike_days": ("up50_count", "3", "4"),
+    "spike_floats": ("short_pct", "0.12", "0.5"),
+}
+
+
+def test_spike_tables_are_owner_read_pipeline_write(owned_db):
+    for table, insert in SPIKE_INSERTS.items():
+        column, pipeline_value, owner_value = SPIKE_UPDATES[table]
+        with acting_as(owned_db, "pipeline_rw"):
+            owned_db.execute(insert)
+            assert owned_db.execute(f"update {table} set {column} = {pipeline_value}").rowcount == 1
+        with acting_as(owned_db, "authenticated", OWNER):
+            assert owned_db.execute(f"select count(*) as n from {table}").fetchone()["n"] == 1
+            assert owned_db.execute(f"delete from {table}").rowcount == 0
+            assert owned_db.execute(f"update {table} set {column} = {owner_value}").rowcount == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                owned_db.execute(insert.replace("'AAA'", "'BBB'").replace("'2026-12-04'", "'2026-12-05'"))
+        with acting_as(owned_db, "authenticated", STRANGER):
+            assert owned_db.execute(f"select * from {table}").fetchall() == []
+        stored = owned_db.execute(f"select {column} as v from {table}").fetchone()["v"]
+        assert str(stored) == pipeline_value.strip("'")
+
+
 def test_runners_max_loss_defaults_to_50(owned_db):
     assert float(owned_db.execute("select runners_max_loss_cad as v from settings").fetchone()["v"]) == 50
 

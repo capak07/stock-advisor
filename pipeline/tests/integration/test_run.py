@@ -93,6 +93,7 @@ def test_successful_run_is_published_with_a_per_market_summary(db, tmp_path):
     row = run_row(db, outcome.run_id)
     assert row["published"] is True
     assert (row["sources_ok"], row["sources_total"]) == (3, 3)
+    assert row["summary"]["spikes"].pop("seconds") >= 0  # the Spike watch stage's time, on the real clock
     assert row["summary"] == {
         "markets": {
             "US": {
@@ -120,6 +121,12 @@ def test_successful_run_is_published_with_a_per_market_summary(db, tmp_path):
         "plus5": {"skipped": "no model yet"},
         # a Wednesday: not the week's first session, and nothing open to settle
         "weekly5": {"listed": 0, "settled": 0, "no_price": 0, "open": 0},
+        # three flat $10 stocks priced on Tue 10-13: none with heat, so an empty morning is stored
+        "spikes": {
+            "day": "2026-10-14", "priced": 3, "heat": 0, "on_a": 0, "on_f": 0, "listed": 0, "dropped_split": 0,
+            "float": {"yahoo": 0, "saved": 0, "none": 0, "unknown": 0, "partial": False},
+            "settled": 0, "void": 0, "no_price": 0, "open": 0, "days_settled": 0,
+        },
     }
     assert outcome.summary["runners"]["signals"] == 0
     # The benchmarks and sector ETFs are priced with the holdings, then one call covers both markets.
@@ -165,7 +172,18 @@ def test_a_failing_weekly5_stage_is_named_in_the_summary_and_the_run_carries_on(
     assert "runners" in outcome.summary and "plus5" in outcome.summary  # the stages fail alone
 
 
-def test_the_runners_plus5_and_weekly5_stages_share_one_split_source(db, tmp_path, monkeypatch):
+def test_a_failing_spikes_stage_is_named_in_the_summary_and_the_run_carries_on(db, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom " + "x" * 300)
+
+    monkeypatch.setattr(run, "spikes_stage", boom)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert outcome.summary["spikes_error"] == f"RuntimeError: boom {'x' * 300}"[:200]
+    assert outcome.status is RunStatus.SUCCESS and "spikes" not in outcome.summary
+    assert "runners" in outcome.summary and "plus5" in outcome.summary and "weekly5" in outcome.summary
+
+
+def test_the_runners_plus5_weekly5_and_spikes_stages_share_one_split_source(db, tmp_path, monkeypatch):
     seen = {}
 
     def runners(*args, splits=None, **kwargs):
@@ -180,15 +198,21 @@ def test_the_runners_plus5_and_weekly5_stages_share_one_split_source(db, tmp_pat
         seen["weekly5"] = splits
         return {}
 
+    def spikes(*args, splits=None, **kwargs):
+        seen["spikes"] = splits
+        return {}
+
     monkeypatch.setattr(run, "runners_stage", runners)
     monkeypatch.setattr(run, "plus5_stage", plus5)
     monkeypatch.setattr(run, "weekly5_stage", weekly5)
+    monkeypatch.setattr(run, "spikes_stage", spikes)
     deps = dataclasses.replace(make_deps(db, tmp_path), split_download=lambda tickers, start, end: None)
     execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
     assert callable(seen["plus5"]) and seen["plus5"] is seen["runners"] and seen["weekly5"] is seen["runners"]
+    assert seen["spikes"] is seen["runners"]
 
 
-def test_the_runners_and_plus5_stages_share_one_premarket_fetcher(db, tmp_path, monkeypatch):
+def test_the_runners_plus5_and_spikes_stages_share_one_premarket_fetcher(db, tmp_path, monkeypatch):
     seen = {}
 
     def runners(*args, premarket=None, **kwargs):
@@ -199,14 +223,24 @@ def test_the_runners_and_plus5_stages_share_one_premarket_fetcher(db, tmp_path, 
         seen["plus5"] = premarket
         return {}
 
+    def spikes(*args, premarket=None, floats=None, **kwargs):
+        seen["spikes"] = premarket
+        seen["floats"] = floats
+        return {}
+
     def fetcher(symbols):
+        return {}
+
+    def floats(symbols):
         return {}
 
     monkeypatch.setattr(run, "runners_stage", runners)
     monkeypatch.setattr(run, "plus5_stage", plus5)
-    deps = dataclasses.replace(make_deps(db, tmp_path), premarket=fetcher)
+    monkeypatch.setattr(run, "spikes_stage", spikes)
+    deps = dataclasses.replace(make_deps(db, tmp_path), premarket=fetcher, floats=floats)
     execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
-    assert seen["runners"] is fetcher and seen["plus5"] is fetcher
+    assert seen["runners"] is fetcher and seen["plus5"] is fetcher and seen["spikes"] is fetcher
+    assert seen["floats"] is floats
 
 
 def test_without_a_premarket_fetcher_both_stages_run_as_before(db, tmp_path, monkeypatch):
@@ -234,6 +268,7 @@ def test_a_premarket_fetcher_reaches_the_real_stages_without_failing_the_run(db,
     outcome = execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
     assert outcome.status is RunStatus.SUCCESS
     assert "runners_error" not in outcome.summary and "plus5_error" not in outcome.summary
+    assert "spikes_error" not in outcome.summary
 
 
 def test_a_pre_close_run_has_no_plus5_stage(db, tmp_path, monkeypatch):
@@ -242,9 +277,11 @@ def test_a_pre_close_run_has_no_plus5_stage(db, tmp_path, monkeypatch):
 
     monkeypatch.setattr(run, "plus5_stage", boom)
     monkeypatch.setattr(run, "weekly5_stage", boom)
+    monkeypatch.setattr(run, "spikes_stage", boom)
     outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_CLOSE, NOW, min_universe=SMALL)
     assert "plus5" not in outcome.summary and "plus5_error" not in outcome.summary
     assert "weekly5" not in outcome.summary and "weekly5_error" not in outcome.summary
+    assert "spikes" not in outcome.summary and "spikes_error" not in outcome.summary
 
 
 def test_only_the_pre_open_run_looks_for_runners(db, tmp_path):
@@ -259,6 +296,8 @@ def test_a_pre_open_run_without_its_universe_says_the_runners_check_was_skipped(
     assert outcome.summary["plus5_error"] == "skipped: the universe did not load" and "plus5" not in outcome.summary
     assert outcome.summary["weekly5_error"] == "skipped: the universe did not load"
     assert "weekly5" not in outcome.summary
+    assert outcome.summary["spikes_error"] == "skipped: the universe did not load"
+    assert "spikes" not in outcome.summary
 
 
 def test_holdings_of_both_markets_are_priced_first_and_get_features(db, tmp_path):

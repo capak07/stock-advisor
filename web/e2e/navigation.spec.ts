@@ -42,7 +42,7 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('heading', { name: 'My Portfolio', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('link', { name: 'Portfolio' })).toHaveAttribute('aria-current', 'page')
     await tabs.getByRole('button', { name: 'More' }).click()
-    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link')).toHaveText(['Runners', '+5% Chance', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings'])
+    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link')).toHaveText(['Runners', '+5% Chance', 'Spike watch', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings'])
     await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Watchlist' }).click()
     await expect(page.getByRole('heading', { name: 'Watchlist' })).toBeVisible()
     await expect(tabs.getByRole('button', { name: 'More' })).toHaveAttribute('aria-current', 'page')

@@ -2,7 +2,8 @@
 // 5-minute bars: every symbol gets the same morning, Mon 2026-11-23 from 9:30 to 10:30 New York time, 13 bars rising
 // from 100 to 112 after a previous close of 100; a `.TO` stock or a `-CAD` coin is in CAD, anything else in USD.
 // Daily bars (`interval=1d`, the runners): the 30 weekdays up to the last one before today in Toronto, each opening at
-// 1.40 (high 1.50, low 1.30, close 1.45), in USD. So a runner signal on the last weekday has no bar after it yet, and
+// 1.40 (high 1.50, low 1.30, close 1.45), in USD, with the latest price 1.45 and the day's high 1.50 (Spike watch's
+// Now). So a runner signal on the last weekday has no bar after it yet, and
 // one on the weekday before has exactly one, closed. NOPE fails.
 import { createServer } from 'node:http'
 
@@ -28,7 +29,7 @@ function daily() {
     chart: {
       result: [
         {
-          meta: { currency: 'USD', regularMarketTime: times.at(-1) + 6 * 3600 },
+          meta: { currency: 'USD', regularMarketTime: times.at(-1) + 6 * 3600, regularMarketPrice: 1.45, regularMarketDayHigh: 1.5 },
           timestamp: times,
           indicators: { quote: [{ open: bars(1.4), high: bars(1.5), low: bars(1.3), close: bars(1.45) }] },
         },

@@ -1,0 +1,284 @@
+/**
+ * Spike watch (owner 2026-12-04): a display-only watch list of cheap US stocks whose tradable shares just shrank (a
+ * recent reverse split, List A, or a float under a million shares, List F) and that showed heat on the last session
+ * (J). The pipeline lists them before the open (advisor/spikes) and settles each day the next morning. Nothing here
+ * places an order, sizes a position or ranks a stock.
+ */
+
+import { fmtPct } from './format'
+import type { PremarketReading } from './premarket'
+
+export type FloatSource = 'yahoo' | 'saved' | 'none' | 'unknown'
+export type SpikeStatus = 'open' | 'settled' | 'void' | 'no_price'
+
+/**
+ * One listed stock on one morning (a `spike_watch` row). Changes are fractions (0.32 is +32%), `volumeX` a multiple
+ * of the usual volume, dollar amounts in US dollars. The `d*` fields, the changes and the marks are null until settled.
+ */
+export interface SpikeRow extends PremarketReading {
+  id: number
+  /** The listing day (D). */
+  day: string
+  /** The session the heat is measured on (J). */
+  jDay: string
+  symbol: string
+  name: string | null
+  /** List A: a recent reverse split. */
+  onA: boolean
+  /** List F: a float under a million shares. */
+  onF: boolean
+  jClose: number | null
+  jChange: number | null
+  run5Change: number | null
+  volumeX: number | null
+  dollarVolume: number | null
+  up20: boolean
+  prior100: boolean
+  run5: boolean
+  volx10: boolean
+  splitDay: string | null
+  /** As Yahoo's events give it: 0.04 is 1-for-25. */
+  splitRatio: number | null
+  /** Sessions from the split's first bar to J; 0 when the split took effect on J. */
+  sessionsSinceSplit: number | null
+  floatShares: number | null
+  floatSource: FloatSource
+  /** The float's value at J's close. */
+  floatValue: number | null
+  shortPct: number | null
+  premarketPrice: number | null
+  dOpen: number | null
+  dHigh: number | null
+  dLow: number | null
+  dClose: number | null
+  /** D's close times its volume. */
+  dDollar: number | null
+  /** D's high against J's close. */
+  highChange: number | null
+  /** D's close against J's close. */
+  closeChange: number | null
+  doubled: boolean | null
+  up50: boolean | null
+  status: SpikeStatus
+}
+
+/** A stock that doubled on a listing day, across all cheap stocks; `high` and `close` are fractions on J's close. */
+export interface SpikeDoubler {
+  symbol: string
+  high: number
+  close: number
+  /** Which list it was on the night before; if neither, whether it had heat or a recent split. */
+  on: 'A+F' | 'A' | 'F' | 'heat' | 'split' | 'none'
+}
+
+/** One listing morning (a `spike_days` row). The settle fields are null until the day's whole-market count is in. */
+export interface SpikeDay {
+  day: string
+  jDay: string
+  /** Universe stocks priced on J. */
+  priced: number
+  /** Of those, the ones with heat. */
+  heat: number
+  onA: number
+  onF: number
+  listed: number
+  /** Stocks with heat left off for a split dated after J. */
+  droppedSplit: number
+  floatYahoo: number
+  floatSaved: number
+  floatNone: number
+  floatUnknown: number
+  /** Floats known for under 80% of the stocks with heat: List F is shown but left out of its record. */
+  floatPartial: boolean
+  settledAt: string | null
+  pricedD: number | null
+  up50Count: number | null
+  doubled: SpikeDoubler[] | null
+}
+
+/**
+ * The latest pre-open run's spike stage: its New York day, its error (`spikes_error`) and why it listed nothing
+ * (`spikes.skipped`). Null before the first.
+ */
+export type SpikeCheck = { day: string; error: string | null; skipped: string | null } | null
+
+/** One list's settled record since the first list. */
+export interface SpikeTally {
+  /** Settled rows counted. */
+  names: number
+  /** Settled mornings counted (partial ones left out for List F). */
+  mornings: number
+  doubled: number
+  up50: number
+  /** The median next close against J's close, a fraction; null with no names. */
+  medianClose: number | null
+  /** Names whose next close was above J's close. */
+  closedUp: number
+}
+
+export const SPIKES_LINE =
+  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday. About 1 in 30 doubles the next day, and the typical one falls. A watch list, not picks: nothing is ordered.'
+
+export const RESEARCH_LINE =
+  'In the research, about 2 to 3 in 100 of these doubled the next day, and the typical one fell about 3%.'
+
+export const ORDER_NOTE =
+  'Order: stocks on both lists first, then the smallest float. Not a ranking: no order within the list has been tested.'
+
+export const PARTIAL_LINE = 'Too few floats this morning: List F is partial and left out of its record.'
+
+export const EMPTY_DAY_LINE = 'No stock matched either list this morning.'
+
+export const EMPTY_LINE = 'The first list appears before the next US open.'
+
+/** The page's limits, one line each. */
+export const NOTES: readonly string[] = [
+  "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in; each row says where its float came from.",
+  'New listings join after 25 sessions of history.',
+  'Prices are daily bars adjusted for splits; results are settled the next morning.',
+  'The research had no delisted stocks, which flatters it.',
+  'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
+]
+
+const both = (r: SpikeRow): boolean => r.onA && r.onF
+
+/**
+ * The list's display order (not a ranking): stocks on both lists first, then by the smallest float value, stocks
+ * without a float last, ties by symbol. A new array.
+ */
+export function orderRows(rows: SpikeRow[]): SpikeRow[] {
+  return [...rows].sort((a, b) => {
+    if (both(a) !== both(b)) return both(a) ? -1 : 1
+    if (a.floatValue !== b.floatValue) {
+      if (a.floatValue === null) return 1
+      if (b.floatValue === null) return -1
+      return a.floatValue - b.floatValue
+    }
+    return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0
+  })
+}
+
+/** "Both lists", "List A" or "List F". */
+export const listMark = (row: SpikeRow): string => (both(row) ? 'Both lists' : row.onA ? 'List A' : 'List F')
+
+/** Shares in millions: "0.52M", "12.3M"; under 10,000, in thousands: "8K". */
+const fmtShares = (n: number): string => {
+  if (n < 10_000) return `${Math.round(n / 1_000)}K`
+  if (n < 10_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (n < 1_000_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  return `${(n / 1_000_000_000).toFixed(1)}B`
+}
+
+/** US dollars, short: "US$1.2M", "US$95K", "US$800". */
+const fmtUsdShort = (n: number): string => {
+  if (n >= 1_000_000_000) return `US$${(n / 1_000_000_000).toFixed(1)}B`
+  if (n >= 1_000_000) return `US$${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `US$${Math.round(n / 1_000)}K`
+  return `US$${Math.round(n)}`
+}
+
+const SOURCE_NAME: Record<'yahoo' | 'saved', string> = { yahoo: 'Yahoo', saved: 'saved' }
+
+function floatPart(row: SpikeRow): string {
+  if ((row.floatSource === 'yahoo' || row.floatSource === 'saved') && row.floatShares !== null) {
+    const details = [row.floatValue === null ? null : fmtUsdShort(row.floatValue), SOURCE_NAME[row.floatSource]]
+    return `float ${fmtShares(row.floatShares)} (${details.filter((d) => d !== null).join(', ')})`
+  }
+  return row.floatSource === 'none' ? 'no float from Yahoo' : 'float unknown'
+}
+
+function splitPart(row: SpikeRow): string | null {
+  if (row.splitRatio === null || row.splitRatio <= 0 || row.splitRatio >= 1) return null
+  const ratio = `split 1-for-${Math.round(1 / row.splitRatio)}`
+  const k = row.sessionsSinceSplit
+  if (k === null) return ratio
+  if (k === 0) return `${ratio}, yesterday`
+  return `${ratio}, ${k} ${k === 1 ? 'session' : 'sessions'} ago`
+}
+
+/**
+ * Why a stock is listed, in one line: yesterday's change, the 5-session change, volume × the usual, the reverse split
+ * (`1-for-N, K sessions ago`) and the float (shares, dollar value and where it came from). A missing part is left out.
+ * "yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago · float 0.52M (US$1.2M, Yahoo)"
+ */
+export function reasonsLine(row: SpikeRow): string {
+  const parts: (string | null)[] = [
+    row.jChange === null ? null : `yesterday ${fmtPct(row.jChange * 100)}`,
+    row.run5Change === null ? null : `5 sessions ${fmtPct(row.run5Change * 100)}`,
+    row.volumeX === null ? null : `volume ${row.volumeX.toFixed(1)}×`,
+    splitPart(row),
+    floatPart(row),
+  ]
+  return parts.filter((p) => p !== null).join(' · ')
+}
+
+/** "Float known for 126 of 137 stocks with heat (Yahoo 0, saved 126)." */
+export const coverageLine = (day: SpikeDay): string =>
+  `Float known for ${day.floatYahoo + day.floatSaved} of ${day.heat} stocks with heat (Yahoo ${day.floatYahoo}, saved ${day.floatSaved}).`
+
+const settledDays = (days: SpikeDay[]): SpikeDay[] => days.filter((d) => d.settledAt !== null)
+
+const median = (values: number[]): number | null => {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * A list's record: settled rows only (open, void and no-price rows left out), from settled days only, so the names
+ * and the mornings cover the same days. List F, and the F part of either, leave out partial days (`floatPartial`): a
+ * stock on both lists still counts in either through List A. Mornings are the settled days counted, an empty morning
+ * included; partial ones are left out for List F.
+ */
+export function tallyOf(rows: SpikeRow[], days: SpikeDay[], list: 'A' | 'F' | 'either'): SpikeTally {
+  const counted = settledDays(days)
+  const partial = new Map(counted.map((d) => [d.day, d.floatPartial]))
+  const fCounts = (r: SpikeRow) => r.onF && partial.get(r.day) === false
+  const inList = (r: SpikeRow): boolean => (list === 'A' ? r.onA : list === 'F' ? fCounts(r) : r.onA || fCounts(r))
+  const names = rows.filter((r) => r.status === 'settled' && partial.has(r.day) && inList(r))
+  const closes = names.map((r) => r.closeChange).filter((c): c is number => c !== null)
+  return {
+    names: names.length,
+    mornings: list === 'F' ? counted.filter((d) => !d.floatPartial).length : counted.length,
+    doubled: names.filter((r) => r.doubled === true).length,
+    up50: names.filter((r) => r.up50 === true).length,
+    medianClose: median(closes),
+    closedUp: closes.filter((c) => c > 0).length,
+  }
+}
+
+/** The settled mornings left out of List F's record for too few floats. */
+export const partialMornings = (days: SpikeDay[]): number => settledDays(days).filter((d) => d.floatPartial).length
+
+const LISTED: ReadonlySet<SpikeDoubler['on']> = new Set(['A+F', 'A', 'F'])
+
+/**
+ * Every cheap stock that doubled on the settled mornings, and how many were on a list the night before:
+ * "Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1."
+ */
+export function missesLine(days: SpikeDay[]): string {
+  const counted = settledDays(days)
+  const doublers = counted.flatMap((d) => d.doubled ?? [])
+  const listed = doublers.filter((d) => LISTED.has(d.on)).length
+  const m = counted.length
+  return `Across all cheap stocks, ${doublers.length} doubled on ${m} ${m === 1 ? 'morning' : 'mornings'}; on a list the night before: ${listed}.`
+}
+
+/** "Thursday, Dec 3", as the +5% Chance notice writes the day. */
+const listDay = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
+
+/**
+ * What the page says when the newest list is not `today`'s (New York): this morning's stage failed, or it was skipped
+ * and why, or else the list is not stored yet and which day the newest is from. Null when the newest list is today's,
+ * or when there is no list and nothing went wrong this morning. As `chanceNotice` (lib/chance.ts).
+ */
+export function spikesNotice(newestDay: string | null, today: string, check: SpikeCheck): { failed: boolean; text: string } | null {
+  if (newestDay === today) return null
+  const thisMorning = check !== null && check.day === today ? check : null
+  if (thisMorning?.error) return { failed: true, text: `This morning's spike check failed: ${thisMorning.error}` }
+  if (thisMorning?.skipped) return { failed: false, text: `This morning's list was skipped: ${thisMorning.skipped}` }
+  if (newestDay === null) return null
+  return { failed: false, text: `This morning's list isn't stored yet. The newest list is from ${listDay(newestDay)}.` }
+}

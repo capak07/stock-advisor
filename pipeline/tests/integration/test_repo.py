@@ -1394,6 +1394,162 @@ def test_weekly5_pick_columns_are_checked(db):
         repo.update_weekly5_pick(db, 1, bogus=1)
 
 
+SPIKE_DAY = date(2026, 12, 4)
+
+
+def spike_day(**over):
+    row = {"day": SPIKE_DAY, "j_day": date(2026, 12, 3), "priced": 3500, "heat": 12, "on_a": 1, "on_f": 1, "listed": 2}
+    row.update(over)
+    return row
+
+
+def spike_row(**over):
+    row = {
+        "day": SPIKE_DAY, "j_day": date(2026, 12, 3), "symbol": "AAA", "on_a": True, "on_f": False, "j_close": 2.5,
+        "j_change": 0.32, "dollar_volume": 1_500_000.0, "up20": True, "prior100": False, "run5": False,
+        "volx10": True, "float_source": "unknown",
+    }
+    row.update(over)
+    return row
+
+
+def test_spike_day_and_rows_round_trip(db):
+    at = datetime(2026, 12, 4, 13, 15, tzinfo=UTC)
+    assert repo.spikes_listed(db, SPIKE_DAY) is False
+    assert repo.insert_spike_day(db, spike_day(dropped_split=1, float_yahoo=1, float_unknown=1)) is True
+    assert repo.insert_spike_day(db, spike_day(listed=9)) is False  # the first list of a day stands
+    assert repo.spikes_listed(db, SPIKE_DAY) is True
+    assert repo.spikes_listed(db, date(2026, 12, 5)) is False
+    day = db.execute("select * from spike_days").fetchone()
+    assert (day["j_day"], day["priced"], day["heat"], day["on_a"], day["on_f"], day["listed"], day["dropped_split"],
+            day["float_yahoo"], day["float_saved"], day["float_none"], day["float_unknown"], day["float_partial"],
+            day["settled_at"], day["priced_d"], day["up50_count"], day["doubled"]) == (
+        date(2026, 12, 3), 3500, 12, 1, 1, 2, 1, 1, 0, 0, 1, False, None, None, None, None,
+    )
+    assert repo.insert_spike_rows(db, [
+        spike_row(name="A Corp", split_day=date(2026, 11, 12), split_ratio=0.0417, sessions_since_split=15,
+                  run5_change=0.8, volume_x=12.5, premarket_status="priced", premarket_price=3.1,
+                  premarket_move=0.24, premarket_at=at),
+        spike_row(symbol="BBB", on_a=False, on_f=True, float_shares=495_741, float_source="yahoo",
+                  float_value=1_239_352.5, short_pct=0.12),
+    ]) == 2
+    assert repo.insert_spike_rows(db, [spike_row(j_close=9.9), spike_row(symbol="CCC")]) == 1  # AAA is taken
+    assert repo.insert_spike_rows(db, []) == 0
+    a, b, c = db.execute("select * from spike_watch order by symbol").fetchall()
+    assert (a["name"], float(a["j_close"]), a["split_day"], float(a["split_ratio"]), a["sessions_since_split"],
+            float(a["run5_change"]), float(a["volume_x"]), a["premarket_status"], float(a["premarket_price"]),
+            float(a["premarket_move"]), a["premarket_at"], a["status"], a["float_shares"], a["d_close"]) == (
+        "A Corp", 2.5, date(2026, 11, 12), 0.0417, 15, 0.8, 12.5, "priced", 3.1, 0.24, at, "open", None, None,
+    )
+    assert (b["on_a"], b["on_f"], float(b["float_shares"]), b["float_source"], float(b["float_value"]),
+            float(b["short_pct"]), b["name"], b["premarket_status"]) == (
+        False, True, 495_741, "yahoo", 1_239_352.5, 0.12, None, None,
+    )
+    assert c["symbol"] == "CCC"
+    assert repo.spike_marks(db, SPIKE_DAY) == {"AAA": (True, False), "BBB": (False, True), "CCC": (True, False)}
+    assert repo.spike_marks(db, date(2026, 12, 5)) == {}
+
+
+def test_a_row_on_neither_list_is_refused(db):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.insert_spike_rows(db, [spike_row(on_a=False, on_f=False)])
+
+
+def test_open_rows_and_unsettled_days_through_a_day(db):
+    days = [date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)]
+    for d in days:
+        repo.insert_spike_day(db, spike_day(day=d, j_day=d - timedelta(days=1)))
+    repo.insert_spike_rows(db, [
+        spike_row(day=days[1], symbol="BBB"),
+        spike_row(day=days[2], symbol="AAA"),
+        spike_row(day=days[1], symbol="AAA"),
+        spike_row(day=days[0], symbol="ZZZ"),
+        spike_row(day=days[0], symbol="DONE"),
+    ])
+    done = next(r for r in repo.open_spike_rows(db, through=days[0]) if r["symbol"] == "DONE")
+    repo.update_spike_row(
+        db, done["id"], d_open=3.0, d_high=5.2, d_low=2.9, d_close=4.1, d_dollar=9_000_000.0, high_change=1.08,
+        close_change=0.64, doubled=True, up50=True, status="settled",
+    )
+    row = db.execute("select * from spike_watch where id = %s", (done["id"],)).fetchone()
+    assert (float(row["d_open"]), float(row["d_high"]), float(row["d_low"]), float(row["d_close"]),
+            float(row["d_dollar"]), float(row["high_change"]), float(row["close_change"]), row["doubled"], row["up50"],
+            row["status"]) == (3.0, 5.2, 2.9, 4.1, 9_000_000.0, 1.08, 0.64, True, True, "settled")
+    repo.update_spike_row(db, done["id"])  # nothing to change
+    assert [(r["day"], r["symbol"]) for r in repo.open_spike_rows(db, through=days[1])] == [
+        (days[0], "ZZZ"), (days[1], "AAA"), (days[1], "BBB"),
+    ]
+
+    assert [d["day"] for d in repo.unsettled_spike_days(db, through=days[1])] == days[:2]
+    doubled = [{"symbol": "DONE", "high": 1.08, "close": 0.64, "on": "A"}]
+    repo.settle_spike_day(db, days[0], priced_d=3400, up50_count=7, doubled=doubled)
+    assert [d["day"] for d in repo.unsettled_spike_days(db, through=days[2])] == days[1:]
+    settled = db.execute("select * from spike_days where day = %s", (days[0],)).fetchone()
+    assert (settled["priced_d"], settled["up50_count"], settled["doubled"]) == (3400, 7, doubled)
+    assert settled["settled_at"] is not None
+    repo.settle_spike_day(db, days[1], priced_d=3300, up50_count=0, doubled=[])
+    assert db.execute("select doubled from spike_days where day = %s", (days[1],)).fetchone()["doubled"] == []
+
+
+def test_update_and_settle_refuse_unknown_columns(db):
+    repo.insert_spike_day(db, spike_day())
+    repo.insert_spike_rows(db, [spike_row()])
+    [row] = repo.open_spike_rows(db, through=SPIKE_DAY)
+    with pytest.raises(ValueError):
+        repo.update_spike_row(db, row["id"], symbol="X")
+    with pytest.raises(ValueError):  # one unknown key refuses the whole update
+        repo.update_spike_row(db, row["id"], status="settled", on_a=False)
+    assert db.execute("select status from spike_watch").fetchone()["status"] == "open"
+    with pytest.raises(ValueError):
+        repo.insert_spike_rows(db, [spike_row(symbol="BBB", bogus=1)])
+    with pytest.raises(ValueError):
+        repo.insert_spike_day(db, spike_day(day=date(2026, 12, 5), settled_at=datetime(2026, 12, 5, tzinfo=UTC)))
+    with pytest.raises(ValueError):
+        repo.save_floats(db, [{"symbol": "AAA", "read_on": SPIKE_DAY, "bogus": 1}])
+    with pytest.raises(TypeError):
+        repo.settle_spike_day(db, SPIKE_DAY, priced_d=1, up50_count=0, doubled=[], listed=3)
+    assert db.execute("select count(*) as n from spike_watch").fetchone()["n"] == 1
+    assert db.execute("select count(*) as n from spike_days").fetchone()["n"] == 1
+    assert db.execute("select count(*) as n from spike_floats").fetchone()["n"] == 0
+    assert db.execute("select settled_at from spike_days").fetchone()["settled_at"] is None
+
+
+def test_save_floats_upserts_by_symbol(db):
+    assert repo.saved_floats(db, ["AAA"]) == {}
+    assert repo.saved_floats(db, []) == {}
+    repo.save_floats(db, [
+        {"symbol": "AAA", "float_shares": 495_741, "shares_out": 600_000, "market_cap": 1_500_000, "short_pct": 0.12,
+         "read_on": date(2026, 11, 24)},
+        {"symbol": "BBB", "float_shares": 2_000_000, "read_on": date(2026, 11, 24)},
+    ])
+    repo.save_floats(db, [])
+    # a fresh reading replaces the whole saved one: a field it lacks is stored as null
+    repo.save_floats(db, [{"symbol": "AAA", "float_shares": 510_000, "shares_out": 610_000,
+                           "read_on": date(2026, 12, 3)}])
+    got = repo.saved_floats(db, ["AAA", "BBB", "CCC"])
+    assert set(got) == {"AAA", "BBB"}
+    a, b = got["AAA"], got["BBB"]
+    assert (a["symbol"], float(a["float_shares"]), float(a["shares_out"]), a["market_cap"], a["short_pct"],
+            a["read_on"]) == ("AAA", 510_000, 610_000, None, None, date(2026, 12, 3))
+    assert (float(b["float_shares"]), b["shares_out"], b["read_on"]) == (2_000_000, None, date(2026, 11, 24))
+    assert db.execute("select count(*) as n from spike_floats").fetchone()["n"] == 2
+
+
+def test_prune_spikes_drops_old_days_and_rows(db):
+    old, kept = date(2026, 12, 2), date(2026, 12, 3)
+    for d in (old, kept):
+        repo.insert_spike_day(db, spike_day(day=d, j_day=d - timedelta(days=1)))
+    repo.insert_spike_rows(db, [
+        spike_row(day=old, symbol="AAA"), spike_row(day=old, symbol="BBB"), spike_row(day=kept, symbol="CCC"),
+    ])
+    repo.save_floats(db, [{"symbol": "AAA", "float_shares": 495_741, "read_on": date(2020, 1, 2)}])
+    assert repo.prune_spikes(db, before=kept) == 3  # two rows and one day
+    assert [r["symbol"] for r in db.execute("select symbol from spike_watch").fetchall()] == ["CCC"]
+    assert [r["day"] for r in db.execute("select day from spike_days").fetchall()] == [kept]
+    assert repo.saved_floats(db, ["AAA"])["AAA"]["read_on"] == date(2020, 1, 2)  # floats are not pruned
+    assert repo.prune_spikes(db, before=kept) == 0
+
+
 def test_holding_actions_round_trip_their_exit_plan(db):
     run_id = repo.create_run(db, RunKind.PRE_OPEN, DAY)
     plan = {"version": 1, "basis": "volatility", "horizon": 21, "sell_at": [{"price": 25.5, "chance": 0.33}]}

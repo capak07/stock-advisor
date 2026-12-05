@@ -645,3 +645,8 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 
 /* A 1D chart while its 5-minute prices load: the chart's own height, so nothing jumps. */
 .chart-wait { display: grid; place-items: center; }
+
+/* Spike watch: the reasons cell wraps at a readable width; Refresh's icon turns while the live prices load. */
+.sw-why { min-width: 240px; }
+.sw-spin { animation: spin 900ms linear infinite; }
+@media (prefers-reduced-motion: reduce) { .sw-spin { animation: none !important; } }

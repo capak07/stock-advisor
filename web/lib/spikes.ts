@@ -140,7 +140,7 @@ export const NOTES: readonly string[] = [
   'New listings join after 25 sessions of history.',
   'Prices are daily bars adjusted for splits; results are settled the next morning.',
   "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
-  'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed 2% below its open.',
+  'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed about 2.5% below its open.',
   'The research had no delisted stocks, which flatters it.',
   'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
 ]
@@ -168,6 +168,12 @@ export function orderRows(rows: SpikeRow[]): SpikeRow[] {
 
 /** A priced 8:20 reading with a move; a flat move of 0 counts (Review Focus 2). */
 export const hasPremarketMove = (row: SpikeRow): boolean => row.premarketStatus === 'priced' && row.premarketMove !== null
+
+/**
+ * The pre-market lookup gave the row no move: it failed, came back priced without a move, or never ran. A stock with no
+ * pre-market trades was looked up and is not counted.
+ */
+export const lookupFailed = (row: SpikeRow): boolean => !hasPremarketMove(row) && row.premarketStatus !== 'no_trades'
 
 /**
  * The list's ranking: stocks with a pre-market move first, the biggest move first; then the rest in the old order
@@ -204,6 +210,10 @@ const dayKey = (day: string, symbol: string): string => `${day} ${symbol}`
 
 /** The keys (`dayKey`) of each morning's top 10 in `rows`. */
 const topKeys = (rows: SpikeRow[]): Set<string> => new Set(topOfEachDay(rows).map((r) => dayKey(r.day, r.symbol)))
+
+/** "The pre-market lookup failed for 20 of 48 stocks, so they were not ranked." (`k` of the list's `n`) */
+export const unpricedLine = (k: number, n: number): string =>
+  `The pre-market lookup failed for ${k} of ${n} stocks, so ${k === 1 ? 'it was' : 'they were'} not ranked.`
 
 /** "1 more stock matched the rules." / "38 more stocks matched the rules." */
 export const moreLine = (n: number): string => `${n} more ${n === 1 ? 'stock' : 'stocks'} matched the rules.`

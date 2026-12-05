@@ -144,6 +144,33 @@ describe('SpikeList', () => {
     expect(none).toContain(UNRANKED_NOTE)
   })
 
+  it("says how many stocks a ranked list could not price, on today's list and an earlier one", () => {
+    const rows = [
+      ...Array.from({ length: 8 }, (_, i) => row({ id: i + 1, symbol: `ZP${i}`, premarketStatus: 'priced', premarketMove: (i + 1) / 100 })),
+      ...Array.from({ length: 3 }, (_, i) => row({ id: 9 + i, symbol: `ZF${i}`, premarketStatus: 'failed' })),
+      row({ id: 12, symbol: 'ZN0', premarketStatus: 'no_trades' }),
+    ]
+    const unpriced = 'The pre-market lookup failed for 3 of 12 stocks, so they were not ranked.'
+    const today = renderToStaticMarkup(<SpikeList day={day({ listed: 12 })} rows={rows} note />)
+    // the 8 priced first, biggest move first, then 2 more in the usual order (same list and float: by symbol)
+    expect(symbols(today)).toEqual(['ZP7', 'ZP6', 'ZP5', 'ZP4', 'ZP3', 'ZP2', 'ZP1', 'ZP0', 'ZF0', 'ZF1'])
+    expect(today).toContain('2 more stocks matched the rules.')
+    expect(today).toContain(RANK_NOTE)
+    expect(today).toContain(unpriced)
+    const earlier = renderToStaticMarkup(<SpikeList day={day({ listed: 12 })} rows={rows} />)
+    expect(earlier).not.toContain('data-testid="spike-order-note"')
+    expect(earlier).toContain(unpriced)
+  })
+
+  it('leaves the unpriced line out when only no-trade stocks are unranked, and on a list that kept the usual order', () => {
+    const noTrades = [row({ symbol: 'ZP1', premarketStatus: 'priced', premarketMove: 0.3 }), row({ id: 2, symbol: 'ZN1', premarketStatus: 'no_trades' })]
+    expect(renderToStaticMarkup(<SpikeList day={day()} rows={noTrades} note />)).not.toContain('data-testid="spike-unpriced"')
+    const failed = [row({ symbol: 'ZF1', premarketStatus: 'failed' }), row({ id: 2, symbol: 'ZF2', premarketStatus: 'failed' })]
+    const html = renderToStaticMarkup(<SpikeList day={day()} rows={failed} note />)
+    expect(html).toContain(UNRANKED_NOTE)
+    expect(html).not.toContain('data-testid="spike-unpriced"')
+  })
+
   it('has a Now cell for each of the 10 shown only', () => {
     const html = renderToStaticMarkup(<SpikeList day={day({ listed: 12 })} rows={ranked(12)} refresh={refresh} />)
     expect([...html.matchAll(/data-testid="spike-now"/g)]).toHaveLength(10)

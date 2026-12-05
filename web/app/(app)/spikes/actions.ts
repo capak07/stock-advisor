@@ -7,10 +7,11 @@ import { askedSymbols, fetchNow, isListDay, nowMessage, type NowResult } from '@
 const SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,9}$/
 
 /**
- * Spike watch's Refresh: the latest price and day high of the listed stocks (the first 60 in list order), from
- * Yahoo, for the page's Now column only (lib/spikes-now.ts). `day` is the list's day: a quote from before it has no
- * trades yet today, and the message says so (`nowMessage`, Ruling R12). Nothing is stored. The result type lives in
- * lib/spikes-now.ts, so components type their `refresh` prop without importing this server code (Ruling R3).
+ * Spike watch's Refresh: the latest price and day high of the listed stocks (the stocks the list shows: its top 10,
+ * never more than 60), from Yahoo, for the page's Now column only (lib/spikes-now.ts). `day` is the list's day: a
+ * quote from before it has no trades yet today, and the message says so (`nowMessage`, Ruling R12). Nothing is
+ * stored. The result type lives in lib/spikes-now.ts, so components type their `refresh` prop without importing this
+ * server code (Ruling R3).
  */
 export async function refreshSpikeNow(symbols: string[], day: string): Promise<NowResult> {
   const supabase = await ownerClient()

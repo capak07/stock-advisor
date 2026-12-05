@@ -16,9 +16,11 @@ import {
   coverageLine,
   hasPremarketMove,
   listMark,
+  lookupFailed,
   moreLine,
   rankRows,
   reasonsLine,
+  unpricedLine,
   type SpikeDay,
   type SpikeRow,
 } from '@/lib/spikes'
@@ -119,8 +121,10 @@ function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Rec
  * list, why it is listed (J's close, the changes, volume, the split and the float), the 8:20 pre-market reading and
  * its next-day result. Under it, how many more matched, the day's float coverage and, on a partial morning, that List
  * F is partial. Then the order note: with `note` (today's list), that the list is ranked, or that with no pre-market
- * prices it keeps the usual order; without, only the latter (Review Focus 1). A morning that listed nothing says so
- * (unless it was partial: then List F could not be checked, and the page says that instead).
+ * prices it keeps the usual order; without, only the latter (Review Focus 1). Last, on a ranked list (today's or
+ * earlier), how many stocks the pre-market lookup failed for (`lookupFailed`; stocks with no pre-market trades are not
+ * counted), since those were never ranked; a list that kept the usual order has `UNRANKED_NOTE` instead. A morning that
+ * listed nothing says so (unless it was partial: then List F could not be checked, and the page says that instead).
  *
  * With `refresh` (the page passes the server action `refreshSpikeNow`, Ruling R3), a Now column and a Refresh button:
  * the live price, its change from J's close and the day's high so far, fetched on demand and never stored; only the
@@ -143,6 +147,7 @@ export function SpikeList({
   const more = rows.length - shown.length
   const ranked = rows.some(hasPremarketMove)
   const orderNote = shown.length === 0 ? null : ranked ? (note ? RANK_NOTE : null) : UNRANKED_NOTE
+  const unpriced = ranked ? rows.filter(lookupFailed).length : 0
   const [result, setResult] = useState<NowResult | null>(null)
   const [pending, start] = useTransition()
   const live = refresh !== undefined && shown.length > 0
@@ -229,6 +234,11 @@ export function SpikeList({
       {orderNote && (
         <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-order-note">
           {orderNote}
+        </p>
+      )}
+      {unpriced > 0 && (
+        <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-unpriced">
+          {unpricedLine(unpriced, rows.length)}
         </p>
       )}
     </section>

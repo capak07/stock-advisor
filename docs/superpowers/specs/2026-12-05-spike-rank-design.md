@@ -29,8 +29,8 @@ ranked using only what was known by about 8:20 AM:
   that had one.
 - **Misses:** the stocks it missed moved only after the open, for example RETO on Nov 30 and GOVX on Dec 4.
 - **From the open:** much of the rise comes before the open. Measured from the opening price, 7% of the top 10 rose
-  50% or more, against 3% of the rest. The typical top-10 stock closed 2% below its open; the typical one of the rest
-  closed 1% below.
+  50% or more, against 3% of the rest. The typical top-10 stock closed about 2.5% below its open; the typical one of
+  the rest closed 1% below.
 
 ## Goals
 
@@ -76,6 +76,9 @@ ranked using only what was known by about 8:20 AM:
    - Under today's list, when it is ranked, a note says so and how the rest follow.
    - When no stock on the list has a move (the pre-market fetch failed, or nothing traded), the list keeps the old
      order and a note says so. An earlier list that fell back gets the same note.
+   - When the pre-market lookup failed for some stocks on a ranked list, a line says how many ("The pre-market
+     lookup failed for K of N stocks, so they were not ranked."). Stocks with no pre-market trades are not counted
+     there.
 4. **Record.**
    - Each settled morning's top 10 comes from ranking all that morning's rows, whatever their later status, because
      that is what the page showed that morning.

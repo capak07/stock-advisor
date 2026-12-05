@@ -12,6 +12,7 @@ import {
   coverageLine,
   hasPremarketMove,
   listMark,
+  lookupFailed,
   missesLine,
   moreLine,
   orderRows,
@@ -21,6 +22,7 @@ import {
   spikesNotice,
   tallyOf,
   topOfEachDay,
+  unpricedLine,
   up50Line,
   type SpikeDay,
   type SpikeRow,
@@ -112,7 +114,7 @@ describe('copy', () => {
       'New listings join after 25 sessions of history.',
       'Prices are daily bars adjusted for splits; results are settled the next morning.',
       "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
-      'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed 2% below its open.',
+      'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed about 2.5% below its open.',
       'The research had no delisted stocks, which flatters it.',
       'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
     ])
@@ -182,10 +184,37 @@ describe('rankRows', () => {
     expect(rankRows(rows).map((r) => r.symbol)).toEqual(['ZC', 'ZA', 'ZB'])
   })
 
+  it('ranks a move of exactly 0 between the rises and the falls, ahead of a stock without one (Review Focus 2)', () => {
+    const rows = [
+      row({ symbol: 'ZNEG', premarketStatus: 'priced', premarketMove: -0.01 }),
+      row({ symbol: 'ZZER', premarketStatus: 'priced', premarketMove: 0 }),
+      row({ symbol: 'ZNOT', premarketStatus: 'no_trades' }),
+      row({ symbol: 'ZPOS', premarketStatus: 'priced', premarketMove: 0.01 }),
+    ]
+    expect(rankRows(rows).map((r) => r.symbol)).toEqual(['ZPOS', 'ZZER', 'ZNEG', 'ZNOT'])
+  })
+
   it('leaves the given array alone', () => {
     const rows = [row({ symbol: 'ZB' }), row({ symbol: 'ZA', premarketStatus: 'priced', premarketMove: 0.1 })]
     rankRows(rows)
     expect(rows.map((r) => r.symbol)).toEqual(['ZB', 'ZA'])
+  })
+})
+
+describe('lookupFailed', () => {
+  it('is true for a failed lookup, a priced reading with no move and no reading; false for no trades and a move of 0', () => {
+    expect(lookupFailed(row({ premarketStatus: 'failed' }))).toBe(true)
+    expect(lookupFailed(row({ premarketStatus: 'priced', premarketMove: null }))).toBe(true)
+    expect(lookupFailed(row())).toBe(true)
+    expect(lookupFailed(row({ premarketStatus: 'no_trades' }))).toBe(false)
+    expect(lookupFailed(row({ premarketStatus: 'priced', premarketMove: 0 }))).toBe(false)
+  })
+})
+
+describe('unpricedLine', () => {
+  it('says how many stocks the pre-market lookup failed for', () => {
+    expect(unpricedLine(1, 29)).toBe('The pre-market lookup failed for 1 of 29 stocks, so it was not ranked.')
+    expect(unpricedLine(20, 48)).toBe('The pre-market lookup failed for 20 of 48 stocks, so they were not ranked.')
   })
 })
 

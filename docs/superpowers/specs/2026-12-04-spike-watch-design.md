@@ -45,6 +45,7 @@ the PC), so from launch the cloud run is the only place the list is built.
 - No change to the Day trade page (the owner chose its own page, 2026-12-04), Runners, +5% Chance, the weekly top 5,
   Picks or Invest. US stocks only.
 - No ranking, top 3 or best pick: no order within the list has been tested. No orders, alerts, notifications or sizing.
+  (Superseded 2026-12-05 by the owner: each list is ranked by the pre-market move and shows its top 10; see `2026-12-05-spike-rank-design.md`.)
 - No model and no training: the rules below are fixed.
 - Anti-goal: anything that reads as a recommendation or a promise ("will spike"). The page says plainly that the
   typical name falls.
@@ -182,6 +183,7 @@ earlier are read when listing.
   - **Now:** the latest price, its change from J's close and the day's high so far. These are fetched on demand by a
     Refresh button on the page, from Yahoo's chart endpoint, one request per listed stock, as the top bar's Refresh
     does (`web/lib/quotes.ts`; the owner's 2026-10-28 decision: live prices on demand). Blank until refreshed.
+  (Superseded 2026-12-05 by the owner: each list is ranked by the pre-market move and shows its top 10; see `2026-12-05-spike-rank-design.md`.)
   Order: stocks on both lists first, then by smallest float value, with stocks without a float last. A note says the
   order is not a ranking. A coverage line under the list: "Float known for N of M stocks with heat (Yahoo X, saved
   Y)", and on a partial morning: "Too few floats this morning: List F is partial and left out of its record."
@@ -228,7 +230,7 @@ a phone; and the test layout.
    shown on each row.
 6. A morning with floats for under 80% of the stocks with heat is partial: shown, but left out of List F's record.
 7. A stock with a split dated after J is left off the list, as +5% Chance does.
-8. The 8:20 pre-market move shown but not used to filter or order.
+8. The 8:20 pre-market move shown but not used to filter or order. (Superseded 2026-12-05 by the owner: each list is ranked by the pre-market move and shows its top 10; see `2026-12-05-spike-rank-design.md`.)
 9. Settled the next morning from daily bars, not live.
 10. The PC trial's nights are not imported, since they use a different universe and build time. The PC task was
     removed on 2026-12-04 at the owner's request ("I don't want it on pc, it won't be running all the time"); its

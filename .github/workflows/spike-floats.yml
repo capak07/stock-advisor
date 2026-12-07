@@ -1,0 +1,35 @@
+name: spike-floats
+
+# Each weekday evening, after the US close, advisor.spikes.evening reads the floats of the stocks
+# with heat for the Spike watch and saves them for the next morning's run. 22:30 UTC is 5:30 PM EST
+# and 6:30 PM EDT. GitHub often starts scheduled runs hours late; that is fine here, because the job
+# works out the latest settled session itself and a reading saved any time before the 8:15 AM run helps.
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-floats
+  cancel-in-progress: false
+
+jobs:
+  spike-floats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false  # this job never restores or saves a cache
+      - run: uv sync --locked --no-dev
+      - name: Read and save the evening floats
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run python -m advisor.spikes.evening

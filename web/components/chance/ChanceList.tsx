@@ -1,8 +1,12 @@
-import { ChevronRight, Info } from 'lucide-react'
+'use client'
+
+import { ChevronRight, Info, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
+import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import { shortDay } from '@/lib/dates'
 import {
   LIKELY_HIGH_NOTE,
+  dayHighPct,
   modelRankLine,
   orderLine,
   premarketCell,
@@ -12,6 +16,7 @@ import {
   type ChancePick,
 } from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
+import { nowStatus, tradedSince, type NowQuote } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
@@ -27,6 +32,16 @@ const SHOWN = 10
 /** The faint lines drawn after these ranks, matching the record's top 3 and top 5. */
 const CUTS = [3, 5]
 
+/** A morning's top 10 by rank. */
+const shownOf = (picks: ChancePick[]) => picks.filter((p) => p.rank <= SHOWN).sort((a, b) => a.rank - b.rank)
+
+/** Today's live prices for the Price now column (components/useLiveNow): the quotes, the symbols asked and the list's day. */
+interface Now {
+  quotes: Record<string, NowQuote>
+  asked: Set<string>
+  day: string
+}
+
 /** A value's label in the phone layout (each pick a stacked block); screen readers hear the column head instead. */
 const K = ({ children }: { children: string }) => (
   <span className="ch-k" aria-hidden="true">
@@ -34,15 +49,47 @@ const K = ({ children }: { children: string }) => (
   </span>
 )
 
-/** The result on US$100 at the open: what a settled pick did, or why it has no result. */
+/**
+ * The result on US$100 at the open: what a settled pick did, or why it has no result. A pick that reached +5% also
+ * shows how high the day went above the open ("high +8.6%"; owner 2026-12-07).
+ */
 function Result({ p }: { p: ChancePick }) {
   if (p.status === 'open') return <span className="sub">Not settled yet</span>
   if (p.status === 'no_price' || p.resultPct === null) return <span className="sub">No price</span>
   const tone = toneOf(p.resultPct)
+  const high = p.status === 'hit' ? dayHighPct(p) : null
   return (
     <>
       <span className={`num ${tone}`}>{p.status === 'hit' ? 'Reached +5%' : fmtPct(p.resultPct)}</span>
       <div className={`sub num ${tone}`}>{usdSigned(p.resultPct)}</div>
+      {high !== null && (
+        <div className="sub num" data-testid="chance-day-high" title="The day's high above the open">
+          {`high ${fmtPct(high)}`}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * The Price now cell: the live price over its change since today's 9:30 AM open (when Yahoo gave the open). Blank until
+ * the first prices arrive and for a stock not asked; then "No live price" for a stock Yahoo didn't price, and "No
+ * trades yet today" for a quote from before the list's day (before the open Yahoo still shows the last session).
+ */
+function PriceNow({ symbol, now }: { symbol: string; now: Now }) {
+  if (!now.asked.has(symbol)) return null
+  const quote = now.quotes[symbol]
+  if (!quote) return <span className="sub">No live price</span>
+  if (!tradedSince(quote, now.day)) return <span className="sub">No trades yet today</span>
+  const fromOpen = quote.open !== null ? quote.price / quote.open - 1 : null
+  return (
+    <>
+      <span className="num">{fmtPrice(quote.price, 'USD')}</span>
+      {fromOpen !== null && (
+        <div className={`sub num ${toneOf(fromOpen)}`.trimEnd()} title="Since today's 9:30 AM open">
+          {`${fmtPct(fromOpen * 100)} since open`}
+        </div>
+      )}
     </>
   )
 }
@@ -65,7 +112,7 @@ function Premarket({ p }: { p: ChancePick }) {
   )
 }
 
-function Row({ p }: { p: ChancePick }) {
+function Row({ p, now }: { p: ChancePick; now: Now | null }) {
   const mid = reachedLikelyHigh(p)
   const model = modelRankLine(p)
   return (
@@ -102,6 +149,12 @@ function Row({ p }: { p: ChancePick }) {
         <span className="num">{fmtPrice(p.prevClose, 'USD')}</span>
         {p.prevChange !== null && <div className={`sub num ${toneOf(p.prevChange)}`}>{fmtPct(p.prevChange * 100)}</div>}
       </td>
+      {now && (
+        <td role="cell" className="ch-now r" data-testid="chance-now">
+          <K>Price now</K>
+          <PriceNow symbol={p.symbol} now={now} />
+        </td>
+      )}
       <td role="cell" className="ch-result r">
         <K>Result</K>
         <Result p={p} />
@@ -111,9 +164,9 @@ function Row({ p }: { p: ChancePick }) {
 }
 
 /** The faint "Top 3" / "Top 5" line between two rows: a reading aid, hidden from screen readers (each row says its rank). */
-const Cut = ({ top }: { top: number }) => (
+const Cut = ({ top, cols }: { top: number; cols: number }) => (
   <tr className="ch-cut" aria-hidden="true">
-    <td colSpan={7}>
+    <td colSpan={cols}>
       <div className="ch-cut-line">
         <span>{`Top ${top}`}</span>
       </div>
@@ -122,16 +175,18 @@ const Cut = ({ top }: { top: number }) => (
 )
 
 /**
- * A morning's table: its top 10 by rank, with a line after ranks 3 and 5 when more rows follow. Below 768px each
- * row becomes a stacked block (styles/pages.css .ch-table), each value under its label (K). The explicit roles keep
- * the table's semantics for screen readers once CSS turns its rows into grids.
+ * A morning's table: its top 10 by rank, with a line after ranks 3 and 5 when more rows follow, and with `now` (today's
+ * list) a Price now column before the result. Where the table has less room than its columns need (styles/pages.css,
+ * a container query) each row becomes a stacked block, each value under its label (K). The explicit roles keep the
+ * table's semantics for screen readers once CSS turns its rows into grids.
  */
-function PickTable({ picks, labelledBy }: { picks: ChancePick[]; labelledBy: string }) {
-  const rows = picks.filter((p) => p.rank <= SHOWN).sort((a, b) => a.rank - b.rank)
+function PickTable({ picks, labelledBy, now = null }: { picks: ChancePick[]; labelledBy: string; now?: Now | null }) {
+  const rows = shownOf(picks)
   const last = rows.at(-1)?.rank ?? 0
+  const cols = now ? 8 : 7
   return (
-    <div className="dt-scroll">
-      <table role="table" className="data-table ch-table" aria-labelledby={labelledBy}>
+    <div className="dt-scroll ch-scroll">
+      <table role="table" className={`data-table ch-table${now ? ' ch-live' : ''}`} aria-labelledby={labelledBy}>
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader">#</th>
@@ -148,6 +203,11 @@ function PickTable({ picks, labelledBy }: { picks: ChancePick[]; labelledBy: str
             <th role="columnheader" className="r">
               Previous close
             </th>
+            {now && (
+              <th role="columnheader" className="r">
+                Price now
+              </th>
+            )}
             <th role="columnheader" className="r">
               Result
             </th>
@@ -155,8 +215,8 @@ function PickTable({ picks, labelledBy }: { picks: ChancePick[]; labelledBy: str
         </thead>
         <tbody role="rowgroup">
           {rows.flatMap((p) => [
-            <Row key={p.id} p={p} />,
-            ...(CUTS.includes(p.rank) && last > p.rank ? [<Cut key={`cut-${p.rank}`} top={p.rank} />] : []),
+            <Row key={p.id} p={p} now={now} />,
+            ...(CUTS.includes(p.rank) && last > p.rank ? [<Cut key={`cut-${p.rank}`} top={p.rank} cols={cols} />] : []),
           ])}
         </tbody>
       </table>
@@ -175,19 +235,57 @@ const OrderLine = ({ picks }: { picks: ChancePick[] }) => (
  * The newest morning's list, a card: its day and the stake, how it was ranked, and the top 10 with each pick's
  * pre-market move (its own column: the list is ranked by it) over its price and time, the model's chance of
  * reaching +5% above the open over its rank of the 30 ("Model #4 of 30"), its likely high (and, once settled,
- * whether the high got there), the previous close and its move, and, once settled, what US$100 at the open did.
- * With `note`, the likely-high note follows (the page shows it once). Display only: nothing is ordered.
+ * whether the high got there), the previous close and its move, and, once settled, what US$100 at the open did
+ * (with how high the day went when it reached +5%). With `refresh` (the page passes the server action
+ * `refreshChanceNow`), a Price now column and a Refresh button (owner 2026-12-07): each stock's live price and its
+ * change since today's open, asked when the page opens, every minute in the list day's session while the tab is in
+ * view (from the open when the page opened before it) and on Refresh, never stored (components/useLiveNow). With
+ * `note`, the likely-high note follows (the page shows it once). Display only: nothing is ordered.
  */
-export function ChanceList({ day, picks, note = false }: { day: string; picks: ChancePick[]; note?: boolean }) {
+export function ChanceList({
+  day,
+  picks,
+  refresh,
+  note = false,
+}: {
+  day: string
+  picks: ChancePick[]
+  refresh?: RefreshNow
+  note?: boolean
+}) {
   const id = `chance-${day}-h`
+  const { live, result, pending, ask, quotes, asked } = useLiveNow(
+    refresh,
+    shownOf(picks).map((p) => p.symbol),
+    day,
+  )
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="chance-list">
       <div className="section-head ch-head">
         <h2 id={id}>{dayTitle(day)}</h2>
-        <span className="label">US$100 at the open each</span>
+        <div className="ch-head-r">
+          <span className="label">US$100 at the open each</span>
+          {live && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label={pending ? 'Refreshing live prices' : 'Refresh live prices'}
+              disabled={pending}
+              onClick={ask}
+            >
+              <RefreshCw className={pending ? 'sw-spin' : undefined} />
+              Refresh
+            </button>
+          )}
+        </div>
       </div>
       <OrderLine picks={picks} />
-      <PickTable picks={picks} labelledBy={id} />
+      {result && (
+        <p className="sub ch-now-status" data-testid="chance-now-status" role="status">
+          {nowStatus(result)}
+        </p>
+      )}
+      <PickTable picks={picks} labelledBy={id} now={live ? { quotes, asked, day } : null} />
       {note && (
         <p className="sub ch-note" data-testid="chance-note">
           <Info aria-hidden />

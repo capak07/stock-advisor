@@ -2,7 +2,6 @@
 
 import { RefreshCw } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useEffectEvent, useState, useTransition } from 'react'
 import { shortDay } from '@/lib/dates'
 import { fmtPct, fmtPrice } from '@/lib/format'
 import { premarketLine } from '@/lib/premarket'
@@ -23,8 +22,9 @@ import {
   type SpikeDay,
   type SpikeRow,
 } from '@/lib/spikes'
-import { AUTO_EVERY, askedSymbols, nowStatus, tradedSince, type NowQuote, type NowResult } from '@/lib/spikes-now'
+import { nowStatus, tradedSince, type NowQuote } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
+import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 
 const toneOf = (value: number) => (value > 0 ? 'gain' : value < 0 ? 'loss' : '')
 
@@ -145,7 +145,7 @@ export function SpikeList({
 }: {
   day: SpikeDay
   rows: SpikeRow[]
-  refresh?: (symbols: string[], day: string) => Promise<NowResult>
+  refresh?: RefreshNow
   note?: boolean
 }) {
   const id = `spike-${day.day}-h`
@@ -154,58 +154,12 @@ export function SpikeList({
   const ranked = rows.some(hasPremarketMove)
   const orderNote = shown.length === 0 ? null : ranked ? (note ? RANK_NOTE : null) : UNRANKED_NOTE
   const unpriced = ranked ? rows.filter(lookupFailed).length : 0
-  const [result, setResult] = useState<NowResult | null>(null)
-  const [pending, start] = useTransition()
-  const live = refresh !== undefined && shown.length > 0
-  const ask = () =>
-    start(async () => {
-      if (!refresh) return
-      let answer: NowResult
-      try {
-        answer = await refresh(shown.map((r) => r.symbol), day.day)
-      } catch {
-        // the action itself failed (the network, the server, a deploy): say so, keep the prices already shown and try
-        // again in a minute, unless the last answer said the updates were over
-        answer = {
-          ok: false,
-          message: 'Live prices could not load.',
-          quotes: result?.quotes ?? {},
-          at: Date.now(),
-          updates: result?.updates ?? null,
-          next: result !== null && result.next === null ? null : AUTO_EVERY,
-        }
-      }
-      start(() => setResult(answer))
-    })
-  // The first prices as soon as the page opens; then again when the last answer says (`next`: every minute in the list
-  // day's session, at the open before it) if the tab is in view, and at once when it comes back into view while the
-  // updates go on. Never while an answer is pending (a Refresh press included).
-  const askNow = useEffectEvent(() => {
-    if (!pending) ask()
-  })
-  useEffect(() => {
-    if (live) askNow()
-  }, [live])
-  const next = live ? (result?.next ?? null) : null
-  const answeredAt = result?.at
-  useEffect(() => {
-    if (next === null || pending) return
-    const visible = () => document.visibilityState === 'visible'
-    const id = window.setTimeout(() => {
-      if (visible()) askNow()
-    }, next)
-    const onShow = () => {
-      if (visible()) askNow()
-    }
-    document.addEventListener('visibilitychange', onShow)
-    return () => {
-      window.clearTimeout(id)
-      document.removeEventListener('visibilitychange', onShow)
-    }
-  }, [next, pending, answeredAt])
-  const now = live
-    ? { quotes: result?.quotes ?? {}, asked: new Set(result !== null ? askedSymbols(shown.map((r) => r.symbol)) : []) }
-    : null
+  const { live, result, pending, ask, quotes, asked } = useLiveNow(
+    refresh,
+    shown.map((r) => r.symbol),
+    day.day,
+  )
+  const now = live ? { quotes, asked } : null
 
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="spike-list">

@@ -9,6 +9,7 @@ import {
   STUDY_LINE,
   chanceNotice,
   comparisonOf,
+  dayHighPct,
   modelLine,
   modelRankLine,
   orderChangedLine,
@@ -273,6 +274,20 @@ describe('reachedLikelyHigh', () => {
     expect(reachedLikelyHigh(pick(1, 'no_price', null, 2))).toBeNull()
     expect(reachedLikelyHigh({ ...pick(1, 'hit', 5, 2), high: null })).toBeNull()
     expect(reachedLikelyHigh({ ...pick(1, 'hit', 5, 2), open: null })).toBeNull()
+  })
+})
+
+describe('dayHighPct', () => {
+  it("is a settled pick's day high above its open, in percent", () => {
+    expect(dayHighPct(pick(1, 'hit', 5, 2))).toBeCloseTo(10) // 2.00 to 2.20
+    expect(dayHighPct(pick(2, 'miss', -10, 2))).toBeCloseTo(2.5) // 2.00 to 2.05
+  })
+  it('is null while open, with no price, or without an open or high', () => {
+    expect(dayHighPct(pick(1, 'open', null, 2))).toBeNull()
+    expect(dayHighPct(pick(1, 'no_price', null, 2))).toBeNull()
+    expect(dayHighPct({ ...pick(1, 'hit', 5, 2), high: null })).toBeNull()
+    expect(dayHighPct({ ...pick(1, 'hit', 5, 2), open: null })).toBeNull()
+    expect(dayHighPct({ ...pick(1, 'hit', 5, 2), open: 0 })).toBeNull()
   })
 })
 

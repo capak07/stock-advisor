@@ -422,25 +422,27 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 
 /* ---------- +5% Chance: one list (chance_1.html, theme chance_theme_1.css; owner 2026-12-07) ---------- */
 /* Glass, no new colour: gain and loss only on the pre-market move, the previous close's change and the result.
-   Below 768px each pick becomes a stacked block and the record's rows a small grid, so nothing scrolls sideways. */
+   Where a table has too little room each pick becomes a stacked block, and below 768px the record's rows a small
+   grid, so nothing scrolls sideways. */
 .ch-page {
   --ch-cut-line: 1px dashed var(--border);
   --ch-row-hover: var(--accent);
   --ch-fold-min-h: 48px;
 }
 .ch-head { margin-bottom: 4px; }
+.ch-head-r { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ch-now-status { margin: -4px 0 10px; }
 .ch-order { margin: 0 0 10px; font-size: 12.5px; }
 .ch-table td { vertical-align: top; padding-top: 10px; padding-bottom: 10px; white-space: normal; }
 .ch-table td .num { white-space: nowrap; }
-/* The heads wrap ("Chance of" / "+5%") so the seven columns fit from 768px up; the longhand keeps .num nowrap. */
+/* The heads may wrap ("Chance of" / "+5%") so the columns need less room; the longhand keeps .num nowrap. */
 .data-table.ch-table th { white-space: normal; vertical-align: bottom; }
 .ch-table td > .sub { margin-top: 3px; text-wrap-style: pretty; }
 .ch-table .ch-none { font-size: 13px; }
 .ch-table .ch-rk { color: var(--muted-foreground); }
 .ch-table .ch-stock { min-width: 120px; }
 .ch-table .ch-move { font-weight: 600; }
-@media (min-width: 768px) { html .ch-page .ch-table tbody tr:not(.ch-cut):hover td { background: var(--ch-row-hover); } }
-.ch-k { display: none; }
+.ch-k { display: none; margin-bottom: 3px; font: 500 10.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground); }
 /* The "Top 3" / "Top 5" lines: a dashed hairline with a small label, no fill. */
 .ch-table tbody tr.ch-cut td { padding: 0; border-top: 0; }
 .ch-table tbody tr.ch-cut:hover td, html.dark .ch-table tbody tr.ch-cut:hover td { background: none; }
@@ -501,9 +503,14 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-fold::details-content, .ch-fold[open]::details-content, .ch-fold > summary, .ch-fold > summary .chev, .ch-table td { transition: none !important; }
 }
 
-/* Phone: each pick a stacked block (stock and pre-market, chance and likely high, previous close and result), each
-   value under its label; the record's rows a small grid; the folds' lines on two rows. */
-@media (max-width: 767px) {
+/* Where a pick table has less room than its columns need (its own box, so the sidebar, a fold and the live column all
+   count), each pick becomes a stacked block: stock and pre-market, chance and likely high, previous close and result;
+   with the live column (today's list), price now and result come second. Each value sits under its label. */
+.ch-scroll { container: ch-list / inline-size; }
+@container ch-list (min-width: 760px) {
+  html .ch-page .ch-table tbody tr:not(.ch-cut):hover td { background: var(--ch-row-hover); }
+}
+@container ch-list (max-width: 759.98px) {
   .ch-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .ch-table, .ch-table tbody { display: block; }
   .ch-table tbody tr {
@@ -511,6 +518,7 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
     grid-template-areas: "rk stock pre" "rk chance high" "rk prev result";
     padding: 12px 0; border-top: 1px solid var(--border);
   }
+  .ch-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk now result" "rk chance high" "rk prev ."; }
   .ch-table tbody tr:first-child { border-top: 0; }
   .ch-table td { display: block; padding: 0 !important; border: 0 !important; }
   .ch-table tbody tr:hover td, html.dark .ch-table tbody tr:hover td { background: none; }
@@ -520,12 +528,17 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-table td.ch-chance { grid-area: chance; text-align: left; }
   .ch-table td.ch-high { grid-area: high; text-align: right; }
   .ch-table td.ch-prev { grid-area: prev; text-align: left; }
+  .ch-table td.ch-now { grid-area: now; text-align: left; }
   .ch-table td.ch-result { grid-area: result; text-align: right; }
   .ch-table .ch-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ch-k { display: block; margin-bottom: 3px; font: 500 10.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground); }
+  .ch-table .ch-k { display: block; }
   .ch-table tr.ch-cut { display: block; padding: 0; border-top: 0; }
   .ch-table tr.ch-cut + tr { border-top: 0; }
+}
 
+/* Phone: the record's rows a small grid, each value under its label; the folds' lines on two rows. */
+@media (max-width: 767px) {
+  .ch-rec .ch-k { display: block; }
   .ch-rec thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .ch-rec, .ch-rec tbody { display: block; }
   .ch-rec tbody tr { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px; padding: 10px 0; border-top: 1px solid var(--border); }

@@ -105,6 +105,13 @@ export function reachedLikelyHigh(p: ChancePick): boolean | null {
   return p.high >= p.open * (1 + p.highMidPct / 100)
 }
 
+/** A settled pick's day high above its open, in percent (the "high +8.6%" under a hit); null before it settles or
+ * without both prices. */
+export function dayHighPct(p: ChancePick): number | null {
+  if ((p.status !== 'hit' && p.status !== 'miss') || p.open === null || p.high === null || p.open <= 0) return null
+  return (p.high / p.open - 1) * 100
+}
+
 /** The settled picks whose `rankOf` is in the top N (hit or miss only), counted and summed at $100 each. */
 function tallyOf(picks: ChancePick[], top: 3 | 5 | 10, rankOf: (p: ChancePick) => number | null): ChanceTally {
   const tally: ChanceTally = { top, settled: 0, hits: 0, reachedMid: 0, dollars: 0, dollarsNet: 0 }

@@ -6,6 +6,7 @@ import { ownerClient } from '@/lib/auth'
 import { CHANCE_LINE, EMPTY_LINE, chanceNotice, comparisonOf, orderChangedLine, recordOf } from '@/lib/chance'
 import { loadChance } from '@/lib/data/chance'
 import { nyTime } from '@/lib/daytrade'
+import { refreshChanceNow } from './actions'
 
 export const metadata: Metadata = { title: '+5% Chance' }
 
@@ -17,8 +18,9 @@ const COMPARED = [3, 5] as const
  * reaching +5% above the open, ranks them by the pre-market move (the model's order when fewer than 80% of the
  * pre-market prices load) and stores all 30 with each one's likely high; the next morning it settles each pick.
  * The page shows one list a morning (owner 2026-12-07: the model's own top 10 beside it is gone; design in
- * docs/superpowers/specs/2026-12-07-chance-one-list-design.md): the newest list (its top 10, the likely-high note
- * under it, once), then the record of the settled picks (top 3, 5 and 10 as listed, US$100 each, as a table; the
+ * docs/superpowers/specs/2026-12-07-chance-one-list-design.md): the newest list (its top 10 with each stock's live
+ * price and its change since today's open, from the server action `refreshChanceNow`; the likely-high note under
+ * it, once), then the record of the settled picks (top 3, 5 and 10 as listed, US$100 each, as a table; the
  * pre-market order against the model's on the same mornings, folded; the day the order changed, the newest weekly
  * test, the fixed study line and the model's age), then the 5 earlier mornings, each folded to one line (its top
  * 3 and their total after the spread) that opens to its list. Display only: nothing here places an order or links
@@ -53,7 +55,7 @@ export default async function ChancePage() {
       {!empty && (
         <>
           {newest ? (
-            <ChanceList day={newest.day} picks={newest.picks} note />
+            <ChanceList day={newest.day} picks={newest.picks} refresh={refreshChanceNow} note />
           ) : (
             <div className="banner info enter">
               <Info />

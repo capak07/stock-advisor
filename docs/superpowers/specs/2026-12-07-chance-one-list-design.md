@@ -72,3 +72,18 @@ After the final review (same day):
 - Copy: "Unavailable" sits over "lookup failed" (or "move not known"); the fallback line no longer says "this
   morning", because it also shows inside earlier folds; the "—" of a morning before the reading is read aloud as
   "No reading".
+
+## Added the same day: price now and the day's high (owner)
+
+The owner, after the push: "one more column to the list showing Price now and how much % up it is or down since
+the market open, and when the result says +5% reached it should also show how much max it reached".
+
+- **Price now** (today's list only, before Result): the live price over its change since today's 9:30 AM open
+  ("+3.6% since open", coloured). Same Yahoo lookup and schedule as Spike watch's Now column: asked when the page
+  opens, every minute in the list day's session while the tab is in view (from the open when opened before it),
+  and on a Refresh button in the list's head; never stored. Before the open: "No trades yet today". The update loop
+  now lives in one shared hook (`components/useLiveNow.ts`) used by both pages.
+- **Result**: a pick that reached +5% also shows the day's high above the open ("high +8.6%").
+- **Layout**: the live table needs about 700 px, so a pick table now stacks into blocks whenever its own box is under
+  760 px (a container query), not only on a phone: today's list and the earlier mornings stack together on a tablet
+  or a narrow window. With the live column, price now and result come second in each block.

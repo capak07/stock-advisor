@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import type { NowResult } from '@/lib/spikes-now'
 import { ChanceFold, ChanceList } from './ChanceList'
 import { FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, PREMARKET_ORDER_LINE, type ChancePick } from '@/lib/chance'
 
@@ -189,6 +190,34 @@ describe('ChanceList', () => {
       expect(row).toContain(
         'data-testid="chance-premarket"><span class="ch-k" aria-hidden="true">Pre-market</span><span class="num sub"><span aria-hidden="true">—</span><span class="sr-only">No reading</span></span>',
       )
+  })
+
+  it('shows how high the day went under a pick that reached +5%, and not under a miss or an open pick', () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={[hit, miss, open]} />)
+    const [hitRow, missRow, openRow] = rowsOf(html)
+    expect(hitRow).toContain('data-testid="chance-day-high"')
+    expect(hitRow).toContain('high +15.0%') // opened 2.00, high 2.30
+    expect(missRow).not.toContain('chance-day-high')
+    expect(openRow).not.toContain('chance-day-high')
+  })
+
+  it('adds a Price now column before the result, and a Refresh button, only when given live prices', () => {
+    const refresh = async (): Promise<NowResult> => ({ ok: true, message: '', quotes: {}, at: 0, updates: null, next: null })
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} refresh={refresh} />)
+    const heads = [...html.matchAll(/<th(?:\s[^>]*)?>(.*?)<\/th>/g)].map((m) => m[1])
+    expect(heads).toEqual(['#', 'Stock', 'Pre-market', 'Chance of +5%', 'Likely high', 'Previous close', 'Price now', 'Result'])
+    expect(html).toContain('class="data-table ch-table ch-live"')
+    expect(count(html, 'data-testid="chance-now"')).toBe(10)
+    expect(html.match(/<td colspan="8">/gi)).toHaveLength(2) // the two cut lines span all eight
+    expect(html).toContain('aria-label="Refresh live prices"')
+    // before the first answer the cells are blank but for their phone label, and no status line shows
+    expect(rowsOf(html)[0]).toContain('data-testid="chance-now"><span class="ch-k" aria-hidden="true">Price now</span></td>')
+    expect(html).not.toContain('chance-now-status')
+
+    const plain = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} />)
+    expect(plain).not.toContain('Price now')
+    expect(plain).not.toContain('Refresh')
+    expect(plain.match(/<td colspan="7">/gi)).toHaveLength(2)
   })
 
   it("no longer shows the model's own list beside the morning", () => {

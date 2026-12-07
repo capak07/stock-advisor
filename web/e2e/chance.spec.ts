@@ -11,7 +11,7 @@ import {
 } from '../lib/chance'
 import { longDay } from '../lib/dates'
 import type { PremarketStatus } from '../lib/premarket'
-import { daysAgo, nyAt, resetData, seedPlus5Model, seedPlus5Pick, seedRun, today } from './db'
+import { daysAgo, lastWeekday, nyAt, resetData, seedPlus5Model, seedPlus5Pick, seedRun, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('chance-list')
 const folds = (page: Page) => page.getByTestId('chance-earlier')
@@ -190,6 +190,31 @@ test('one list a morning, stacked into blocks on a phone, with nothing scrolling
   expect(Math.abs(pre.y - stock.y)).toBeLessThan(2)
   expect(chance.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
   await expect(first.locator('td.ch-chance .ch-k')).toBeVisible()
+})
+
+test('the newest list prices each stock live with its change since the open, and a pick that reached +5% shows how high it went', async ({ page }) => {
+  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with an open of US$1.40, timed on the latest
+  // weekday before today: the newest list is that day's, so its quotes are from the list's day
+  await seedPlus5Model()
+  await seedMorning(lastWeekday())
+  await seedMorning(daysAgo(10), { status: (rank) => (rank === 1 ? 'hit' : 'miss') })
+  await page.goto('/chance')
+  const newest = lists(page)
+  await expect(newest.getByRole('columnheader', { name: 'Price now' })).toBeVisible()
+  const now = newest.getByTestId('chance-now')
+  await expect(now).toHaveCount(10)
+  await expect(now.first()).toContainText('US$1.45')
+  await expect(now.first()).toContainText('+3.6% since open')
+  await expect(newest.getByTestId('chance-now-status')).toHaveText(/^Live prices for 10 of 10\. \d{1,2}:\d{2} [AP]M New York time\.$/)
+  await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
+
+  // an earlier morning has no live column; its hit shows the day's high above the open (2.00 to 2.20), its misses don't
+  const fold = folds(page)
+  await fold.locator('summary').click()
+  await expect(fold.getByTestId('chance-pick')).toHaveCount(10)
+  await expect(fold.getByTestId('chance-now')).toHaveCount(0)
+  await expect(fold.getByTestId('chance-day-high')).toHaveText(['high +10.0%'])
+  await expect(fold.getByTestId('chance-pick').first().getByTestId('chance-day-high')).toBeVisible()
 })
 
 test("a morning whose pre-market prices did not load, or that has no reading, says the list is in the model's order", async ({ page }) => {

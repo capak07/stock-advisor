@@ -9,6 +9,14 @@ const lists = (page: Page) => page.getByTestId('spike-list')
 const pinServerClock = (page: Page, at: Date) =>
   page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
 const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
+/** Counts the page's server-action calls from now on (on this page, only the live prices' `refreshSpikeNow`). */
+function countAsks(page: Page): () => number {
+  let asks = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.headers()['next-action'] !== undefined) asks += 1
+  })
+  return () => asks
+}
 
 test.beforeEach(resetData)
 
@@ -63,6 +71,8 @@ test("the Now column fills on its own with the live price, its change from the o
   for (let i = 0; i < 12; i += 1) {
     await seedSpikeRow({ day, jDay: daysAgo(8), symbol: `ZS${String(i).padStart(2, '0')}`, floatValue: i + 1, jClose: 1 })
   }
+  await page.clock.install()
+  const asks = countAsks(page)
   await page.goto('/spikes')
   const newest = lists(page).first()
   const now = newest.getByTestId('spike-now')
@@ -70,11 +80,18 @@ test("the Now column fills on its own with the live price, its change from the o
   await expect(now.first()).toContainText('open +3.6%')
   await expect(now.first()).toContainText('close +45.0%')
   await expect(now.first()).toContainText('high US$1.50')
-  // only the 10 shown were asked; an earlier day's list does not update itself
+  // only the 10 shown were asked; Refresh asks again; an earlier day's list does not update itself
   const status = newest.getByTestId('spike-now-status')
   await expect(status).toHaveText(new RegExp(`^Live prices for 10 of 10\\. ${STATUS_TIME}$`))
-  await newest.getByRole('button', { name: 'Refresh live prices' }).click()
+  expect(asks()).toBe(1)
+  const button = newest.getByRole('button', { name: 'Refresh live prices' })
+  await button.click()
+  await expect.poll(asks).toBe(2)
+  await expect(button).toBeEnabled()
   await expect(status).toHaveText(new RegExp(`^Live prices for 10 of 10\\. ${STATUS_TIME}$`))
+  await page.clock.runFor(61_000)
+  await page.waitForTimeout(500)
+  expect(asks()).toBe(2)
 })
 
 test("during the list day's session the Now column says it updates every minute, and does", async ({ page }) => {
@@ -84,22 +101,41 @@ test("during the list day's session the Now column says it updates every minute,
   await page.clock.install()
   await seedSpikeDay({ day, jDay: daysAgo(8) })
   await seedSpikeRow({ day, jDay: daysAgo(8), symbol: 'ZU1', floatValue: 1, jClose: 1 })
-  let asks = 0
-  page.on('request', (r) => {
-    if (r.method() === 'POST' && r.headers()['next-action'] !== undefined) asks += 1
-  })
+  const asks = countAsks(page)
   await page.goto('/spikes')
-  const status = lists(page).first().getByTestId('spike-now-status')
+  const newest = lists(page).first()
+  const status = newest.getByTestId('spike-now-status')
   await expect(status).toHaveText(new RegExp(`^Live prices for 1 of 1\\. ${STATUS_TIME} Updates every minute\\.$`))
-  expect(asks).toBe(1)
+  expect(asks()).toBe(1)
+  await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeEnabled() // the answer is in: the minute starts
   await page.clock.runFor(61_000)
-  await expect.poll(() => asks).toBe(2)
+  await expect.poll(asks).toBe(2)
   await expect(status).toHaveText(/ Updates every minute\.$/)
+})
+
+test('opened before the open, the Now column starts updating itself at 9:30 AM', async ({ page }) => {
+  // the list day is the stub's day (the latest weekday before today), and the server's clock is 8:00 AM on it
+  const day = lastWeekday()
+  await pinServerClock(page, nyAt(day, '08:00'))
+  await page.clock.install()
+  await seedSpikeDay({ day, jDay: daysAgo(8) })
+  await seedSpikeRow({ day, jDay: daysAgo(8), symbol: 'ZU1', floatValue: 1, jClose: 1 })
+  const asks = countAsks(page)
+  await page.goto('/spikes')
+  const newest = lists(page).first()
+  await expect(newest.getByTestId('spike-now-status')).toHaveText(/ Updates every minute from the 9:30 AM open\.$/)
+  expect(asks()).toBe(1)
+  await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
+  await page.clock.runFor(61_000) // not every minute before the open
+  await page.waitForTimeout(500)
+  expect(asks()).toBe(1)
+  await page.clock.runFor(90 * 60_000) // 9:30 AM and 5 seconds
+  await expect.poll(asks).toBe(2)
 })
 
 test('before the open the Now column says no trades yet today, and asks only the 10 shown', async ({ page }) => {
   // today's list at 8:00 AM; the stub's quote is from the latest weekday before today, as Yahoo's chart is until the
-  // 9:30 AM open; before the session the prices do not update themselves
+  // 9:30 AM open
   await pinServerClock(page, nyAt(today(), '08:00'))
   await seedSpikeDay({ listed: 12 })
   for (let i = 0; i < 12; i += 1) await seedSpikeRow({ symbol: `ZT${String(i).padStart(2, '0')}`, floatValue: i + 1 })
@@ -107,8 +143,9 @@ test('before the open the Now column says no trades yet today, and asks only the
   const newest = lists(page).first()
   await expect(newest.getByTestId('spike-row')).toHaveCount(10)
   await expect(newest.getByTestId('spike-more')).toHaveText('2 more stocks matched the rules.')
+  // (on a weekend no update is due, so the line may end at the time)
   await expect(newest.getByTestId('spike-now-status')).toHaveText(
-    new RegExp(`^No trades yet today: live prices start at the 9:30 AM open\\. ${STATUS_TIME}$`),
+    new RegExp(`^No trades yet today: live prices start at the 9:30 AM open\\. ${STATUS_TIME}(?: Updates every minute from the 9:30 AM open\\.)?$`),
   )
   const now = newest.getByTestId('spike-now')
   await expect(now).toHaveText(Array<string>(10).fill('No trades yet today'))

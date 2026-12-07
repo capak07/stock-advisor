@@ -133,8 +133,8 @@ function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Rec
  *
  * With `refresh` (the page passes the server action `refreshSpikeNow`, Ruling R3), a Now column and a Refresh button:
  * the live price, its change from today's open and from J's close, and the day's high so far, fetched when the page
- * opens, every minute during the list day's regular session while the tab is in view (owner 2026-12-07), and on
- * Refresh, never stored; only the stocks shown are asked, and a quote from before the list's day has no trades yet
+ * opens, every minute during the list day's regular session while the tab is in view (from the open when the page
+ * opened before it; owner 2026-12-07), and on Refresh, never stored; only the stocks shown are asked, and a quote from before the list's day has no trades yet
  * today. Display only: nothing is ordered.
  */
 export function SpikeList({
@@ -160,33 +160,40 @@ export function SpikeList({
   const ask = () =>
     start(async () => {
       if (!refresh) return
-      let next: NowResult
+      let answer: NowResult
       try {
-        next = await refresh(shown.map((r) => r.symbol), day.day)
+        answer = await refresh(shown.map((r) => r.symbol), day.day)
       } catch {
-        // the action itself failed (the network, the server): say so, keep the prices already shown and, if they were
-        // updating every minute, keep trying
-        next = { ok: false, message: 'Live prices could not load.', quotes: result?.quotes ?? {}, at: Date.now(), auto: result?.auto ?? false }
+        // the action itself failed (the network, the server, a deploy): say so, keep the prices already shown and try
+        // again in a minute, unless the last answer said the updates were over
+        answer = {
+          ok: false,
+          message: 'Live prices could not load.',
+          quotes: result?.quotes ?? {},
+          at: Date.now(),
+          updates: result?.updates ?? null,
+          next: result !== null && result.next === null ? null : AUTO_EVERY,
+        }
       }
-      start(() => setResult(next))
+      start(() => setResult(answer))
     })
-  // The first prices as soon as the page opens; then, while the last answer says so (`auto`: the list day's regular
-  // session), again `AUTO_EVERY` after each answer if the tab is in view, and at once when it comes back into view.
-  // Never while an answer is pending (a Refresh press included).
+  // The first prices as soon as the page opens; then again when the last answer says (`next`: every minute in the list
+  // day's session, at the open before it) if the tab is in view, and at once when it comes back into view while the
+  // updates go on. Never while an answer is pending (a Refresh press included).
   const askNow = useEffectEvent(() => {
     if (!pending) ask()
   })
   useEffect(() => {
     if (live) askNow()
   }, [live])
-  const auto = live && result?.auto === true
+  const next = live ? (result?.next ?? null) : null
   const answeredAt = result?.at
   useEffect(() => {
-    if (!auto || pending) return
+    if (next === null || pending) return
     const visible = () => document.visibilityState === 'visible'
     const id = window.setTimeout(() => {
       if (visible()) askNow()
-    }, AUTO_EVERY)
+    }, next)
     const onShow = () => {
       if (visible()) askNow()
     }
@@ -195,7 +202,7 @@ export function SpikeList({
       window.clearTimeout(id)
       document.removeEventListener('visibilitychange', onShow)
     }
-  }, [auto, pending, answeredAt])
+  }, [next, pending, answeredAt])
   const now = live
     ? { quotes: result?.quotes ?? {}, asked: new Set(result !== null ? askedSymbols(shown.map((r) => r.symbol)) : []) }
     : null

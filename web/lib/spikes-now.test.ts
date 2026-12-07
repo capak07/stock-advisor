@@ -3,7 +3,7 @@ import {
   AUTO_EVERY,
   NOW_MAX,
   askedSymbols,
-  autoUpdates,
+  autoSchedule,
   fetchNow,
   isListDay,
   nowMessage,
@@ -201,23 +201,27 @@ describe('nowMessage', () => {
   })
 })
 
-describe('autoUpdates', () => {
+describe('autoSchedule', () => {
   // the list of Monday 2026-12-07 (EST: New York is UTC-5)
-  it("is on during the regular session of the list's day, from 9:30 AM to before 4:00 PM New York", () => {
-    expect(autoUpdates('2026-12-07', '2026-12-07T14:29:00Z')).toBe(false) // 9:29 AM
-    expect(autoUpdates('2026-12-07', '2026-12-07T14:30:00Z')).toBe(true) // 9:30 AM
-    expect(autoUpdates('2026-12-07', '2026-12-07T20:59:00Z')).toBe(true) // 3:59 PM
-    expect(autoUpdates('2026-12-07', '2026-12-07T21:00:00Z')).toBe(false) // 4:00 PM
-  })
-
-  it("is off on any other day, and on a weekend even when it is the list's day", () => {
-    expect(autoUpdates('2026-12-04', '2026-12-07T16:00:00Z')).toBe(false) // Friday's list on Monday at 11:00 AM
-    expect(autoUpdates('2026-12-07', '2026-12-08T16:00:00Z')).toBe(false) // the next day
-    expect(autoUpdates('2026-12-05', '2026-12-05T16:00:00Z')).toBe(false) // a Saturday
-  })
-
-  it('updates every minute', () => {
+  it("asks every minute during the regular session of the list's day, from 9:30 AM to before 4:00 PM New York", () => {
+    const minute = { updates: 'minute', next: AUTO_EVERY }
+    expect(autoSchedule('2026-12-07', '2026-12-07T14:30:00Z')).toEqual(minute) // 9:30 AM
+    expect(autoSchedule('2026-12-07', '2026-12-07T20:59:59Z')).toEqual(minute) // 3:59:59 PM
     expect(AUTO_EVERY).toBe(60_000)
+  })
+
+  it("before the open on the list's day, asks again 5 seconds after 9:30 AM", () => {
+    expect(autoSchedule('2026-12-07', '2026-12-07T13:24:00Z')).toEqual({ updates: 'open', next: (66 * 60 + 5) * 1000 }) // 8:24 AM
+    expect(autoSchedule('2026-12-07', '2026-12-07T14:29:59.500Z')).toEqual({ updates: 'open', next: 5_500 }) // 9:29:59.5 AM
+  })
+
+  it("stops at 4:00 PM, on any other day, and on a weekend even when it is the list's day", () => {
+    const none = { updates: null, next: null }
+    expect(autoSchedule('2026-12-07', '2026-12-07T21:00:00Z')).toEqual(none) // 4:00 PM
+    expect(autoSchedule('2026-12-04', '2026-12-07T16:00:00Z')).toEqual(none) // Friday's list on Monday at 11:00 AM
+    expect(autoSchedule('2026-12-04', '2026-12-07T13:00:00Z')).toEqual(none) // Friday's list on Monday before the open
+    expect(autoSchedule('2026-12-07', '2026-12-08T16:00:00Z')).toEqual(none) // the next day
+    expect(autoSchedule('2026-12-05', '2026-12-05T13:00:00Z')).toEqual(none) // a Saturday morning
   })
 })
 
@@ -225,11 +229,16 @@ describe('nowStatus', () => {
   const result = { ok: true, message: 'Live prices for 9 of 10.', quotes: {}, at: Date.parse('2026-12-07T17:31:00Z') }
 
   it('is the message and the New York time of the prices', () => {
-    expect(nowStatus({ ...result, auto: false })).toBe('Live prices for 9 of 10. 12:31 PM New York time.')
+    expect(nowStatus({ ...result, updates: null, next: null })).toBe('Live prices for 9 of 10. 12:31 PM New York time.')
   })
 
-  it('says the prices update every minute while they do', () => {
-    expect(nowStatus({ ...result, auto: true })).toBe('Live prices for 9 of 10. 12:31 PM New York time. Updates every minute.')
+  it('says the prices update every minute while they do, and from the open before it', () => {
+    expect(nowStatus({ ...result, updates: 'minute', next: AUTO_EVERY })).toBe(
+      'Live prices for 9 of 10. 12:31 PM New York time. Updates every minute.',
+    )
+    expect(nowStatus({ ...result, updates: 'open', next: 5_000 })).toBe(
+      'Live prices for 9 of 10. 12:31 PM New York time. Updates every minute from the 9:30 AM open.',
+    )
   })
 })
 

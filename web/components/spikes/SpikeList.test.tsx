@@ -67,7 +67,7 @@ const day = (over: Partial<SpikeDay> = {}): SpikeDay => ({
   ...over,
 })
 
-const refresh = async (): Promise<NowResult> => ({ ok: true, message: 'Live prices for 0 of 0.', quotes: {}, at: 0, auto: false })
+const refresh = async (): Promise<NowResult> => ({ ok: true, message: 'Live prices for 0 of 0.', quotes: {}, at: 0, updates: null, next: null })
 
 /** The listed symbols in the order the table shows them. */
 const symbols = (html: string): string[] => [...html.matchAll(/class="sym"[^>]*>([^<]+)</g)].map((m) => m[1])

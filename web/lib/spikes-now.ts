@@ -2,8 +2,9 @@
  * Spike watch's Now column: the latest price, today's open and the day's high so far for the listed stocks, one Yahoo
  * chart request per stock, as the top bar's Refresh does (lib/quotes.ts), from the chart base the 1D charts use
  * (lib/intraday.ts chartBase, so the e2e tests reach their Yahoo stub). The page asks when it opens, again every minute
- * during the list day's regular session while the tab is in view (`autoUpdates`, owner 2026-12-07: "automatic"; until
- * then, the 2026-10-28 decision was live prices on demand), and on its Refresh. Display only; nothing is stored.
+ * during the list day's regular session while the tab is in view, from the open when it opened before it
+ * (`autoSchedule`, owner 2026-12-07: "automatic"; until then, the 2026-10-28 decision was live prices on demand), and on
+ * its Refresh. Display only; nothing is stored.
  *
  * Until the 9:30 AM open Yahoo's chart still shows the last regular session (its price, high and time), so a quote is
  * compared with the list's day (`tradedSince`): one from before it has no trades yet today (Ruling R12).
@@ -40,22 +41,41 @@ export interface NowResult {
   /** By symbol. */
   quotes: Record<string, NowQuote>
   at: number
-  /** The page asks again in `AUTO_EVERY` ms (`autoUpdates` at the server's time). */
-  auto: boolean
+  /** How the prices update on their own (`autoSchedule` at the server's time). */
+  updates: Updates
+  /** In ms, when the page asks again on its own; null: it does not. */
+  next: number | null
 }
+
+/** 'minute': every minute in the list day's session; 'open': from the open, before it; null: not on their own. */
+export type Updates = 'minute' | 'open' | null
+
+/** Before the open, the page asks this long after 9:30 AM, in ms. */
+const AFTER_OPEN = 5_000
 
 /**
- * The page asks again every minute: on the list's day, a weekday, from 9:30 AM to before 4:00 PM New York (`now` ISO).
- * On a 1:00 PM early close it keeps asking until 4:00 PM; the price just stops changing.
+ * When the page asks again on its own, at `now` (ISO) for the list of `day`: on the list's day, a weekday, every minute
+ * from 9:30 AM to before 4:00 PM New York, and before 9:30 AM, at the open (5 seconds after it); otherwise never (the
+ * list is another day's, or the session is over). On a 1:00 PM early close it keeps asking until 4:00 PM; the price
+ * just stops changing.
  */
-export function autoUpdates(day: string, now: string): boolean {
+export function autoSchedule(day: string, now: string): { updates: Updates; next: number | null } {
   const t = nyTime(now)
-  return t.day === day && t.weekday !== 'Sat' && t.weekday !== 'Sun' && t.minutes >= SESSION_OPEN && t.minutes < SESSION_CLOSE
+  if (t.day !== day || t.weekday === 'Sat' || t.weekday === 'Sun' || t.minutes >= SESSION_CLOSE) return { updates: null, next: null }
+  if (t.minutes >= SESSION_OPEN) return { updates: 'minute', next: AUTO_EVERY }
+  const clock = new Date(now) // New York is a whole number of hours from UTC: its seconds are UTC's
+  const sinceMinute = clock.getUTCSeconds() * 1000 + clock.getUTCMilliseconds()
+  return { updates: 'open', next: (SESSION_OPEN - t.minutes) * 60_000 - sinceMinute + AFTER_OPEN }
 }
 
-/** The line over the list after an answer: its message, the New York time, and whether it updates itself. */
+const UPDATES_LINE: Record<'minute' | 'open', string> = {
+  minute: ' Updates every minute.',
+  open: ' Updates every minute from the 9:30 AM open.',
+}
+
+/** The line over the list after an answer: its message, the New York time, and how it updates itself. */
 export const nowStatus = (result: NowResult): string =>
-  `${result.message} ${etClock(new Date(result.at).toISOString())} New York time.${result.auto ? ' Updates every minute.' : ''}`
+  `${result.message} ${etClock(new Date(result.at).toISOString())} New York time.${result.updates ? UPDATES_LINE[result.updates] : ''}`
 
 /** The symbols one Refresh asks for: the first `NOW_MAX` distinct ones, in list order. */
 export const askedSymbols = (symbols: readonly string[]): string[] => [...new Set(symbols)].slice(0, NOW_MAX)

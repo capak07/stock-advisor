@@ -1,8 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
+import { E2E_NOW_COOKIE } from '../lib/clock'
 import { EMPTY_DAY_LINE, EMPTY_LINE, NOTES, PARTIAL_LINE, RANK_NOTE, RESEARCH_LINE, SPIKES_LINE, UNRANKED_NOTE } from '../lib/spikes'
-import { daysAgo, lastWeekday, resetData, seedRun, seedSpikeDay, seedSpikeRow, sql, today } from './db'
+import { daysAgo, lastWeekday, nyAt, resetData, seedRun, seedSpikeDay, seedSpikeRow, sql, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('spike-list')
+/** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts): the live prices update every
+ * minute only during the list day's session, at the server's time. */
+const pinServerClock = (page: Page, at: Date) =>
+  page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
+const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
 
 test.beforeEach(resetData)
 
@@ -37,9 +43,9 @@ test('the menu opens Spike watch after +5% Chance and the page shows today\'s li
   await expect(newest).toContainText(RANK_NOTE)
   await expect(newest.getByTestId('spike-more')).toHaveCount(0)
   await expect(newest).not.toContainText(PARTIAL_LINE)
-  // live prices on demand: a Refresh button, and the Now cells blank until it is pressed
+  // live prices fill in on their own (the stub's quote is from before today's list), and a Refresh button asks again
   await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeVisible()
-  await expect(newest.getByTestId('spike-now')).toHaveText(['', ''])
+  await expect(newest.getByTestId('spike-now')).toHaveText(['No trades yet today', 'No trades yet today'])
 
   await expect(page.getByTestId('spike-record')).toBeVisible()
   await expect(page.getByText(RESEARCH_LINE)).toBeVisible()
@@ -49,9 +55,9 @@ test('the menu opens Spike watch after +5% Chance and the page shows today\'s li
   await expect(page.locator('main')).not.toContainText(/\bbuy\b|will rise|will spike|recommend/i)
 })
 
-test("Refresh fills the Now column with the live price, its change from J's close and the day's high", async ({ page }) => {
-  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50, timed on the latest
-  // weekday before today: so the list is that day's, and its quote is from the list's day
+test("the Now column fills on its own with the live price, its change from the open and from J's close, and the day's high", async ({ page }) => {
+  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50 and an open of US$1.40,
+  // timed on the latest weekday before today: so the list is that day's, and its quote is from the list's day
   const day = lastWeekday()
   await seedSpikeDay({ day, jDay: daysAgo(8), listed: 12 })
   for (let i = 0; i < 12; i += 1) {
@@ -60,26 +66,49 @@ test("Refresh fills the Now column with the live price, its change from J's clos
   await page.goto('/spikes')
   const newest = lists(page).first()
   const now = newest.getByTestId('spike-now')
-  await expect(now).toHaveText(Array<string>(10).fill(''))
-  await newest.getByRole('button', { name: 'Refresh live prices' }).click()
   await expect(now.first()).toContainText('US$1.45')
-  await expect(now.first()).toContainText('+45.0%')
+  await expect(now.first()).toContainText('open +3.6%')
+  await expect(now.first()).toContainText('close +45.0%')
   await expect(now.first()).toContainText('high US$1.50')
-  // only the 10 shown were asked
-  await expect(newest.getByTestId('spike-now-status')).toHaveText(/^Live prices for 10 of 10\. \d{1,2}:\d{2} [AP]M New York time\.$/)
+  // only the 10 shown were asked; an earlier day's list does not update itself
+  const status = newest.getByTestId('spike-now-status')
+  await expect(status).toHaveText(new RegExp(`^Live prices for 10 of 10\\. ${STATUS_TIME}$`))
+  await newest.getByRole('button', { name: 'Refresh live prices' }).click()
+  await expect(status).toHaveText(new RegExp(`^Live prices for 10 of 10\\. ${STATUS_TIME}$`))
 })
 
-test('before the open Refresh says no trades yet today, and asks only the 10 shown', async ({ page }) => {
-  // today's list; the stub's quote is from the latest weekday before today, as Yahoo's chart is until the 9:30 AM open
+test("during the list day's session the Now column says it updates every minute, and does", async ({ page }) => {
+  // the list day is the stub's day (the latest weekday before today), and the server's clock is 11:00 AM on it
+  const day = lastWeekday()
+  await pinServerClock(page, nyAt(day, '11:00'))
+  await page.clock.install()
+  await seedSpikeDay({ day, jDay: daysAgo(8) })
+  await seedSpikeRow({ day, jDay: daysAgo(8), symbol: 'ZU1', floatValue: 1, jClose: 1 })
+  let asks = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.headers()['next-action'] !== undefined) asks += 1
+  })
+  await page.goto('/spikes')
+  const status = lists(page).first().getByTestId('spike-now-status')
+  await expect(status).toHaveText(new RegExp(`^Live prices for 1 of 1\\. ${STATUS_TIME} Updates every minute\\.$`))
+  expect(asks).toBe(1)
+  await page.clock.runFor(61_000)
+  await expect.poll(() => asks).toBe(2)
+  await expect(status).toHaveText(/ Updates every minute\.$/)
+})
+
+test('before the open the Now column says no trades yet today, and asks only the 10 shown', async ({ page }) => {
+  // today's list at 8:00 AM; the stub's quote is from the latest weekday before today, as Yahoo's chart is until the
+  // 9:30 AM open; before the session the prices do not update themselves
+  await pinServerClock(page, nyAt(today(), '08:00'))
   await seedSpikeDay({ listed: 12 })
   for (let i = 0; i < 12; i += 1) await seedSpikeRow({ symbol: `ZT${String(i).padStart(2, '0')}`, floatValue: i + 1 })
   await page.goto('/spikes')
   const newest = lists(page).first()
   await expect(newest.getByTestId('spike-row')).toHaveCount(10)
   await expect(newest.getByTestId('spike-more')).toHaveText('2 more stocks matched the rules.')
-  await newest.getByRole('button', { name: 'Refresh live prices' }).click()
   await expect(newest.getByTestId('spike-now-status')).toHaveText(
-    /^No trades yet today: live prices start at the 9:30 AM open\. \d{1,2}:\d{2} [AP]M New York time\.$/,
+    new RegExp(`^No trades yet today: live prices start at the 9:30 AM open\\. ${STATUS_TIME}$`),
   )
   const now = newest.getByTestId('spike-now')
   await expect(now).toHaveText(Array<string>(10).fill('No trades yet today'))

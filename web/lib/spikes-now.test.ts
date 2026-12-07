@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { NOW_MAX, askedSymbols, fetchNow, isListDay, nowMessage, parseNow, tradedSince, type NowQuote } from './spikes-now'
+import {
+  AUTO_EVERY,
+  NOW_MAX,
+  askedSymbols,
+  autoUpdates,
+  fetchNow,
+  isListDay,
+  nowMessage,
+  nowStatus,
+  parseNow,
+  tradedSince,
+  type NowQuote,
+} from './spikes-now'
 
 /** Yahoo's chart answer for a stock at `price`, with the day's high so far (left out when null); made-up values. */
 const chart = (price: number, dayHigh: number | null = price * 1.2) => ({
@@ -19,9 +31,36 @@ const chart = (price: number, dayHigh: number | null = price * 1.2) => ({
   },
 })
 
+/** 9:30 AM New York on the day of `chart`'s price (Thu 2026-05-28, priced at 4:26 PM), and the day before. */
+const SAME_DAY = 1_779_975_000
+const DAY_BEFORE = SAME_DAY - 86_400
+
+/** `chart` with one daily bar opening at `open` (null as Yahoo sometimes sends it), stamped `stamp`. */
+const withBar = (price: number, open: number | null, stamp = SAME_DAY) => ({
+  chart: {
+    result: [{ ...chart(price).chart.result[0], timestamp: [stamp], indicators: { quote: [{ open: [open] }] } }],
+    error: null,
+  },
+})
+
 describe('parseNow', () => {
-  it('reads the price, the day high and the time', () => {
-    expect(parseNow(chart(3.45, 4.1))).toEqual({ price: 3.45, dayHigh: 4.1, at: new Date(1_780_000_000 * 1000).toISOString() })
+  it('reads the price, the day high and the time, with no open when there is no bar', () => {
+    expect(parseNow(chart(3.45, 4.1))).toEqual({
+      price: 3.45,
+      dayHigh: 4.1,
+      open: null,
+      at: new Date(1_780_000_000 * 1000).toISOString(),
+    })
+  })
+
+  it("reads today's open from the day's bar", () => {
+    expect(parseNow(withBar(3.45, 3.1))).toMatchObject({ price: 3.45, open: 3.1 })
+  })
+
+  it('has no open when the bar has none, a non-positive one, or is from another New York day than the price', () => {
+    expect(parseNow(withBar(3.45, null))).toMatchObject({ price: 3.45, open: null })
+    expect(parseNow(withBar(3.45, 0))).toMatchObject({ price: 3.45, open: null })
+    expect(parseNow(withBar(3.45, 3.1, DAY_BEFORE))).toMatchObject({ price: 3.45, open: null })
   })
 
   it('keeps a price without a day high', () => {
@@ -104,7 +143,7 @@ describe('fetchNow', () => {
 })
 
 /** A quote at `at` (made-up price). */
-const at = (iso: string): NowQuote => ({ price: 1.45, dayHigh: 1.5, at: iso })
+const at = (iso: string): NowQuote => ({ price: 1.45, dayHigh: 1.5, open: 1.4, at: iso })
 
 describe('tradedSince', () => {
   // the list of Monday 2026-12-07: before the open, Yahoo's chart still shows Friday's regular session
@@ -159,6 +198,38 @@ describe('nowMessage', () => {
       'No trades yet today: live prices start at the 9:30 AM open. Only the first 60 of 61 were asked.',
     )
     expect(nowMessage({ ZZAA: today }, '2026-12-07', 60).message).toBe('Live prices for 1 of 60.')
+  })
+})
+
+describe('autoUpdates', () => {
+  // the list of Monday 2026-12-07 (EST: New York is UTC-5)
+  it("is on during the regular session of the list's day, from 9:30 AM to before 4:00 PM New York", () => {
+    expect(autoUpdates('2026-12-07', '2026-12-07T14:29:00Z')).toBe(false) // 9:29 AM
+    expect(autoUpdates('2026-12-07', '2026-12-07T14:30:00Z')).toBe(true) // 9:30 AM
+    expect(autoUpdates('2026-12-07', '2026-12-07T20:59:00Z')).toBe(true) // 3:59 PM
+    expect(autoUpdates('2026-12-07', '2026-12-07T21:00:00Z')).toBe(false) // 4:00 PM
+  })
+
+  it("is off on any other day, and on a weekend even when it is the list's day", () => {
+    expect(autoUpdates('2026-12-04', '2026-12-07T16:00:00Z')).toBe(false) // Friday's list on Monday at 11:00 AM
+    expect(autoUpdates('2026-12-07', '2026-12-08T16:00:00Z')).toBe(false) // the next day
+    expect(autoUpdates('2026-12-05', '2026-12-05T16:00:00Z')).toBe(false) // a Saturday
+  })
+
+  it('updates every minute', () => {
+    expect(AUTO_EVERY).toBe(60_000)
+  })
+})
+
+describe('nowStatus', () => {
+  const result = { ok: true, message: 'Live prices for 9 of 10.', quotes: {}, at: Date.parse('2026-12-07T17:31:00Z') }
+
+  it('is the message and the New York time of the prices', () => {
+    expect(nowStatus({ ...result, auto: false })).toBe('Live prices for 9 of 10. 12:31 PM New York time.')
+  })
+
+  it('says the prices update every minute while they do', () => {
+    expect(nowStatus({ ...result, auto: true })).toBe('Live prices for 9 of 10. 12:31 PM New York time. Updates every minute.')
   })
 })
 

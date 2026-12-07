@@ -1,14 +1,15 @@
 /**
- * Spike watch's Now column: the latest price and the day's high so far for the listed stocks, fetched on demand by
- * the page's Refresh (the owner's 2026-10-28 decision: live prices on demand), one Yahoo chart request per stock, as
- * the top bar's Refresh does (lib/quotes.ts), from the chart base the 1D charts use (lib/intraday.ts chartBase, so the
- * e2e tests reach their Yahoo stub). Display only; nothing is stored.
+ * Spike watch's Now column: the latest price, today's open and the day's high so far for the listed stocks, one Yahoo
+ * chart request per stock, as the top bar's Refresh does (lib/quotes.ts), from the chart base the 1D charts use
+ * (lib/intraday.ts chartBase, so the e2e tests reach their Yahoo stub). The page asks when it opens, again every minute
+ * during the list day's regular session while the tab is in view (`autoUpdates`, owner 2026-12-07: "automatic"; until
+ * then, the 2026-10-28 decision was live prices on demand), and on its Refresh. Display only; nothing is stored.
  *
  * Until the 9:30 AM open Yahoo's chart still shows the last regular session (its price, high and time), so a quote is
  * compared with the list's day (`tradedSince`): one from before it has no trades yet today (Ruling R12).
  */
 
-import { nyTime } from './daytrade'
+import { etClock, nyTime } from './daytrade'
 import { chartBase } from './intraday'
 import { getJson, type Fetch } from './quotes'
 
@@ -16,11 +17,18 @@ import { getJson, type Fetch } from './quotes'
 export const NOW_MAX = 60
 /** Requests in flight at once. */
 const AT_ONCE = 6
+/** How often the page asks again during the session, in ms. */
+export const AUTO_EVERY = 60_000
+/** The regular session on New York's clock, in minutes after midnight: 9:30 AM to 4:00 PM. */
+const SESSION_OPEN = 9 * 60 + 30
+const SESSION_CLOSE = 16 * 60
 
 export interface NowQuote {
   price: number
   /** The regular session's high so far; null when Yahoo leaves it out. */
   dayHigh: number | null
+  /** The regular session's open, from the day's bar; null when Yahoo leaves it out or the bar is another day's. */
+  open: number | null
   /** When Yahoo last priced it (ISO). */
   at: string
 }
@@ -32,7 +40,22 @@ export interface NowResult {
   /** By symbol. */
   quotes: Record<string, NowQuote>
   at: number
+  /** The page asks again in `AUTO_EVERY` ms (`autoUpdates` at the server's time). */
+  auto: boolean
 }
+
+/**
+ * The page asks again every minute: on the list's day, a weekday, from 9:30 AM to before 4:00 PM New York (`now` ISO).
+ * On a 1:00 PM early close it keeps asking until 4:00 PM; the price just stops changing.
+ */
+export function autoUpdates(day: string, now: string): boolean {
+  const t = nyTime(now)
+  return t.day === day && t.weekday !== 'Sat' && t.weekday !== 'Sun' && t.minutes >= SESSION_OPEN && t.minutes < SESSION_CLOSE
+}
+
+/** The line over the list after an answer: its message, the New York time, and whether it updates itself. */
+export const nowStatus = (result: NowResult): string =>
+  `${result.message} ${etClock(new Date(result.at).toISOString())} New York time.${result.auto ? ' Updates every minute.' : ''}`
 
 /** The symbols one Refresh asks for: the first `NOW_MAX` distinct ones, in list order. */
 export const askedSymbols = (symbols: readonly string[]): string[] => [...new Set(symbols)].slice(0, NOW_MAX)
@@ -70,15 +93,34 @@ const nowUrl = (symbol: string): string =>
 
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 
-/** Yahoo's latest regular-market price and day high, or null for anything but a positive US$ price. */
+interface ChartResult {
+  meta?: Record<string, unknown>
+  timestamp?: unknown
+  indicators?: { quote?: { open?: unknown }[] }
+}
+
+/** The open of the answer's last daily bar when that bar is from `at`'s New York day (the day priced), else null. */
+function openOf(result: ChartResult, at: string): number | null {
+  const stamps = Array.isArray(result.timestamp) ? result.timestamp : []
+  const opens = result.indicators?.quote?.[0]?.open
+  const stamp = stamps.at(-1)
+  const open = Array.isArray(opens) ? opens.at(-1) : undefined
+  if (typeof stamp !== 'number' || !positive(open)) return null
+  return nyTime(new Date(stamp * 1000).toISOString()).day === nyTime(at).day ? open : null
+}
+
+/** Yahoo's latest regular-market price, day high and open, or null for anything but a positive US$ price. */
 export function parseNow(body: unknown): NowQuote | null {
-  const meta = (body as { chart?: { result?: { meta?: Record<string, unknown> }[] | null } } | null)?.chart?.result?.[0]?.meta
-  if (!meta || !positive(meta.regularMarketPrice) || meta.currency !== 'USD') return null
+  const result = (body as { chart?: { result?: ChartResult[] | null } } | null)?.chart?.result?.[0]
+  const meta = result?.meta
+  if (!result || !meta || !positive(meta.regularMarketPrice) || meta.currency !== 'USD') return null
   const time = typeof meta.regularMarketTime === 'number' ? new Date(meta.regularMarketTime * 1000) : new Date()
+  const at = time.toISOString()
   return {
     price: meta.regularMarketPrice,
     dayHigh: positive(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : null,
-    at: time.toISOString(),
+    open: openOf(result, at),
+    at,
   }
 }
 

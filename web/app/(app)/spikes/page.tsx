@@ -31,9 +31,9 @@ function Notes() {
 /**
  * Spike watch (owner 2026-12-04): each morning before the open, the pipeline lists the cheap US stocks whose tradable
  * shares just shrank (a recent reverse split, List A, or a float under a million shares, List F) and that showed heat
- * on the last session, and settles each list the next morning. The page shows the newest list with live prices on
- * demand (its Refresh, the server action `refreshSpikeNow`), the record since the first list, the 5 earlier lists and
- * the notes. When the newest list is not today's (New York), a line under the heading says why (lib/spikes
+ * on the last session, and settles each list the next morning. The page shows the newest list with live prices (the
+ * server action `refreshSpikeNow`: when the page opens, every minute during the list day's session, and on its
+ * Refresh), the record since the first list, the 5 earlier lists and the notes. When the newest list is not today's (New York), a line under the heading says why (lib/spikes
  * spikesNotice). If the tables cannot be read (migration 0025 not applied yet), it says so instead of failing (Ruling
  * R8). Each list is ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Display only: nothing is
  * ordered.

@@ -2,8 +2,7 @@
 
 import { RefreshCw } from 'lucide-react'
 import Link from 'next/link'
-import { useState, useTransition } from 'react'
-import { etClock } from '@/lib/daytrade'
+import { useEffect, useEffectEvent, useState, useTransition } from 'react'
 import { shortDay } from '@/lib/dates'
 import { fmtPct, fmtPrice } from '@/lib/format'
 import { premarketLine } from '@/lib/premarket'
@@ -24,7 +23,7 @@ import {
   type SpikeDay,
   type SpikeRow,
 } from '@/lib/spikes'
-import { askedSymbols, tradedSince, type NowQuote, type NowResult } from '@/lib/spikes-now'
+import { AUTO_EVERY, askedSymbols, nowStatus, tradedSince, type NowQuote, type NowResult } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
 const toneOf = (value: number) => (value > 0 ? 'gain' : value < 0 ? 'loss' : '')
@@ -56,10 +55,10 @@ function Result({ row }: { row: SpikeRow }) {
 }
 
 /**
- * The Now cell: the live price, its change from J's close and the day's high so far. Blank until the list's Refresh
- * is pressed and the stock was asked (`asked`: the stocks shown); then "No live price" for a stock Yahoo didn't price,
- * and "No trades yet today" for a quote from before the list's `day` (before the open Yahoo still shows the last
- * session, Ruling R12).
+ * The Now cell: the live price, its change from today's open (when Yahoo gave the open) and from J's close, and the
+ * day's high so far. Blank until the first prices arrive and for a stock not asked (`asked`: the stocks shown); then
+ * "No live price" for a stock Yahoo didn't price, and "No trades yet today" for a quote from before the list's `day`
+ * (before the open Yahoo still shows the last session, Ruling R12).
  */
 export function NowCell({ row, day, quote, asked }: { row: SpikeRow; day: string; quote: NowQuote | undefined; asked: boolean }) {
   if (!quote || !asked) {
@@ -76,11 +75,17 @@ export function NowCell({ row, day, quote, asked }: { row: SpikeRow; day: string
       </td>
     )
   }
+  const fromOpen = quote.open !== null ? quote.price / quote.open - 1 : null
   const change = row.jClose !== null && row.jClose > 0 ? quote.price / row.jClose - 1 : null
   return (
     <td className="r" data-testid="spike-now">
       <span className="num">{fmtPrice(quote.price, 'USD')}</span>
-      {change !== null && <div className={`sub num ${toneOf(change)}`}>{fmtPct(change * 100)}</div>}
+      {fromOpen !== null && (
+        <div className={`sub num ${toneOf(fromOpen)}`} title="Since today's 9:30 AM open">{`open ${fmtPct(fromOpen * 100)}`}</div>
+      )}
+      {change !== null && (
+        <div className={`sub num ${toneOf(change)}`} title="Since J's close">{`close ${fmtPct(change * 100)}`}</div>
+      )}
       {quote.dayHigh !== null && <div className="sub num">{`high ${fmtPrice(quote.dayHigh, 'USD')}`}</div>}
     </td>
   )
@@ -127,9 +132,10 @@ function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Rec
  * listed nothing says so (unless it was partial: then List F could not be checked, and the page says that instead).
  *
  * With `refresh` (the page passes the server action `refreshSpikeNow`, Ruling R3), a Now column and a Refresh button:
- * the live price, its change from J's close and the day's high so far, fetched on demand and never stored; only the
- * stocks shown are asked, and a quote from before the list's day has no trades yet today. Display only: nothing is
- * ordered.
+ * the live price, its change from today's open and from J's close, and the day's high so far, fetched when the page
+ * opens, every minute during the list day's regular session while the tab is in view (owner 2026-12-07), and on
+ * Refresh, never stored; only the stocks shown are asked, and a quote from before the list's day has no trades yet
+ * today. Display only: nothing is ordered.
  */
 export function SpikeList({
   day,
@@ -158,11 +164,38 @@ export function SpikeList({
       try {
         next = await refresh(shown.map((r) => r.symbol), day.day)
       } catch {
-        // the action itself failed (the network, the server): say so and keep the prices already shown
-        next = { ok: false, message: 'Live prices could not load.', quotes: result?.quotes ?? {}, at: Date.now() }
+        // the action itself failed (the network, the server): say so, keep the prices already shown and, if they were
+        // updating every minute, keep trying
+        next = { ok: false, message: 'Live prices could not load.', quotes: result?.quotes ?? {}, at: Date.now(), auto: result?.auto ?? false }
       }
       start(() => setResult(next))
     })
+  // The first prices as soon as the page opens; then, while the last answer says so (`auto`: the list day's regular
+  // session), again `AUTO_EVERY` after each answer if the tab is in view, and at once when it comes back into view.
+  // Never while an answer is pending (a Refresh press included).
+  const askNow = useEffectEvent(() => {
+    if (!pending) ask()
+  })
+  useEffect(() => {
+    if (live) askNow()
+  }, [live])
+  const auto = live && result?.auto === true
+  const answeredAt = result?.at
+  useEffect(() => {
+    if (!auto || pending) return
+    const visible = () => document.visibilityState === 'visible'
+    const id = window.setTimeout(() => {
+      if (visible()) askNow()
+    }, AUTO_EVERY)
+    const onShow = () => {
+      if (visible()) askNow()
+    }
+    document.addEventListener('visibilitychange', onShow)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('visibilitychange', onShow)
+    }
+  }, [auto, pending, answeredAt])
   const now = live
     ? { quotes: result?.quotes ?? {}, asked: new Set(result !== null ? askedSymbols(shown.map((r) => r.symbol)) : []) }
     : null
@@ -188,7 +221,7 @@ export function SpikeList({
       </div>
       {result && (
         <p className="sub" style={{ margin: '0 0 8px' }} data-testid="spike-now-status" role="status">
-          {`${result.message} ${etClock(new Date(result.at).toISOString())} New York time.`}
+          {nowStatus(result)}
         </p>
       )}
       {shown.length > 0 ? (

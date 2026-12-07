@@ -94,6 +94,61 @@ def test_yahoo_floats_stops_after_ten_refusals_in_a_row(caplog):
     assert len(calls) == 19  # 8 refusals, the answer, then 10 refusals in a row
 
 
+def _warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_the_stop_after_ten_refusals_says_why_the_first_and_last_were_refused(caplog):
+    # 2026-12-07: the run's float pass stopped after 10 refusals and the log never said why
+    def refuse(symbol: str):
+        if symbol == "S9":
+            return {"trailingPegRatio": None}  # a rate-limited Yahoo answers with a nearly empty dict
+        raise RuntimeError("401 Client Error: Unauthorized: Invalid Crumb")
+
+    with caplog.at_level("WARNING"):
+        yahoo_floats(info=refuse, today=_today, sleep=_no_sleep)([f"S{i}" for i in range(12)])
+
+    assert _warnings(caplog) == [
+        "spike floats: Yahoo refused 10 stocks in a row; stopped after 10 of 12; "
+        "first S0: RuntimeError: 401 Client Error: Unauthorized: Invalid Crumb; "
+        "last S9: an answer with no usable floatShares or sharesOutstanding (1 key: trailingPegRatio)"]
+
+
+def test_a_pass_with_scattered_refusals_logs_how_many_and_the_first_reason(caplog):
+    def info(symbol: str):
+        if symbol == "B":
+            return {}
+        if symbol == "C":
+            raise ValueError("x" * 300)
+        return {"floatShares": 1e6}
+
+    with caplog.at_level("WARNING"):
+        got = yahoo_floats(info=info, today=_today, sleep=_no_sleep)(["A", "B", "C", "D"])
+
+    assert list(got) == ["A", "D"]
+    assert _warnings(caplog) == [
+        "spike floats: Yahoo refused 2 of 4 stocks; first B: an answer with no usable floatShares or sharesOutstanding "
+        "(0 keys)"]
+
+
+def test_a_refusal_reason_is_cut_to_two_hundred_characters(caplog):
+    with caplog.at_level("WARNING"):
+        yahoo_floats(info=lambda s: {"floatShares": 1e6} if s == "A" else {f"k{i:03d}": i for i in range(100)},
+                     today=_today, sleep=_no_sleep)(["A", "LONG"])
+
+    [message] = _warnings(caplog)
+    note = message.split("; first ", 1)[1]
+    assert note.startswith("LONG: an answer with no usable floatShares or sharesOutstanding (100 keys: k000, k001, k002")
+    assert len(note) == 200
+
+
+def test_a_pass_without_refusals_logs_nothing(caplog):
+    with caplog.at_level("WARNING"):
+        yahoo_floats(info=lambda _: {"sharesOutstanding": 2e6}, today=_today, sleep=_no_sleep)(["A", "B"])
+
+    assert _warnings(caplog) == []
+
+
 def test_yahoo_floats_stops_asking_once_its_time_budget_is_spent(caplog):
     now = [0.0]
     calls: list[str] = []

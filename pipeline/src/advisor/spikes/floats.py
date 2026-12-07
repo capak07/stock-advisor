@@ -25,6 +25,7 @@ SAVED_DAYS = 30
 REFUSALS = 10
 FLOAT_BUDGET = 120.0  # seconds for the whole float pass; the stocks not reached by then are not asked
 PARTIAL_BELOW = 0.80
+REASON_CHARS = 200  # a logged refusal note (symbol and reason) is cut to this many characters
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +86,20 @@ def _today_et() -> date:
     return datetime.now(ET).date()
 
 
+def _without_a_float(answer: Any) -> str:
+    """Why an answer that did not raise counts as a refusal, naming its keys (the note is cut to REASON_CHARS)."""
+    if not isinstance(answer, Mapping):
+        return f"an answer that is not a mapping ({type(answer).__name__})"
+    keys = sorted(str(k) for k in answer)
+    named = f": {', '.join(keys)}" if keys else ""
+    plural = "" if len(keys) == 1 else "s"
+    return f"an answer with no usable floatShares or sharesOutstanding ({len(keys)} key{plural}{named})"
+
+
+def _note(symbol: str, reason: str) -> str:
+    return f"{symbol}: {reason}"[:REASON_CHARS]
+
+
 def yahoo_floats(
     info: Callable[[str], Mapping[str, Any]] | None = None,
     today: Callable[[], date] | None = None,
@@ -94,7 +109,9 @@ def yahoo_floats(
 ) -> FloatLookup:
     """A lookup that reads each symbol's float from Yahoo, answered symbols only. It pauses `pause` seconds between
     reads and stops asking after REFUSALS refusals in a row or once FLOAT_BUDGET seconds are spent, logging one
-    warning; the stocks not asked are left out of the answer."""
+    warning; the stocks not asked are left out of the answer. A stop on refusals names why the first and the last of
+    the run of refusals were refused; a pass that refused some stocks without stopping logs how many and why the
+    first was refused."""
     read = info if info is not None else _yahoo_info
     day = today if today is not None else _today_et
 
@@ -103,6 +120,8 @@ def yahoo_floats(
         read_on = day()
         found: dict[str, FloatReading] = {}
         refused = 0
+        refusals: list[str] = []  # one note per refusal: the symbol and why
+        asked = 0
         for i, symbol in enumerate(symbols):
             if clock() - started > FLOAT_BUDGET:
                 log.warning(
@@ -114,24 +133,34 @@ def yahoo_floats(
                 break
             if i:
                 sleep(pause)
+            asked += 1
+            answer: Any = None
+            reason: str | None = None
             try:
                 answer = read(symbol) or {}
+                if not isinstance(answer, Mapping):
+                    raise TypeError  # a malformed answer: named below
                 float_shares = _float_of(answer.get("floatShares"))
                 shares_out = _number(answer.get("sharesOutstanding"))
                 market_cap = _number(answer.get("marketCap"))
                 short_pct = _number(answer.get("shortPercentOfFloat"))
-            except Exception:  # noqa: BLE001 - any failure of one read (or a malformed answer) is a refusal
+            except Exception as exc:  # noqa: BLE001 - any failure of one read (or a malformed answer) is a refusal
                 float_shares = shares_out = market_cap = short_pct = None
+                if answer is None:  # the read itself failed
+                    reason = f"{type(exc).__name__}: {exc}"
             if float_shares is None and shares_out is None:
                 refused += 1
+                refusals.append(_note(symbol, reason if reason is not None else _without_a_float(answer)))
                 if refused >= REFUSALS:
                     log.warning(
-                        "spike floats: Yahoo refused %d stocks in a row; stopped after %d of %d",
+                        "spike floats: Yahoo refused %d stocks in a row; stopped after %d of %d; first %s; last %s",
                         refused,
                         i + 1,
                         len(symbols),
+                        refusals[-refused],
+                        refusals[-1],
                     )
-                    break
+                    return found
                 continue
             refused = 0
             found[symbol] = FloatReading(
@@ -141,6 +170,8 @@ def yahoo_floats(
                 short_pct=short_pct,
                 read_on=read_on,
             )
+        if refusals:
+            log.warning("spike floats: Yahoo refused %d of %d stocks; first %s", len(refusals), asked, refusals[0])
         return found
 
     return lookup

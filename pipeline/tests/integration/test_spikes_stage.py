@@ -4,6 +4,7 @@ import pytest
 from test_plus5_stage import cheap_bars, infos, with_bar
 
 from advisor.models import ET, DailyBar
+from advisor.plus5.live import _upto
 from advisor.premarket import Quote
 from advisor.spikes import live
 from advisor.spikes.floats import FloatReading
@@ -448,6 +449,24 @@ def test_a_symbol_listed_twice_in_the_universe_counts_once(db):
     bars = {"A": hot("A"), "B": quiet("B")}
     got = spikes_stage(db, bars, [*infos(bars), *infos({"A": None})], NOW, floats=floats_of({"A": 1.0}))
     assert (got["priced"], got["heat"], got["listed"]) == (2, 1, 1)
+
+
+def test_hot_stocks_takes_plain_symbols_once_and_skips_ones_without_bars():
+    series = _upto({"HOT": hot("HOT"), "QUIET": quiet("QUIET")}, J)
+
+    assert list(live.hot_stocks(series, ["QUIET", "HOT", "NOBARS", "HOT"], J)) == ["HOT"]
+
+
+def test_float_saves_are_store_rows_and_keep_a_saved_float():
+    fresh = {"A": FloatReading(5e5, 2e6, None, 0.1, TODAY), "B": FloatReading(None, 2e6, None, None, TODAY),
+             "C": FloatReading(None, None, None, None, TODAY), "D": FloatReading(0.0, 3e6, None, None, TODAY)}
+    saved = {"B": FloatReading(4e5, 2e6, None, None, TODAY - timedelta(days=3))}
+
+    assert live.float_saves(fresh, saved) == [
+        {"symbol": "A", "float_shares": 5e5, "shares_out": 2e6, "market_cap": None, "short_pct": 0.1, "read_on": TODAY},
+        {"symbol": "D", "float_shares": None, "shares_out": 3e6, "market_cap": None, "short_pct": None,
+         "read_on": TODAY},
+    ]  # B: no float over a saved float; C: a refusal; D: a float of 0 is no float
 
 
 # Settling: list on Thursday's run (D = Thu 2026-12-03, J = Wed 2026-12-02), settle on Friday's run (NOW, J = Thu)

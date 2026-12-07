@@ -59,12 +59,13 @@ def _finite(value: float | None) -> float | None:
     return value if value is not None and math.isfinite(value) else None
 
 
-def _hot(series: Mapping[str, Series], universe: Sequence[SymbolInfo], j_day: date) -> dict[str, Series]:
-    """Pass 1: the universe stocks whose last bar is J, in the universe on J and with heat on J (on `split_days`
-    alone), by symbol A-Z. A stock whose J change or dollar volume is not a number (a bar without a usable price)
-    is left out: those columns are never stored empty."""
+def hot_stocks(series: Mapping[str, Series], symbols: Iterable[str], j_day: date) -> dict[str, Series]:
+    """Pass 1: the stocks among `symbols` (a symbol given twice counts once) whose last bar is J, in the universe on
+    J and with heat on J (on `split_days` alone), by symbol A-Z. A stock without bars is left out, and so is one
+    whose J change or dollar volume is not a number (a bar without a usable price): those columns are never stored
+    empty."""
     found = {}
-    for symbol in sorted({info.symbol for info in universe}):
+    for symbol in sorted(set(symbols)):
         s = series.get(symbol)
         if s is None or s.days[-1] != j_day:
             continue
@@ -96,7 +97,7 @@ def _listing(
         counts["skipped"] = f"only {priced} of {len(symbols)} stocks priced for {j_day.isoformat()}"
         return counts, None, [], []
 
-    kept = _hot(series, universe, j_day)
+    kept = hot_stocks(series, symbols, j_day)
     events: Mapping[str, SplitEvents] = {}
     unchecked = 0
     if splits is not None and kept:
@@ -170,16 +171,13 @@ def _listing(
     day = {"day": today, "j_day": j_day, "priced": priced, "heat": len(hot), "on_a": on_a, "on_f": on_f,
            "listed": len(rows), "dropped_split": dropped, "float_yahoo": tally["yahoo"], "float_saved": tally["saved"],
            "float_none": tally["none"], "float_unknown": tally["unknown"], "float_partial": partial}
-    saves = [{"symbol": symbol, "float_shares": r.float_shares, "shares_out": r.shares_out,
-              "market_cap": r.market_cap, "short_pct": r.short_pct, "read_on": r.read_on}
-             for symbol, r in _to_save(fresh, saved).items()]
-    return counts, day, rows, saves
+    return counts, day, rows, float_saves(fresh, saved)
 
 
-def _to_save(fresh: Mapping[str, FloatReading], saved: Mapping[str, FloatReading]) -> dict[str, FloatReading]:
-    """The fresh readings to save (a float of 0 or less as no float, refusals left out). A fresh answer without a
-    float never overwrites a saved reading with one."""
-    found = {}
+def float_saves(fresh: Mapping[str, FloatReading], saved: Mapping[str, FloatReading]) -> list[dict]:
+    """The fresh readings to save, as `repo.save_floats` rows in `fresh`'s order (a float of 0 or less as no float,
+    refusals left out). A fresh answer without a float never overwrites a saved reading with one."""
+    found = []
     for symbol, reading in fresh.items():
         r = answered(reading)
         if r is None:
@@ -187,7 +185,8 @@ def _to_save(fresh: Mapping[str, FloatReading], saved: Mapping[str, FloatReading
         kept = saved.get(symbol)
         if r.float_shares is None and kept is not None and kept.float_shares is not None:
             continue
-        found[symbol] = r
+        found.append({"symbol": symbol, "float_shares": r.float_shares, "shares_out": r.shares_out,
+                      "market_cap": r.market_cap, "short_pct": r.short_pct, "read_on": r.read_on})
     return found
 
 

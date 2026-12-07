@@ -8,10 +8,12 @@ from advisor.spikes.floats import (
     PARTIAL_BELOW,
     REFUSALS,
     SAVED_DAYS,
+    FloatPass,
     FloatReading,
     coverage,
     reading_of,
     resolve,
+    yahoo_float_pass,
     yahoo_floats,
 )
 
@@ -166,6 +168,37 @@ def test_yahoo_floats_stops_asking_once_its_time_budget_is_spent(caplog):
     assert list(got) == ["S0", "S1", "S2"]  # the readings already fetched are kept
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert warnings == ["spike floats: the 120 s time budget is spent; stopped after 3 of 6"]
+
+
+def test_a_float_pass_that_runs_to_the_end_has_not_stopped():
+    def info(symbol: str):
+        return {} if symbol == "X" else {"floatShares": 1e6}
+
+    got = yahoo_float_pass(info=info, today=_today, sleep=_no_sleep)(["A", "X", "B"])
+
+    assert isinstance(got, FloatPass)
+    assert (list(got.found), got.asked, got.stopped) == (["A", "B"], 3, None)
+
+
+def test_a_float_pass_says_it_stopped_on_refusals():
+    got = yahoo_float_pass(info=lambda _: {}, today=_today, sleep=_no_sleep)([f"S{i}" for i in range(12)])
+
+    assert (got.found, got.asked, got.stopped) == ({}, REFUSALS, "refusals")
+
+
+def test_a_float_pass_with_a_600_second_budget_says_it_stopped_on_it(caplog):
+    now = [0.0]
+
+    def slow(symbol: str):  # each read takes 50 seconds on the fake clock
+        now[0] += 50.0
+        return {"floatShares": 1e6}
+
+    with caplog.at_level("WARNING"):
+        got = yahoo_float_pass(info=slow, today=_today, sleep=_no_sleep, clock=lambda: now[0], budget=600.0)(
+            [f"S{i}" for i in range(14)])
+
+    assert (len(got.found), got.asked, got.stopped) == (13, 13, "budget")  # 600 s after 12 reads; 650 is over
+    assert _warnings(caplog) == ["spike floats: the 600 s time budget is spent; stopped after 13 of 14"]
 
 
 def test_yahoo_floats_counts_a_malformed_answer_as_a_refusal():

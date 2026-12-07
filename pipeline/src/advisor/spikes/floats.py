@@ -4,7 +4,8 @@ The float is Yahoo's `floatShares` only; `sharesOutstanding` is kept but never s
 counts when it was read in the last SAVED_DAYS days and the stock's latest split (any ratio) came before it was read.
 Yahoo is no longer asked once it refuses REFUSALS stocks in a row (an exception, a malformed answer, or neither
 `floatShares` nor `sharesOutstanding`: a rate-limited Yahoo answers `.info` with a nearly empty dict rather than
-raising), or once the pass has taken FLOAT_BUDGET seconds. A `floatShares` of 0 or less is no float.
+raising), or once the pass has spent its time budget (per pass; FLOAT_BUDGET seconds unless the caller gives another).
+A `floatShares` of 0 or less is no float.
 
 Sources: `yahoo`, `saved`, `none` (answered without a float) and `unknown`. Coverage is (yahoo + saved) over the
 stocks with heat; under PARTIAL_BELOW the day is `float_partial`. Display only: nothing here places an order.
@@ -23,7 +24,7 @@ from advisor.models import ET
 
 SAVED_DAYS = 30
 REFUSALS = 10
-FLOAT_BUDGET = 120.0  # seconds for the whole float pass; the stocks not reached by then are not asked
+FLOAT_BUDGET = 120.0  # default seconds for a whole float pass; the stocks not reached by then are not asked
 PARTIAL_BELOW = 0.80
 REASON_CHARS = 200  # a logged refusal note (symbol and reason) is cut to this many characters
 
@@ -40,6 +41,16 @@ class FloatReading:
 
 
 FloatLookup = Callable[[Sequence[str]], dict[str, FloatReading]]
+
+
+@dataclass(frozen=True)
+class FloatPass:
+    """One float pass: the answered symbols, how many symbols (from the front of the list) were asked, and why it
+    stopped early (`refusals` or `budget`), or None when it ran to the end."""
+
+    found: dict[str, FloatReading]
+    asked: int
+    stopped: str | None
 
 
 def _number(value: Any) -> float | None:
@@ -100,36 +111,40 @@ def _note(symbol: str, reason: str) -> str:
     return f"{symbol}: {reason}"[:REASON_CHARS]
 
 
-def yahoo_floats(
+def yahoo_float_pass(
     info: Callable[[str], Mapping[str, Any]] | None = None,
     today: Callable[[], date] | None = None,
     pause: float = 0.15,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
-) -> FloatLookup:
-    """A lookup that reads each symbol's float from Yahoo, answered symbols only. It pauses `pause` seconds between
-    reads and stops asking after REFUSALS refusals in a row or once FLOAT_BUDGET seconds are spent, logging one
-    warning; the stocks not asked are left out of the answer. A stop on refusals names why the first and the last of
-    the run of refusals were refused; a pass that refused some stocks without stopping logs how many and why the
-    first was refused."""
+    budget: float = FLOAT_BUDGET,
+) -> Callable[[Sequence[str]], FloatPass]:
+    """A pass that reads each symbol's float from Yahoo and says how far it got. It pauses `pause` seconds between
+    reads and stops asking after REFUSALS refusals in a row (`stopped` is `refusals`) or once `budget` seconds are
+    spent (`stopped` is `budget`; the budget is per pass and defaults to FLOAT_BUDGET), logging one warning; the
+    stocks not asked are left out of `found`, which holds answered symbols only. A stop on refusals names why the
+    first and the last of the run of refusals were refused; a pass that refused some stocks without stopping logs how
+    many and why the first was refused."""
     read = info if info is not None else _yahoo_info
     day = today if today is not None else _today_et
 
-    def lookup(symbols: Sequence[str]) -> dict[str, FloatReading]:
+    def run(symbols: Sequence[str]) -> FloatPass:
         started = clock()
         read_on = day()
         found: dict[str, FloatReading] = {}
         refused = 0
         refusals: list[str] = []  # one note per refusal: the symbol and why
         asked = 0
+        stopped: str | None = None
         for i, symbol in enumerate(symbols):
-            if clock() - started > FLOAT_BUDGET:
+            if clock() - started > budget:
                 log.warning(
                     "spike floats: the %.0f s time budget is spent; stopped after %d of %d",
-                    FLOAT_BUDGET,
+                    budget,
                     i,
                     len(symbols),
                 )
+                stopped = "budget"
                 break
             if i:
                 sleep(pause)
@@ -160,7 +175,7 @@ def yahoo_floats(
                         refusals[-refused],
                         refusals[-1],
                     )
-                    return found
+                    return FloatPass(found=found, asked=asked, stopped="refusals")
                 continue
             refused = 0
             found[symbol] = FloatReading(
@@ -172,7 +187,25 @@ def yahoo_floats(
             )
         if refusals:
             log.warning("spike floats: Yahoo refused %d of %d stocks; first %s", len(refusals), asked, refusals[0])
-        return found
+        return FloatPass(found=found, asked=asked, stopped=stopped)
+
+    return run
+
+
+def yahoo_floats(
+    info: Callable[[str], Mapping[str, Any]] | None = None,
+    today: Callable[[], date] | None = None,
+    pause: float = 0.15,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> FloatLookup:
+    """A lookup that reads each symbol's float from Yahoo, answered symbols only: the `found` of a `yahoo_float_pass`
+    with the same arguments and its default budget (FLOAT_BUDGET seconds per pass). The stocks not asked are left
+    out of the answer."""
+    run = yahoo_float_pass(info=info, today=today, pause=pause, sleep=sleep, clock=clock)
+
+    def lookup(symbols: Sequence[str]) -> dict[str, FloatReading]:
+        return run(symbols).found
 
     return lookup
 

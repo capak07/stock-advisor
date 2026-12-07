@@ -178,6 +178,17 @@ describe('ChanceRecord', () => {
     expect(cellsOf(html, 'chance-compare-model-5')[1]).toBe('5 of 10')
   })
 
+  it("on Model top 10, compares the model's order against the pre-market order, the model's rows first", () => {
+    const comparisons = [compare(3, 2, { settled: 6, hits: 4, dollars: 3, dollarsNet: -1.5 }, { settled: 6, hits: 2, dollars: -9, dollarsNet: -14 })]
+    const html = renderToStaticMarkup(<ChanceRecord comparisons={comparisons} changed={null} records={[tally()]} model={model} order="model" />)
+    const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'))
+    expect(summary).toContain('Against the pre-market order')
+    expect(summary).not.toContain('own order')
+    expect(cellsOf(html, 'chance-compare-model-3')).toEqual(["Model's top 3", '2 of 6', '1 of 6', '−US$9.00', '−US$14.00'])
+    expect(cellsOf(html, 'chance-compare-listed-3')).toEqual(['Pre-market top 3', '4 of 6', '1 of 6', '+US$3.00', '−US$1.50'])
+    expect(html.indexOf('chance-compare-model-3')).toBeLessThan(html.indexOf('chance-compare-listed-3'))
+  })
+
   it('says one morning in the singular, and when no morning ranked by the pre-market move has settled', () => {
     const one = [compare(3, 1, {}, {})]
     expect(renderToStaticMarkup(<ChanceRecord comparisons={one} changed={null} records={[tally()]} model={model} />)).toContain(

@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { NowResult } from '@/lib/spikes-now'
 import { ChanceFold, ChanceList } from './ChanceList'
-import { FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, PREMARKET_ORDER_LINE, type ChancePick } from '@/lib/chance'
+import { FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, MODEL_TOP_LINE, PREMARKET_ORDER_LINE, type ChancePick } from '@/lib/chance'
 
 /** A pick on 2026-12-01 opened at 2.00 with a likely high of +9.2% (2.184), still open. */
 const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
@@ -225,6 +225,47 @@ describe('ChanceList', () => {
     expect(html).not.toContain('chance-model-list')
     expect(html).not.toContain('Listed #')
     expect(count(html, 'data-testid="chance-list"')).toBe(1)
+  })
+})
+
+describe("ChanceList in the model's order (Model top 10)", () => {
+  it("shows the model's own top 10 by its rank, each with its place on +5% Chance", () => {
+    // morning(): rank r is the model's (31 - r)th, so the model's top 10 are listed #30 down to #21
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} order="model" />)
+    const rows = rowsOf(html)
+    expect(rows).toHaveLength(10)
+    expect(rows[0]).toContain('<td role="cell" class="ch-rk num">1</td>')
+    expect(rows[0]).toContain('>ZQE30<')
+    expect(rows[0]).toContain('Listed #30 of 30')
+    expect(rows[9]).toContain('<td role="cell" class="ch-rk num">10</td>')
+    expect(rows[9]).toContain('Listed #21 of 30')
+    expect(html).not.toContain('Model #')
+    expect(html).toContain(esc(MODEL_TOP_LINE))
+    expect(html).not.toContain(esc(PREMARKET_ORDER_LINE))
+    // the top 3 and top 5 lines follow the model's places 3 and 5
+    expect(count(html, 'class="ch-cut"')).toBe(2)
+    expect(html.indexOf('>Top 3<')).toBeGreaterThan(html.indexOf('Listed #28 of 30'))
+    expect(html.indexOf('>Top 3<')).toBeLessThan(html.indexOf('Listed #27 of 30'))
+  })
+
+  it("on a morning listed in the model's order (no model rank stored), keeps that order and shows no listed place", () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-11-27" picks={[hit, miss, open]} order="model" />)
+    expect(rowsOf(html)).toHaveLength(3)
+    expect(rowsOf(html)[0]).toContain('>JAGX<')
+    expect(html).not.toContain('Listed #')
+  })
+
+  it("folds an earlier morning to the model's top 3", () => {
+    // listed #1 and #2 missed; the model's top 3 (listed #30, #29, #28) all reached +5%
+    const picks = morning().map((p) =>
+      p.rank <= 2 ? { ...p, status: 'miss' as const, resultPct: -10 } : p.rank >= 28 ? { ...p, status: 'hit' as const, resultPct: 5 } : p,
+    )
+    const summary = (order?: 'model') => {
+      const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={picks} order={order} />)
+      return html.slice(html.indexOf('<summary'), html.indexOf('</summary>'))
+    }
+    expect(summary('model')).toContain('Top 3: <b>3 of 3</b> reached +5%')
+    expect(summary()).toContain('Top 3: <b>0 of 2</b> reached +5%')
   })
 })
 

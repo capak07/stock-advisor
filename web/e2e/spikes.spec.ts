@@ -20,7 +20,7 @@ function countAsks(page: Page): () => number {
 
 test.beforeEach(resetData)
 
-test('the menu opens Spike watch after +5% Chance and the page shows today\'s list ranked', async ({ page }) => {
+test('the menu opens Spike watch after Model top 10 and the page shows today\'s list ranked', async ({ page }) => {
   await seedSpikeDay()
   // ZS1, on List A only, moved +30% before the open; ZS2 is on both lists but has no pre-market reading, so ZS1 comes first
   await seedSpikeRow({ symbol: 'ZS1', name: 'Zs One Corp', floatValue: 500_000, premarketStatus: 'priced', premarketMove: 0.3 })
@@ -29,7 +29,7 @@ test('the menu opens Spike watch after +5% Chance and the page shows today\'s li
   await page.goto('/')
   const sidebar = page.getByRole('complementary', { name: 'Main' })
   const names = await sidebar.getByRole('link').allTextContents()
-  expect(names[names.indexOf('+5% Chance') + 1]).toBe('Spike watch')
+  expect(names[names.indexOf('Model top 10') + 1]).toBe('Spike watch')
   await sidebar.getByRole('link', { name: 'Spike watch' }).click()
   await expect(page).toHaveURL(/\/spikes$/)
   await expect(page.getByRole('heading', { name: 'Spike watch', level: 1 })).toBeVisible()

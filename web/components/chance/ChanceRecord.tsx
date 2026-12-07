@@ -1,6 +1,14 @@
 import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { STUDY_LINE, modelLine, testLine, type ChanceComparison, type ChanceModel, type ChanceTally } from '@/lib/chance'
+import {
+  STUDY_LINE,
+  modelLine,
+  testLine,
+  type ChanceComparison,
+  type ChanceModel,
+  type ChanceOrder,
+  type ChanceTally,
+} from '@/lib/chance'
 import { fmtMoney } from '@/lib/format'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
@@ -79,10 +87,11 @@ function Table({ id, first, label, children }: { id: string; first: string; labe
 }
 
 /**
- * The two orders on the same mornings (those ranked by the pre-market move), folded and closed: each top N as
- * listed, then the model's top N. Until such a morning has settled picks, one line says so.
+ * The two orders on the same mornings (those ranked by the pre-market move), folded and closed: the page's own order
+ * first (on +5% Chance each top N as listed, then the model's top N; on Model top 10 the model's, then the pre-market
+ * order's). Until such a morning has settled picks, one line says so.
  */
-function Comparison({ comparisons }: { comparisons: ChanceComparison[] }) {
+function Comparison({ comparisons, order }: { comparisons: ChanceComparison[]; order: ChanceOrder }) {
   if (comparisons.length === 0) return null
   const mornings = comparisons[0].mornings
   if (mornings === 0) {
@@ -97,16 +106,26 @@ function Comparison({ comparisons }: { comparisons: ChanceComparison[] }) {
       <summary>
         <ChevronRight className="chev" aria-hidden />
         <span data-testid="chance-compare-mornings">
-          {"Against the model's own order "}
+          {order === 'model' ? 'Against the pre-market order ' : "Against the model's own order "}
           <span className="sub">{`· the same ${mornings} morning${mornings === 1 ? '' : 's'} ranked by the pre-market move`}</span>
         </span>
       </summary>
       <div className="ch-fold-body">
         <Table id="chance-compare-table" first="Order" label="The pre-market order against the model's order">
-          {comparisons.flatMap((c) => [
-            <Row key={`listed-${c.listed.top}`} t={c.listed} label={`Top ${c.listed.top} as listed`} testId={`chance-compare-listed-${c.listed.top}`} />,
-            <Row key={`model-${c.model.top}`} t={c.model} label={`Model's top ${c.model.top}`} testId={`chance-compare-model-${c.model.top}`} />,
-          ])}
+          {comparisons.flatMap((c) => {
+            const listed = (
+              <Row
+                key={`listed-${c.listed.top}`}
+                t={c.listed}
+                label={order === 'model' ? `Pre-market top ${c.listed.top}` : `Top ${c.listed.top} as listed`}
+                testId={`chance-compare-listed-${c.listed.top}`}
+              />
+            )
+            const model = (
+              <Row key={`model-${c.model.top}`} t={c.model} label={`Model's top ${c.model.top}`} testId={`chance-compare-model-${c.model.top}`} />
+            )
+            return order === 'model' ? [model, listed] : [listed, model]
+          })}
         </Table>
       </div>
     </details>
@@ -118,18 +137,22 @@ function Comparison({ comparisons }: { comparisons: ChanceComparison[] }) {
  * list), as a small table: how many reached +5% and their likely high, and the US$100-a-pick totals before and
  * after the estimated spread. Under it, folded, the pre-market order against the model's on the same mornings; then
  * the small print: the day the order changed (`changed`), the newest weekly test's line (the model's order), the
- * fixed study line and the model's age (trained on, data to) when a model exists. Paper: nothing is ordered.
+ * fixed study line and the model's age (trained on, data to) when a model exists. With `order` 'model' (the Model top
+ * 10 page) the records are the model's own top N and the comparison is against the pre-market order. Paper: nothing
+ * is ordered.
  */
 export function ChanceRecord({
   records,
   comparisons,
   changed,
   model,
+  order = 'listed',
 }: {
   records: ChanceTally[]
   comparisons: ChanceComparison[]
   changed: string | null
   model: ChanceModel | null
+  order?: ChanceOrder
 }) {
   const line = model ? testLine(model) : ''
   return (
@@ -143,7 +166,7 @@ export function ChanceRecord({
           <Row key={t.top} t={t} label={`Top ${t.top}`} testId={`chance-record-${t.top}`} />
         ))}
       </Table>
-      <Comparison comparisons={comparisons} />
+      <Comparison comparisons={comparisons} order={order} />
       <div className="ch-small">
         {changed && (
           <p className="sub ch-fine" data-testid="chance-order-changed">

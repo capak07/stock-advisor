@@ -96,6 +96,13 @@ export const PREMARKET_ORDER_LINE = "Ranked by the pre-market move: the top 10 o
 
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
+/** The Model top 10 page's intro (owner 2026-12-07: the model's own top 10 on a page of its own, after +5% Chance). */
+export const MODEL_PAGE_LINE =
+  "The same model's top 10 by its own chance of reaching +5% above the open, without the pre-market re-ranking: the same 30 stocks +5% Chance ranks by the pre-market move. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
+
+/** Over each morning on the Model top 10 page. */
+export const MODEL_TOP_LINE = "Ranked by the model's chance: its top 10 of 30."
+
 export const LIKELY_HIGH_NOTE =
   "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not."
 
@@ -132,6 +139,23 @@ function tallyOf(picks: ChancePick[], top: 3 | 5 | 10, rankOf: (p: ChancePick) =
  * since the first list, whatever its order.
  */
 export const recordOf = (picks: ChancePick[], top: 3 | 5 | 10): ChanceTally => tallyOf(picks, top, (p) => p.rank)
+
+/**
+ * Which order a list follows: 'listed', +5% Chance's (the stored rank: the pre-market move, or the model's order on a
+ * fallback morning); 'model', the model's own order by chance (the Model top 10 page, `modelOrderOf`).
+ */
+export type ChanceOrder = 'listed' | 'model'
+
+/**
+ * A pick's place in the model's own order (by chance): its stored model rank, or, on a morning from before the
+ * pre-market reading (listed in the model's order: Dec 1, 2026 and earlier), its rank. Null for a pick that has
+ * neither.
+ */
+export const modelOrderOf = (p: ChancePick): number | null => p.modelRank ?? (p.premarketStatus === null ? p.rank : null)
+
+/** The settled picks in the model's own top N (`modelOrderOf`), counted and summed at $100 each: every morning since
+ * the first list. */
+export const modelRecordOf = (picks: ChancePick[], top: 3 | 5 | 10): ChanceTally => tallyOf(picks, top, modelOrderOf)
 
 /** The share of the pool that must answer (`priced` or `no_trades`) for the list to be ranked by the move. */
 const MIN_ANSWERED = 0.8
@@ -242,6 +266,10 @@ export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison 
 /** "Model #4 of 30"; null on rows from before the pre-market reading. */
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`
+
+/** "Listed #9 of 30": where the Model top 10 page's pick sits on +5% Chance; null on a morning listed in the model's
+ * order (no model rank stored), where the two are the same. */
+export const listedRankLine = (p: ChancePick): string | null => (p.modelRank === null ? null : `Listed #${p.rank} of 30`)
 
 /**
  * The day the order changed (the first morning ranked by the pre-market move; a fallback morning is in the

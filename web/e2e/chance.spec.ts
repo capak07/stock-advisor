@@ -5,6 +5,8 @@ import {
   FALLBACK_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
+  MODEL_PAGE_LINE,
+  MODEL_TOP_LINE,
   PREMARKET_ORDER_LINE,
   STUDY_LINE,
   type ChanceStatus,
@@ -215,6 +217,46 @@ test('the newest list prices each stock live with its change since the open, and
   await expect(fold.getByTestId('chance-now')).toHaveCount(0)
   await expect(fold.getByTestId('chance-day-high')).toHaveText(['high +10.0%'])
   await expect(fold.getByTestId('chance-pick').first().getByTestId('chance-day-high')).toBeVisible()
+})
+
+test("the menu opens Model top 10 after +5% Chance: the same picks in the model's own order, with its own record", async ({ page }) => {
+  await seedPlus5Model()
+  // rank r is the model's (31 - r)th: the model's top 3 are listed #30, #29 and #28. On the earlier morning those
+  // reached +5% and the rest missed, so +5% Chance's top 3 has none and the model's has all three.
+  await seedMorning(lastWeekday())
+  await seedMorning(daysAgo(10), { status: (rank) => (rank >= 28 ? 'hit' : 'miss') })
+  await page.goto('/')
+  const sidebar = page.getByRole('complementary', { name: 'Main' })
+  const names = await sidebar.getByRole('link').allTextContents()
+  expect(names[names.indexOf('+5% Chance') + 1]).toBe('Model top 10')
+  await sidebar.getByRole('link', { name: 'Model top 10' }).click()
+  await expect(page).toHaveURL(/\/chance-model$/)
+  await expect(page.getByRole('heading', { name: 'Model top 10', level: 1 })).toBeVisible()
+  await expect(page.getByText(MODEL_PAGE_LINE)).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'Model top 10' })).toHaveAttribute('aria-current', 'page')
+  await expect(sidebar.getByRole('link', { name: '+5% Chance' })).not.toHaveAttribute('aria-current', 'page')
+
+  const newest = lists(page)
+  await expect(newest).toHaveCount(1)
+  const rows = newest.getByTestId('chance-pick')
+  await expect(rows).toHaveCount(10)
+  await expect(rows.first().locator('.sym')).toHaveText('ZQ30')
+  await expect(rows.first().getByTestId('chance-listed-rank')).toHaveText('Listed #30 of 30')
+  await expect(rows.nth(9).locator('.sym')).toHaveText('ZQ21')
+  await expect(newest.getByTestId('chance-model-rank')).toHaveCount(0)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText(MODEL_TOP_LINE)
+  await expect(newest.getByTestId('chance-now').first()).toContainText('+3.6% since open')
+
+  await expect(cell(page, 'chance-record-3', 1)).toContainText('3 of 3')
+  await expect(page.locator('details.ch-compare > summary')).toContainText('Against the pre-market order')
+  await expect(folds(page).locator('summary')).toContainText('Top 3: 3 of 3 reached +5%')
+  await folds(page).locator('summary').click()
+  await expect(folds(page).getByTestId('chance-pick').first().locator('.sym')).toHaveText('ZQ30')
+
+  // +5% Chance itself is unchanged: its top 3 on that morning reached +5% on none
+  await page.goto('/chance')
+  await expect(folds(page).locator('summary')).toContainText('Top 3: 0 of 3 reached +5%')
+  await expect(page.getByRole('button', { name: /buy|order|place/i })).toHaveCount(0)
 })
 
 test("a morning whose pre-market prices did not load, or that has no reading, says the list is in the model's order", async ({ page }) => {

@@ -10,7 +10,10 @@ import {
   chanceNotice,
   comparisonOf,
   dayHighPct,
+  listedRankLine,
   modelLine,
+  modelOrderOf,
+  modelRecordOf,
   modelRankLine,
   orderChangedLine,
   orderLine,
@@ -274,6 +277,32 @@ describe('reachedLikelyHigh', () => {
     expect(reachedLikelyHigh(pick(1, 'no_price', null, 2))).toBeNull()
     expect(reachedLikelyHigh({ ...pick(1, 'hit', 5, 2), high: null })).toBeNull()
     expect(reachedLikelyHigh({ ...pick(1, 'hit', 5, 2), open: null })).toBeNull()
+  })
+})
+
+describe('modelOrderOf and modelRecordOf', () => {
+  it("places a pick by its stored model rank, or by its rank on a morning listed in the model's order", () => {
+    expect(modelOrderOf({ ...pick(9, 'open', null, 2), modelRank: 3, premarketStatus: 'priced' })).toBe(3)
+    expect(modelOrderOf(pick(4, 'open', null, 2))).toBe(4) // no reading, no model rank: listed in the model's order
+    expect(modelOrderOf({ ...pick(4, 'open', null, 2), premarketStatus: 'priced' })).toBeNull()
+  })
+  it("counts the model's own top N, wherever the picks were listed", () => {
+    const day = [
+      { ...pick(1, 'miss', -10, 2), modelRank: 28, premarketStatus: 'priced' as const },
+      { ...pick(2, 'miss', -10, 2), modelRank: 27, premarketStatus: 'priced' as const },
+      { ...pick(9, 'hit', 5, 2), modelRank: 3, premarketStatus: 'priced' as const },
+      { ...pick(28, 'hit', 5, 2), modelRank: 1, premarketStatus: 'priced' as const },
+      { ...pick(27, 'hit', 5, 2), modelRank: 2, premarketStatus: 'priced' as const },
+    ]
+    expect(modelRecordOf(day, 3)).toMatchObject({ top: 3, settled: 3, hits: 3, dollars: 15, dollarsNet: 9 })
+    expect(recordOf(day, 3)).toMatchObject({ top: 3, settled: 2, hits: 0, dollars: -20 })
+  })
+})
+
+describe('listedRankLine', () => {
+  it('says where the pick sits on +5% Chance, only when a model rank was stored', () => {
+    expect(listedRankLine({ ...pick(9, 'open', null, 2), modelRank: 3 })).toBe('Listed #9 of 30')
+    expect(listedRankLine(pick(4, 'open', null, 2))).toBeNull()
   })
 })
 

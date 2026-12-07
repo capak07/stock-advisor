@@ -6,13 +6,18 @@ import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import { shortDay } from '@/lib/dates'
 import {
   LIKELY_HIGH_NOTE,
+  MODEL_TOP_LINE,
   dayHighPct,
+  listedRankLine,
+  modelOrderOf,
   modelRankLine,
+  modelRecordOf,
   orderLine,
   premarketCell,
   reachedLikelyHigh,
   recordOf,
   topLine,
+  type ChanceOrder,
   type ChancePick,
 } from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
@@ -32,8 +37,16 @@ const SHOWN = 10
 /** The faint lines drawn after these ranks, matching the record's top 3 and top 5. */
 const CUTS = [3, 5]
 
-/** A morning's top 10 by rank. */
-const shownOf = (picks: ChancePick[]) => picks.filter((p) => p.rank <= SHOWN).sort((a, b) => a.rank - b.rank)
+const placeOf = (order: ChanceOrder) => (order === 'model' ? modelOrderOf : (p: ChancePick) => p.rank)
+
+/** A morning's top 10 in `order`, each with its place in it. */
+const shownOf = (picks: ChancePick[], order: ChanceOrder) => {
+  const place = placeOf(order)
+  return picks
+    .map((p) => ({ p, place: place(p) }))
+    .filter((r): r is { p: ChancePick; place: number } => r.place !== null && r.place <= SHOWN)
+    .sort((a, b) => a.place - b.place)
+}
 
 /** Today's live prices for the Price now column (components/useLiveNow): the quotes, the symbols asked and the list's day. */
 interface Now {
@@ -112,13 +125,14 @@ function Premarket({ p }: { p: ChancePick }) {
   )
 }
 
-function Row({ p, now }: { p: ChancePick; now: Now | null }) {
+function Row({ p, place, order, now }: { p: ChancePick; place: number; order: ChanceOrder; now: Now | null }) {
   const mid = reachedLikelyHigh(p)
-  const model = modelRankLine(p)
+  // under the chance, where the pick sits in the other order
+  const other = order === 'model' ? listedRankLine(p) : modelRankLine(p)
   return (
     <tr role="row" data-testid="chance-pick">
       <td role="cell" className="ch-rk num">
-        {p.rank}
+        {place}
       </td>
       <td role="cell" className="ch-stock">
         <Link className="sym" href={tickerHref(p.symbol, 'stock')}>
@@ -133,9 +147,9 @@ function Row({ p, now }: { p: ChancePick; now: Now | null }) {
       <td role="cell" className="ch-chance r">
         <K>Chance of +5%</K>
         <span className="num">{`${Math.round(p.chance * 100)}%`}</span>
-        {model && (
-          <div className="sub" data-testid="chance-model-rank">
-            {model}
+        {other && (
+          <div className="sub" data-testid={order === 'model' ? 'chance-listed-rank' : 'chance-model-rank'}>
+            {other}
           </div>
         )}
       </td>
@@ -180,9 +194,19 @@ const Cut = ({ top, cols }: { top: number; cols: number }) => (
  * a container query) each row becomes a stacked block, each value under its label (K). The explicit roles keep the
  * table's semantics for screen readers once CSS turns its rows into grids.
  */
-function PickTable({ picks, labelledBy, now = null }: { picks: ChancePick[]; labelledBy: string; now?: Now | null }) {
-  const rows = shownOf(picks)
-  const last = rows.at(-1)?.rank ?? 0
+function PickTable({
+  picks,
+  order,
+  labelledBy,
+  now = null,
+}: {
+  picks: ChancePick[]
+  order: ChanceOrder
+  labelledBy: string
+  now?: Now | null
+}) {
+  const rows = shownOf(picks, order)
+  const last = rows.at(-1)?.place ?? 0
   const cols = now ? 8 : 7
   return (
     <div className="dt-scroll ch-scroll">
@@ -214,9 +238,9 @@ function PickTable({ picks, labelledBy, now = null }: { picks: ChancePick[]; lab
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {rows.flatMap((p) => [
-            <Row key={p.id} p={p} now={now} />,
-            ...(CUTS.includes(p.rank) && last > p.rank ? [<Cut key={`cut-${p.rank}`} top={p.rank} cols={cols} />] : []),
+          {rows.flatMap(({ p, place }) => [
+            <Row key={p.id} p={p} place={place} order={order} now={now} />,
+            ...(CUTS.includes(place) && last > place ? [<Cut key={`cut-${place}`} top={place} cols={cols} />] : []),
           ])}
         </tbody>
       </table>
@@ -224,10 +248,10 @@ function PickTable({ picks, labelledBy, now = null }: { picks: ChancePick[]; lab
   )
 }
 
-/** How the morning was ranked (lib/chance orderLine). */
-const OrderLine = ({ picks }: { picks: ChancePick[] }) => (
+/** How the morning was ranked (lib/chance orderLine); in the model's order, always by its chance. */
+const OrderLine = ({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }) => (
   <p className="sub ch-order" data-testid="chance-order-line">
-    {orderLine(picks)}
+    {order === 'model' ? MODEL_TOP_LINE : orderLine(picks)}
   </p>
 )
 
@@ -240,23 +264,27 @@ const OrderLine = ({ picks }: { picks: ChancePick[] }) => (
  * `refreshChanceNow`), a Price now column and a Refresh button (owner 2026-12-07): each stock's live price and its
  * change since today's open, asked when the page opens, every minute in the list day's session while the tab is in
  * view (from the open when the page opened before it) and on Refresh, never stored (components/useLiveNow). With
- * `note`, the likely-high note follows (the page shows it once). Display only: nothing is ordered.
+ * `note`, the likely-high note follows (the page shows it once). With `order` 'model' (the Model top 10 page), the
+ * top 10 is the model's own by chance, each with its place on +5% Chance ("Listed #9 of 30") under the chance.
+ * Display only: nothing is ordered.
  */
 export function ChanceList({
   day,
   picks,
+  order = 'listed',
   refresh,
   note = false,
 }: {
   day: string
   picks: ChancePick[]
+  order?: ChanceOrder
   refresh?: RefreshNow
   note?: boolean
 }) {
   const id = `chance-${day}-h`
   const { live, result, pending, ask, quotes, asked } = useLiveNow(
     refresh,
-    shownOf(picks).map((p) => p.symbol),
+    shownOf(picks, order).map(({ p }) => p.symbol),
     day,
   )
   return (
@@ -279,13 +307,13 @@ export function ChanceList({
           )}
         </div>
       </div>
-      <OrderLine picks={picks} />
+      <OrderLine picks={picks} order={order} />
       {result && (
         <p className="sub ch-now-status" data-testid="chance-now-status" role="status">
           {nowStatus(result)}
         </p>
       )}
-      <PickTable picks={picks} labelledBy={id} now={live ? { quotes, asked, day } : null} />
+      <PickTable picks={picks} order={order} labelledBy={id} now={live ? { quotes, asked, day } : null} />
       {note && (
         <p className="sub ch-note" data-testid="chance-note">
           <Info aria-hidden />
@@ -297,13 +325,13 @@ export function ChanceList({
 }
 
 /**
- * An earlier morning, folded (closed) to one line: its day, how many of its settled top 3 reached +5% and their
- * total after the estimated spread on US$100 each; open, its order line and the same table as the newest list.
+ * An earlier morning, folded (closed) to one line: its day, how many of its settled top 3 (in `order`) reached +5% and
+ * their total after the estimated spread on US$100 each; open, its order line and the same table as the newest list.
  * Display only: nothing is ordered.
  */
-export function ChanceFold({ day, picks }: { day: string; picks: ChancePick[] }) {
+export function ChanceFold({ day, picks, order = 'listed' }: { day: string; picks: ChancePick[]; order?: ChanceOrder }) {
   const id = `chance-${day}-h`
-  const top = recordOf(picks, 3)
+  const top = order === 'model' ? modelRecordOf(picks, 3) : recordOf(picks, 3)
   const line = topLine(top)
   return (
     <details className="ch-fold" data-testid="chance-earlier">
@@ -325,8 +353,8 @@ export function ChanceFold({ day, picks }: { day: string; picks: ChancePick[] })
         )}
       </summary>
       <div className="ch-fold-body">
-        <OrderLine picks={picks} />
-        <PickTable picks={picks} labelledBy={id} />
+        <OrderLine picks={picks} order={order} />
+        <PickTable picks={picks} order={order} labelledBy={id} />
       </div>
     </details>
   )

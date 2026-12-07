@@ -87,3 +87,17 @@ the market open, and when the result says +5% reached it should also show how mu
 - **Layout**: the live table needs about 700 px, so a pick table now stacks into blocks whenever its own box is under
   760 px (a container query), not only on a phone: today's list and the earlier mornings stack together on a tablet
   or a narrow window. With the live column, price now and result come second in each block.
+
+## Added the same evening: Model top 10, a page of its own (owner)
+
+After Dec 7, when the model's own top 3 (FGL, NCI, IZM) all reached +5% and the pre-market order's top 3 got 2 of 3,
+the owner: "create a new page below the +5% chance show the model's top 10 like the 5% chance page".
+
+- **Model top 10** (`/chance-model`, in the menu right after +5% Chance): the same stored picks and the same layout,
+  in the model's own order by chance (`modelOrderOf`: the stored model rank, or the rank on Dec 1, which was listed in
+  the model's order). Each row shows its place on +5% Chance ("Listed #9 of 30") under the chance; today's list has
+  the same Price now column.
+- Its Record counts the model's own top 3 / 5 / 10 on every morning since the first list; the folded comparison is
+  "Against the pre-market order" with the model's rows first. Its earlier mornings fold to the model's top 3.
+- +5% Chance is unchanged. Both pages read the same rows, so the two records can be compared side by side as the
+  live mornings add up.

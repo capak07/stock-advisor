@@ -73,12 +73,27 @@ def test_an_early_stop_waits_five_minutes_and_asks_the_unanswered_once_more(db):
     bars = {s: hot(s) for s in ("A", "B", "C")}
     store(db, bars)
     got, asked, waits = evening(db, bars, FloatPass({"A": reading(500_000.0)}, 2, "refusals"),
-                                FloatPass({"B": reading(800_000.0)}, 1, "budget"))
-    assert asked == [["A", "B", "C"], ["B", "C"]]  # exactly two passes, the second for the unanswered only
+                                FloatPass({"C": reading(800_000.0)}, 1, "budget"))
+    assert asked == [["A", "B", "C"], ["C", "B"]]  # exactly two passes, the second for the unanswered only
     assert waits == [RETRY_WAIT] == [300.0]
     assert (got["asked"], got["refused"], got["not_asked"], got["with_float"], got["retried"], got["saved"]) == (
-        2, 0, 1, 2, True, 2)
+        3, 1, 0, 2, True, 2)
     assert "failed" not in got  # 2 of 3 answered
+
+
+def test_the_retry_asks_the_never_asked_stocks_before_the_refused_ones(db):
+    bars = {f"S{k}": hot(f"S{k}") for k in range(6)}
+    store(db, bars)
+    first = FloatPass({"S0": reading(500_000.0), "S2": reading(600_000.0)}, 4, "budget")  # S1 and S3 refused
+    second = FloatPass({s: reading(700_000.0) for s in ("S4", "S5", "S1")}, 3, "budget")  # S3 not reached
+    got, asked, waits = evening(db, bars, first, second)
+    assert asked == [[f"S{k}" for k in range(6)], ["S4", "S5", "S1", "S3"]]
+    assert waits == [RETRY_WAIT]
+    assert {k: got[k] for k in ("heat", "asked", "with_float", "without_float", "refused", "not_asked", "retried",
+                                "saved")} == {"heat": 6, "asked": 6, "with_float": 5, "without_float": 0,
+                                              "refused": 1, "not_asked": 0, "retried": True, "saved": 5}
+    assert "failed" not in got
+    assert set(floats(db)) == {"S0", "S1", "S2", "S4", "S5"}
 
 
 def test_fewer_than_half_answered_saves_what_it_got_and_fails(db):

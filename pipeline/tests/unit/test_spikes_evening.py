@@ -1,11 +1,17 @@
 import contextlib
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from advisor.daytrade.scan import Listing
+from advisor.models import DailyBar, Market
 from advisor.spikes import evening
-from advisor.spikes.evening import evening_j
+from advisor.spikes.evening import EVENING_BUDGET, evening_floats, evening_j
+from advisor.spikes.floats import FloatPass
+
+J = date(2026, 12, 3)
+EVENING = datetime(2026, 12, 3, 22, 30, tzinfo=UTC)  # Thursday 5:30 PM EST: J is Thu 2026-12-03
 
 
 @pytest.mark.parametrize(("now", "j"), [
@@ -30,3 +36,45 @@ def test_main_prints_one_json_line_and_fails_on_a_failed_summary(monkeypatch, ca
     out = capsys.readouterr().out
     assert len(out.splitlines()) == 1
     assert json.loads(out) == summary
+
+
+def _hot_bars(symbol: str) -> list[DailyBar]:
+    """60 weekdays at $2.00 on 1M shares ending J, the last close up 32% (heat)."""
+    days, day = [], J
+    while len(days) < 60:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= timedelta(days=1)
+    bars = [DailyBar(symbol=symbol, day=d, open=2.0, high=2.04, low=1.96, close=2.0, volume=1_000_000.0,
+                     source="yfinance") for d in reversed(days)]
+    bars[-1] = DailyBar(symbol=symbol, day=J, open=2.0, high=2.7, low=1.96, close=2.64, volume=1_000_000.0,
+                        source="yfinance")
+    return bars
+
+
+class _Conn:
+    def transaction(self):
+        return contextlib.nullcontext()
+
+
+def test_the_defaults_are_the_yahoo_bars_and_a_600_second_float_pass_dated_in_new_york(monkeypatch):
+    fetched, passes, asked = [], [], []
+
+    class Bars:  # stands in for YFinanceBars
+        def fetch(self, symbols, as_of):
+            fetched.append((list(symbols), as_of))
+            return _hot_bars("HOT")
+
+    def float_pass(**kwargs):  # stands in for yahoo_float_pass
+        passes.append(kwargs)
+        return lambda symbols: asked.append(list(symbols)) or FloatPass({}, len(symbols), None)
+
+    monkeypatch.setattr(evening, "YFinanceBars", Bars)
+    monkeypatch.setattr(evening, "yahoo_float_pass", float_pass)
+    monkeypatch.setattr(evening.repo, "daytrade_listings", lambda conn: [Listing("HOT", Market.US)])
+    monkeypatch.setattr(evening.repo, "saved_floats", lambda conn, symbols: {})
+    monkeypatch.setattr(evening.repo, "save_floats", lambda conn, rows: None)
+    got = evening_floats(_Conn(), EVENING)
+    assert fetched == [(["HOT"], EVENING)]
+    assert passes == [{"budget": EVENING_BUDGET}] and EVENING_BUDGET == 600.0  # no `today`: the New York date
+    assert asked == [["HOT"]] and got["heat"] == 1

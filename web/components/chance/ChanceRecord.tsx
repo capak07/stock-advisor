@@ -1,60 +1,124 @@
+import { ChevronRight } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { STUDY_LINE, modelLine, testLine, type ChanceComparison, type ChanceModel, type ChanceTally } from '@/lib/chance'
 import { fmtMoney } from '@/lib/format'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
 const toneOf = (value: number) => (value > 0 ? 'gain' : value < 0 ? 'loss' : '')
 
-function Group({ t, label = `Top ${t.top}`, testId }: { t: ChanceTally; label?: string; testId: string }) {
+/** A value's label in the phone layout (each row a small grid); screen readers hear the column head instead. */
+const K = ({ children }: { children: string }) => (
+  <span className="ch-k" aria-hidden="true">
+    {children}
+  </span>
+)
+
+/** One group's row: how many reached +5% and their likely high, and the US$100-a-pick totals before and after costs. */
+function Row({ t, label, testId }: { t: ChanceTally; label: string; testId: string }) {
   if (t.settled === 0) {
-    return <li data-testid={testId}>{`${label}: no settled picks yet`}</li>
+    return (
+      <tr role="row" data-testid={testId}>
+        <td role="rowheader">{label}</td>
+        <td role="cell" colSpan={4} className="sub">
+          No settled picks yet
+        </td>
+      </tr>
+    )
   }
   return (
-    <li data-testid={testId}>
-      <span className="dt-outcome">{`${label}: ${t.hits} of ${t.settled} reached +5%`}</span>
-      {` · ${t.reachedMid} of ${t.settled} reached the likely high · US$100 a pick: `}
-      <span className={`num ${toneOf(t.dollars)}`}>{usdSigned(t.dollars)}</span>
-      {' before costs, '}
-      <span className={`num ${toneOf(t.dollarsNet)}`}>{usdSigned(t.dollarsNet)}</span>
-      {' after the estimated spread'}
-    </li>
+    <tr role="row" data-testid={testId}>
+      <td role="rowheader">{label}</td>
+      <td role="cell">
+        <K>Reached +5%</K>
+        <span className="num">{t.hits}</span> <span className="ch-of">{`of ${t.settled}`}</span>
+      </td>
+      <td role="cell">
+        <K>Reached likely high</K>
+        <span className="num">{t.reachedMid}</span> <span className="ch-of">{`of ${t.settled}`}</span>
+      </td>
+      <td role="cell">
+        <K>Before costs</K>
+        <span className={`num ${toneOf(t.dollars)}`.trimEnd()}>{usdSigned(t.dollars)}</span>
+      </td>
+      <td role="cell">
+        <K>After the spread</K>
+        <span className={`num ${toneOf(t.dollarsNet)}`.trimEnd()}>{usdSigned(t.dollarsNet)}</span>
+      </td>
+    </tr>
   )
 }
 
 /**
- * The two orders on the same mornings (those ranked by the pre-market move): each top N as listed, then the
- * model's top N. Nothing until such a morning has settled picks.
+ * The record's table: `first` names its first column for screen readers (visually blank). The explicit roles keep
+ * its semantics once the phone layout turns its rows into grids; each row's label is its row header.
+ */
+function Table({ id, first, label, children }: { id: string; first: string; label: string; children: ReactNode }) {
+  return (
+    <table role="table" className="ch-rec" id={id} aria-label={label}>
+      <colgroup>
+        <col className="ch-rec-grp" />
+        <col />
+        <col />
+        <col />
+        <col />
+      </colgroup>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">
+            <span className="sr-only">{first}</span>
+          </th>
+          <th role="columnheader">Reached +5%</th>
+          <th role="columnheader">Reached likely high</th>
+          <th role="columnheader">Before costs</th>
+          <th role="columnheader">After the spread</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">{children}</tbody>
+    </table>
+  )
+}
+
+/**
+ * The two orders on the same mornings (those ranked by the pre-market move), folded and closed: each top N as
+ * listed, then the model's top N. Until such a morning has settled picks, one line says so.
  */
 function Comparison({ comparisons }: { comparisons: ChanceComparison[] }) {
   if (comparisons.length === 0) return null
   const mornings = comparisons[0].mornings
   if (mornings === 0) {
     return (
-      <p className="sub" style={{ margin: '12px 0 0' }} data-testid="chance-compare-mornings">
+      <p className="sub ch-fine" data-testid="chance-compare-mornings">
         No settled morning ranked by the pre-market move yet.
       </p>
     )
   }
   return (
-    <>
-      <p className="sub" style={{ margin: '12px 0 4px' }} data-testid="chance-compare-mornings">
-        {`On the same ${mornings} morning${mornings === 1 ? '' : 's'} ranked by the pre-market move:`}
-      </p>
-      <ul className="dt-lines" data-testid="chance-compare">
-        {comparisons.flatMap((c) => [
-          <Group key={`listed-${c.listed.top}`} t={c.listed} label={`Top ${c.listed.top} as listed`} testId={`chance-compare-listed-${c.listed.top}`} />,
-          <Group key={`model-${c.model.top}`} t={c.model} label={`Model's top ${c.model.top}`} testId={`chance-compare-model-${c.model.top}`} />,
-        ])}
-      </ul>
-    </>
+    <details className="ch-fold ch-compare">
+      <summary>
+        <ChevronRight className="chev" aria-hidden />
+        <span data-testid="chance-compare-mornings">
+          {"Against the model's own order "}
+          <span className="sub">{`· the same ${mornings} morning${mornings === 1 ? '' : 's'} ranked by the pre-market move`}</span>
+        </span>
+      </summary>
+      <div className="ch-fold-body">
+        <Table id="chance-compare-table" first="Order" label="The pre-market order against the model's order">
+          {comparisons.flatMap((c) => [
+            <Row key={`listed-${c.listed.top}`} t={c.listed} label={`Top ${c.listed.top} as listed`} testId={`chance-compare-listed-${c.listed.top}`} />,
+            <Row key={`model-${c.model.top}`} t={c.model} label={`Model's top ${c.model.top}`} testId={`chance-compare-model-${c.model.top}`} />,
+          ])}
+        </Table>
+      </div>
+    </details>
   )
 }
 
 /**
  * The record of the settled picks by the rank stored at listing (top 3, 5 and 10, every morning since the first
- * list): how many reached +5% and their likely high, and the US$100-a-pick totals before and after the estimated
- * spread; the day the order changed (`changed`); the comparison of the pre-market order with the model's on the
- * mornings ranked by pre-market; then the newest weekly test's line (the model's order), the fixed study line and
- * the model's age (trained on, data to) when a model exists. Paper: nothing is ordered.
+ * list), as a small table: how many reached +5% and their likely high, and the US$100-a-pick totals before and
+ * after the estimated spread. Under it, folded, the pre-market order against the model's on the same mornings; then
+ * the small print: the day the order changed (`changed`), the newest weekly test's line (the model's order), the
+ * fixed study line and the model's age (trained on, data to) when a model exists. Paper: nothing is ordered.
  */
 export function ChanceRecord({
   records,
@@ -70,34 +134,36 @@ export function ChanceRecord({
   const line = model ? testLine(model) : ''
   return (
     <section className="card card-pad enter" aria-labelledby="chance-record-h">
-      <div className="section-head" style={{ marginBottom: 4 }}>
+      <div className="section-head ch-head">
         <h2 id="chance-record-h">Record</h2>
-        <span className="label">settled picks</span>
+        <span className="label">settled picks · US$100 each</span>
       </div>
-      <ul className="dt-lines">
+      <Table id="chance-record-table" first="Group" label="Record of the settled picks">
         {records.map((t) => (
-          <Group key={t.top} t={t} testId={`chance-record-${t.top}`} />
+          <Row key={t.top} t={t} label={`Top ${t.top}`} testId={`chance-record-${t.top}`} />
         ))}
-      </ul>
-      {changed && (
-        <p className="sub" style={{ margin: '8px 0 0' }} data-testid="chance-order-changed">
-          {changed}
-        </p>
-      )}
+      </Table>
       <Comparison comparisons={comparisons} />
-      {line && (
-        <p className="sub" style={{ margin: '12px 0 0' }} data-testid="chance-test-line">
-          {line}
+      <div className="ch-small">
+        {changed && (
+          <p className="sub ch-fine" data-testid="chance-order-changed">
+            {changed}
+          </p>
+        )}
+        {line && (
+          <p className="sub ch-fine" data-testid="chance-test-line">
+            {line}
+          </p>
+        )}
+        <p className="sub ch-fine" data-testid="chance-study-line">
+          {STUDY_LINE}
         </p>
-      )}
-      <p className="sub" style={{ margin: line ? '4px 0 0' : '12px 0 0' }} data-testid="chance-study-line">
-        {STUDY_LINE}
-      </p>
-      {model && (
-        <p className="sub" style={{ margin: '4px 0 0' }} data-testid="chance-model-line">
-          {modelLine(model)}
-        </p>
-      )}
+        {model && (
+          <p className="sub ch-fine" data-testid="chance-model-line">
+            {modelLine(model)}
+          </p>
+        )}
+      </div>
     </section>
   )
 }

@@ -1,6 +1,6 @@
 import { longDay } from './dates'
-import { nyTime } from './daytrade'
-import { fmtPct } from './format'
+import { etClock, nyTime } from './daytrade'
+import { fmtPct, fmtPrice } from './format'
 import type { PremarketStatus } from './premarket'
 
 export type ChanceStatus = 'open' | 'hit' | 'miss' | 'no_price'
@@ -83,19 +83,16 @@ export const CHANCE_LINE =
 export const STUDY_LINE =
   "Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%)."
 
-export const FALLBACK_LINE = 'Ranked by the model: pre-market prices did not load this morning.'
+export const FALLBACK_LINE = 'Ranked by the model: pre-market prices did not load.'
 
 /** Under a morning with no pre-market reading at all (from before the reading began): its list is the model's order. */
 export const MODEL_ORDER_LINE = "Ranked by the model's chance."
 
 /**
- * Over a morning's list as ranked, when its list by the model's order sits beside it (hasBothOrders). No time: the
- * intro says "about 8:25 ET" and each row gives its reading's time.
+ * Over a morning's list ranked by the pre-market move. No time: the intro says "about 8:25 ET" and each row gives
+ * its reading's time.
  */
-export const PREMARKET_ORDER_TITLE = 'Ranked by the pre-market move'
-
-/** Over a morning's list by the model's order (modelTop), beside the list as ranked. */
-export const MODEL_ORDER_TITLE = "Ranked by the model's chance"
+export const PREMARKET_ORDER_LINE = "Ranked by the pre-market move: the top 10 of the model's 30."
 
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
@@ -145,13 +142,58 @@ export function rankedByPremarket(picks: ChancePick[]): boolean {
 }
 
 /**
- * The line saying a morning's list is in the model's order: FALLBACK_LINE when its pre-market prices did not
- * load (readings, fewer than 80% answered), MODEL_ORDER_LINE when its rows carry no reading at all; null when
- * the list is ranked by the pre-market move.
+ * The line saying how a morning's list was ranked: PREMARKET_ORDER_LINE when by the pre-market move,
+ * FALLBACK_LINE when its pre-market prices did not load (readings, fewer than 80% answered), MODEL_ORDER_LINE when
+ * its rows carry no reading at all (from before the reading began).
  */
-export function modelOrderLine(picks: ChancePick[]): string | null {
-  if (rankedByPremarket(picks)) return null
+export function orderLine(picks: ChancePick[]): string {
+  if (rankedByPremarket(picks)) return PREMARKET_ORDER_LINE
   return picks.some((p) => p.premarketStatus !== null) ? FALLBACK_LINE : MODEL_ORDER_LINE
+}
+
+/** A pick's pre-market column: the value (its move, or why there is none) and the line under it. */
+export interface PremarketCell {
+  value: string
+  /** The move as a fraction, for its colour; null without one. */
+  move: number | null
+  sub: string | null
+}
+
+/**
+ * The pre-market column: a priced move ("+12.3%") over its price and time on New York's clock ("US$1.71 · 8:25
+ * AM", either left out when missing); "No trades" over "before the open"; "Unavailable" over "lookup failed"
+ * when the lookup failed, or over "move not known" when a priced row has no move. Null on rows from before the reading.
+ */
+export function premarketCell(p: ChancePick): PremarketCell | null {
+  switch (p.premarketStatus) {
+    case null:
+      return null
+    case 'no_trades':
+      return { value: 'No trades', move: null, sub: 'before the open' }
+    case 'failed':
+      return { value: 'Unavailable', move: null, sub: 'lookup failed' }
+    case 'priced': {
+      if (p.premarketMove === null) return { value: 'Unavailable', move: null, sub: 'move not known' }
+      const parts = [
+        p.premarketPrice === null ? null : fmtPrice(p.premarketPrice, 'USD'),
+        p.premarketAt === null ? null : etClock(p.premarketAt),
+      ].filter((part): part is string => part !== null)
+      return { value: fmtPct(p.premarketMove * 100), move: p.premarketMove, sub: parts.length ? parts.join(' · ') : null }
+    }
+  }
+}
+
+/** A folded morning's line, in parts so the count can stand out: "Top 3: " "2 of 3" " reached +5%". */
+export interface TopLine {
+  lead: string
+  /** Null with nothing settled: the lead then reads "Top 3: no settled picks". */
+  count: string | null
+  tail: string
+}
+
+export function topLine(t: ChanceTally): TopLine {
+  if (t.settled === 0) return { lead: `Top ${t.top}: no settled picks`, count: null, tail: '' }
+  return { lead: `Top ${t.top}: `, count: `${t.hits} of ${t.settled}`, tail: ' reached +5%' }
 }
 
 /** Picks grouped by morning, each pick once (by `id`): the same pick can come from two sources. */
@@ -193,24 +235,6 @@ export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison 
 /** "Model #4 of 30"; null on rows from before the pre-market reading. */
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`
-
-/**
- * Whether a morning's picks are in two orders: some pick's model rank differs from its rank (the list was ranked
- * by the pre-market move). False on a fallback morning (rank = model rank) and on rows with no model rank (from
- * before the pre-market reading): their list is the model's order already.
- */
-export const hasBothOrders = (picks: ChancePick[]): boolean =>
-  picks.some((p) => p.modelRank !== null && p.modelRank !== p.rank)
-
-/** The model's top N of a morning (model rank 1 to N), in the model's order; picks with no model rank are left out. */
-export function modelTop(picks: ChancePick[], top = 10): ChancePick[] {
-  return picks
-    .filter((p) => p.modelRank !== null && p.modelRank <= top)
-    .sort((a, b) => (a.modelRank ?? 0) - (b.modelRank ?? 0))
-}
-
-/** "Listed #25 of 30": where the list as ranked put a pick, of the morning's `count` picks. */
-export const listedLine = (p: ChancePick, count: number): string => `Listed #${p.rank} of ${count}`
 
 /**
  * The day the order changed (the first morning ranked by the pre-market move; a fallback morning is in the

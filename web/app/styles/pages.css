@@ -420,23 +420,126 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .section-head + .dt-note-block { border-top: 0; }
 .dt-notes { margin-top: 8px; gap: 6px; font-size: 13px; color: var(--muted-foreground); }
 
-/* ---------- +5% Chance: a morning's two orders (2026-12-04 owner request; Ledger classes, no mockup file) ---------- */
-/* The list as ranked and the model's top 10 under one heading: side by side on a wide screen (as .dt-two, in
-   halves), stacked below 1200px (as .dt-cards: narrower, beside the sidebar, two six-column tables are too
-   cramped), each then as the one list. Side by side, a cell's lines wrap (as .dt-record's headers) and the cells
-   sit closer, so neither table scrolls sideways; a line under a value wraps without leaving one word alone. */
-.ch-two { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; margin-top: 6px; }
-@media (min-width: 1200px) {
-  .ch-two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; }
-  .ch-two .data-table th, .ch-two .data-table td { white-space: normal; padding-left: 6px; padding-right: 6px; }
-  .ch-two .data-table th { vertical-align: bottom; }
-  .ch-two .data-table th:first-child, .ch-two .data-table td:first-child { padding-left: 0; }
-  .ch-two .data-table th:last-child, .ch-two .data-table td:last-child { padding-right: 0; }
-  .ch-two .data-table td .sub { text-wrap: pretty; }
-  /* The day's high (the fourth cell) keeps "Likely high" on one line: it breaks only before its percent. */
-  .ch-two .data-table td:nth-child(4) > .num { display: inline-block; min-width: 11ch; }
+/* ---------- +5% Chance: one list (chance_1.html, theme chance_theme_1.css; owner 2026-12-07) ---------- */
+/* Glass, no new colour: gain and loss only on the pre-market move, the previous close's change and the result.
+   Below 768px each pick becomes a stacked block and the record's rows a small grid, so nothing scrolls sideways. */
+.ch-page {
+  --ch-cut-line: 1px dashed var(--border);
+  --ch-row-hover: var(--accent);
+  --ch-fold-min-h: 48px;
 }
-.ch-order { margin: 0 0 6px; }
+.ch-head { margin-bottom: 4px; }
+.ch-order { margin: 0 0 10px; font-size: 12.5px; }
+.ch-table td { vertical-align: top; padding-top: 10px; padding-bottom: 10px; white-space: normal; }
+.ch-table td .num { white-space: nowrap; }
+/* The heads wrap ("Chance of" / "+5%") so the seven columns fit from 768px up; the longhand keeps .num nowrap. */
+.data-table.ch-table th { white-space: normal; vertical-align: bottom; }
+.ch-table td > .sub { margin-top: 3px; text-wrap-style: pretty; }
+.ch-table .ch-none { font-size: 13px; }
+.ch-table .ch-rk { color: var(--muted-foreground); }
+.ch-table .ch-stock { min-width: 120px; }
+.ch-table .ch-move { font-weight: 600; }
+@media (min-width: 768px) { html .ch-page .ch-table tbody tr:not(.ch-cut):hover td { background: var(--ch-row-hover); } }
+.ch-k { display: none; }
+/* The "Top 3" / "Top 5" lines: a dashed hairline with a small label, no fill. */
+.ch-table tbody tr.ch-cut td { padding: 0; border-top: 0; }
+.ch-table tbody tr.ch-cut:hover td, html.dark .ch-table tbody tr.ch-cut:hover td { background: none; }
+.ch-table tr.ch-cut + tr td { border-top: 0; }
+.ch-cut-line { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.ch-cut-line::before { content: ""; width: 18px; border-top: var(--ch-cut-line); }
+.ch-cut-line::after { content: ""; flex: 1; border-top: var(--ch-cut-line); }
+.ch-cut-line span { font: 500 10.5px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted-foreground); }
+.ch-note { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; }
+.ch-note svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+
+/* The record: a small table, read across. */
+.ch-rec { width: 100%; max-width: 860px; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
+.ch-rec .ch-rec-grp { width: 22%; }
+.ch-rec th { text-align: right; vertical-align: bottom; padding: 0 10px 8px; font: 500 11px/1.25 var(--font-mono) !important; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground); }
+.ch-rec td { text-align: right; padding: 10px; border-top: 1px solid var(--border); }
+.ch-rec th:first-child, .ch-rec td:first-child { text-align: left; padding-left: 0; }
+.ch-rec th:last-child, .ch-rec td:last-child { padding-right: 0; }
+.ch-rec td:first-child { font-weight: 600; }
+.ch-rec tbody tr:first-child td { border-top: 0; }
+.ch-rec td[colspan] { text-align: left; }
+.ch-rec .ch-of { color: var(--muted-foreground); }
+.ch-small { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ch-fine { margin: 6px 0 0; line-height: 1.45; }
+.ch-small .ch-fine:first-child { margin-top: 0; }
+
+/* Folds: the comparison and the earlier mornings. The chevron turns (200ms) and the content fades up (220ms),
+   out faster on close (150ms); the height is never animated. Browsers without ::details-content just open. */
+.ch-fold { border-top: 1px solid var(--border); }
+.ch-fold:first-of-type { border-top: 0; }
+.ch-fold > summary {
+  list-style: none; cursor: pointer; min-height: var(--ch-fold-min-h); padding: 8px 4px 8px 0; border-radius: var(--radius-sm);
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center;
+  transition: background-color 150ms ease-out;
+}
+.ch-fold > summary::-webkit-details-marker { display: none; }
+.ch-fold > summary:hover { background: var(--ch-row-hover); }
+.ch-fold > summary .chev { width: 16px; height: 16px; color: var(--muted-foreground); transition: transform 200ms ease-out, color 200ms ease-out; }
+.ch-fold[open] > summary .chev { transform: rotate(90deg); color: var(--ring); }
+.ch-fold-day { font-weight: 600; font-size: 14px; }
+.ch-fold-top { font-size: 13px; color: var(--muted-foreground); white-space: nowrap; }
+.ch-fold-top b { color: var(--foreground); font-weight: 600; }
+.ch-fold-net { font-size: 13px; white-space: nowrap; text-align: right; }
+.ch-fold-lbl { color: var(--muted-foreground); }
+/* Fixed widths line the counts and totals up down the card; the opened table is indented only where it fits. */
+@media (min-width: 768px) { .ch-fold-top { min-width: 12rem; } .ch-fold-net { min-width: 12rem; } }
+.ch-fold-body { padding: 4px 0 14px; }
+@media (min-width: 1200px) { .ch-fold-body { padding-left: 34px; } }
+.ch-compare { margin-top: 6px; }
+.ch-compare > summary { grid-template-columns: 20px minmax(0, 1fr); min-height: 44px; font-size: 13px; }
+.ch-compare .ch-fold-body { padding-left: 0; }
+.ch-fold::details-content {
+  opacity: 0; transform: translateY(6px);
+  transition: opacity 150ms ease-in, transform 150ms ease-in, content-visibility 150ms allow-discrete;
+}
+.ch-fold[open]::details-content { opacity: 1; transform: none; transition-duration: 220ms; transition-timing-function: ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .ch-fold::details-content, .ch-fold[open]::details-content, .ch-fold > summary, .ch-fold > summary .chev, .ch-table td { transition: none !important; }
+}
+
+/* Phone: each pick a stacked block (stock and pre-market, chance and likely high, previous close and result), each
+   value under its label; the record's rows a small grid; the folds' lines on two rows. */
+@media (max-width: 767px) {
+  .ch-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ch-table, .ch-table tbody { display: block; }
+  .ch-table tbody tr {
+    display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; row-gap: 10px;
+    grid-template-areas: "rk stock pre" "rk chance high" "rk prev result";
+    padding: 12px 0; border-top: 1px solid var(--border);
+  }
+  .ch-table tbody tr:first-child { border-top: 0; }
+  .ch-table td { display: block; padding: 0 !important; border: 0 !important; }
+  .ch-table tbody tr:hover td, html.dark .ch-table tbody tr:hover td { background: none; }
+  .ch-table td.ch-rk { grid-area: rk; padding-top: 1px !important; }
+  .ch-table td.ch-stock { grid-area: stock; min-width: 0; }
+  .ch-table td.ch-pre { grid-area: pre; text-align: right; }
+  .ch-table td.ch-chance { grid-area: chance; text-align: left; }
+  .ch-table td.ch-high { grid-area: high; text-align: right; }
+  .ch-table td.ch-prev { grid-area: prev; text-align: left; }
+  .ch-table td.ch-result { grid-area: result; text-align: right; }
+  .ch-table .ch-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ch-k { display: block; margin-bottom: 3px; font: 500 10.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground); }
+  .ch-table tr.ch-cut { display: block; padding: 0; border-top: 0; }
+  .ch-table tr.ch-cut + tr { border-top: 0; }
+
+  .ch-rec thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ch-rec, .ch-rec tbody { display: block; }
+  .ch-rec tbody tr { display: grid; grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr); gap: 6px 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+  .ch-rec tbody tr:first-child { border-top: 0; }
+  .ch-rec td { padding: 0 !important; border: 0 !important; text-align: left !important; }
+  .ch-rec td:first-child { grid-row: 1 / 3; }
+  .ch-rec td[colspan] { grid-column: 2 / 4; }
+
+  .ch-fold > summary { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .ch-fold > summary .ch-fold-top { grid-column: 2; grid-row: 2; }
+  .ch-fold > summary .ch-fold-net { grid-column: 3; grid-row: 1 / 3; }
+  .ch-compare > summary { grid-template-columns: 20px minmax(0, 1fr); }
+  .ch-fold-lbl { display: block; font-size: 11px; }
+}
 
 /* ---------- today_1.html ---------- */
 .today-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }

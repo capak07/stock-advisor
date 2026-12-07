@@ -5,22 +5,20 @@ import {
   FALLBACK_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
-  MODEL_ORDER_TITLE,
-  PREMARKET_ORDER_TITLE,
+  PREMARKET_ORDER_LINE,
   STUDY_LINE,
   chanceNotice,
   comparisonOf,
-  hasBothOrders,
-  listedLine,
   modelLine,
-  modelOrderLine,
   modelRankLine,
-  modelTop,
   orderChangedLine,
+  orderLine,
+  premarketCell,
   rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
   testLine,
+  topLine,
   type ChanceModel,
   type ChancePick,
   type ChanceStatus,
@@ -186,55 +184,6 @@ describe('modelRankLine', () => {
   })
 })
 
-/**
- * A morning of 30 ranked by the pre-market move, the two orders far apart: rank r is the model's (31 - r)th, but
- * the model's #2 is listed #25 (and the model's #6, the reverse's #25, is listed #29).
- */
-const BURIED = '2026-12-03'
-const buried = (): ChancePick[] =>
-  Array.from({ length: 30 }, (_, i) => {
-    const rank = i + 1
-    return at(BURIED, rank, rank === 25 ? 2 : rank === 29 ? 6 : 31 - rank, 'open', null)
-  })
-
-describe('hasBothOrders', () => {
-  it("is true when some pick's model rank differs from its rank", () => {
-    expect(hasBothOrders(buried())).toBe(true)
-    expect(hasBothOrders([at(BURIED, 1, 2, 'open', null), at(BURIED, 2, 1, 'open', null), at(BURIED, 3, 3, 'open', null)])).toBe(true)
-  })
-  it('is false on a fallback morning (rank = model rank), on rows with no model rank and on no rows', () => {
-    expect(hasBothOrders(morning(23))).toBe(false)
-    expect(hasBothOrders(morning(30))).toBe(false) // read, but both orders the same
-    expect(hasBothOrders([pick(1, 'hit', 5, 1), pick(2, 'open', null, 1)])).toBe(false)
-    expect(hasBothOrders([])).toBe(false)
-  })
-})
-
-describe('modelTop', () => {
-  it("gives the model's top 10 in the model's order", () => {
-    const top = modelTop(buried())
-    expect(top.map((p) => p.modelRank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-    expect(top.map((p) => p.rank)).toEqual([30, 25, 28, 27, 26, 29, 24, 23, 22, 21])
-  })
-  it('takes another top N and leaves out picks with no model rank', () => {
-    expect(modelTop(buried(), 3).map((p) => p.rank)).toEqual([30, 25, 28])
-    expect(modelTop([pick(1, 'hit', 5, 1), at(BURIED, 2, 1, 'open', null)]).map((p) => p.rank)).toEqual([2])
-    expect(modelTop([pick(1, 'hit', 5, 1), pick(2, 'open', null, 1)])).toEqual([])
-  })
-  it('leaves the picks given in their order', () => {
-    const picks = buried()
-    modelTop(picks)
-    expect(picks.map((p) => p.rank)).toEqual(Array.from({ length: 30 }, (_, i) => i + 1))
-  })
-})
-
-describe('listedLine', () => {
-  it("says where the list put a pick, of the morning's picks", () => {
-    expect(listedLine(at(BURIED, 25, 2, 'open', null), 30)).toBe('Listed #25 of 30')
-    expect(listedLine(at(BURIED, 3, 1, 'open', null), 12)).toBe('Listed #3 of 12')
-  })
-})
-
 describe('orderChangedLine', () => {
   const onDay = (day: string, picks: ChancePick[]) =>
     picks.map((p) => ({ ...p, day, id: Number(day.replaceAll('-', '')) * 100 + p.rank }))
@@ -261,12 +210,56 @@ describe('orderChangedLine', () => {
   })
 })
 
-describe('modelOrderLine', () => {
-  it("says a fallback morning did not load, a morning with no reading is the model's order, and nothing when ranked", () => {
-    expect(modelOrderLine(morning(23))).toBe(FALLBACK_LINE)
-    expect(modelOrderLine([pick(1, 'hit', 5, 1), pick(2, 'open', null, 1)])).toBe(MODEL_ORDER_LINE)
-    expect(modelOrderLine(morning(24))).toBeNull()
-    expect(modelOrderLine(morning(30))).toBeNull()
+describe('orderLine', () => {
+  it("says how a morning was ranked: by the pre-market move, the model's after a failed reading, or the model's with none", () => {
+    expect(orderLine(morning(30))).toBe(PREMARKET_ORDER_LINE)
+    expect(orderLine(morning(24))).toBe(PREMARKET_ORDER_LINE)
+    expect(orderLine(morning(23))).toBe(FALLBACK_LINE)
+    expect(orderLine([pick(1, 'hit', 5, 1), pick(2, 'open', null, 1)])).toBe(MODEL_ORDER_LINE)
+  })
+})
+
+describe('premarketCell', () => {
+  const read = (over: Partial<ChancePick>): ChancePick => ({ ...pick(1, 'open', null, 1), ...over })
+  const priced = (over: Partial<ChancePick> = {}) =>
+    read({ premarketStatus: 'priced', premarketPrice: 1.71, premarketMove: 0.123, premarketAt: '2026-12-01T13:25:00Z', ...over })
+
+  it("gives a priced move, then its price and time on New York's clock", () => {
+    expect(premarketCell(priced())).toEqual({ value: '+12.3%', move: 0.123, sub: 'US$1.71 · 8:25 AM' })
+    expect(premarketCell(priced({ premarketMove: -0.084, premarketPrice: 0.95, premarketAt: '2026-07-01T12:24:00Z' }))).toEqual({
+      value: '−8.4%',
+      move: -0.084,
+      sub: 'US$0.9500 · 8:24 AM',
+    })
+    expect(premarketCell(priced({ premarketMove: 0 }))).toEqual({ value: '0.0%', move: 0, sub: 'US$1.71 · 8:25 AM' })
+  })
+  it('leaves out a missing price or time', () => {
+    expect(premarketCell(priced({ premarketPrice: null }))?.sub).toBe('8:25 AM')
+    expect(premarketCell(priced({ premarketAt: null }))?.sub).toBe('US$1.71')
+    expect(premarketCell(priced({ premarketPrice: null, premarketAt: null }))?.sub).toBeNull()
+  })
+  it('says no trades, or unavailable when the lookup failed or a priced row has no move', () => {
+    expect(premarketCell(read({ premarketStatus: 'no_trades' }))).toEqual({ value: 'No trades', move: null, sub: 'before the open' })
+    expect(premarketCell(read({ premarketStatus: 'failed' }))).toEqual({ value: 'Unavailable', move: null, sub: 'lookup failed' })
+    expect(premarketCell(priced({ premarketMove: null }))).toEqual({ value: 'Unavailable', move: null, sub: 'move not known' })
+  })
+  it('gives nothing for a row from before the reading', () => {
+    expect(premarketCell(pick(1, 'hit', 5, 1))).toBeNull()
+  })
+})
+
+describe('topLine', () => {
+  it("reads a morning's settled top 3, or says none settled", () => {
+    expect(topLine(recordOf([pick(1, 'hit', 5, 2), pick(2, 'miss', -10, 1.5), pick(3, 'hit', 5, 2), pick(4, 'hit', 5, 1)], 3))).toEqual({
+      lead: 'Top 3: ',
+      count: '2 of 3',
+      tail: ' reached +5%',
+    })
+    expect(topLine(recordOf([pick(1, 'open', null, 2), pick(2, 'no_price', null, 2)], 3))).toEqual({
+      lead: 'Top 3: no settled picks',
+      count: null,
+      tail: '',
+    })
   })
 })
 
@@ -361,15 +354,14 @@ describe('copy', () => {
     expect(STUDY_LINE).toBe(
       "Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%).",
     )
-    expect(FALLBACK_LINE).toBe('Ranked by the model: pre-market prices did not load this morning.')
+    expect(FALLBACK_LINE).toBe('Ranked by the model: pre-market prices did not load.')
     expect(MODEL_ORDER_LINE).toBe("Ranked by the model's chance.")
     expect(EMPTY_LINE).toBe('The first list appears the morning after the next training run.')
     expect(LIKELY_HIGH_NOTE).toBe(
       "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not.",
     )
   })
-  it('names the two orders', () => {
-    expect(PREMARKET_ORDER_TITLE).toBe('Ranked by the pre-market move')
-    expect(MODEL_ORDER_TITLE).toBe("Ranked by the model's chance")
+  it('says a morning ranked by the pre-market move is the top 10 of the 30', () => {
+    expect(PREMARKET_ORDER_LINE).toBe("Ranked by the pre-market move: the top 10 of the model's 30.")
   })
 })

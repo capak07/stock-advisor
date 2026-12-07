@@ -1,0 +1,33 @@
+/* +5% Chance, one list (superdesign step 2, 2026-12-07). Not a new theme: the page keeps Glass (theme_2.css), cold and
+ * dark, with no new colour. This file only names the page's few extra parts, as tokens over theme_2's.
+ * Load order in a mockup: theme_2.css, glass_ui.css, this file.
+ *
+ * Colour stays for meaning only: --gain / --loss on the pre-market move, the previous close's change and the result.
+ * Ice (--ring / --brand) marks focus and the open fold's chevron; never a gain or a loss.
+ * Fonts stay Geist (text) and Geist Mono (every number, tabular), the app's own.
+ * Checked in dark: --muted-foreground on the night background is about 8:1; --gain and --loss text about 9:1 and 7:1.
+ */
+:root,
+.dark {
+  /* The top-3 and top-5 lines inside the list: a dashed hairline with a small mono label. No fill, no colour. */
+  --ch-cut-line: 1px dashed var(--border);
+  --ch-cut-label: var(--muted-foreground);
+  --ch-cut-label-size: 10.5px;
+
+  /* Table rhythm: two-line rows (value over its sub line), roomy enough to read at 9:30 without zooming. */
+  --ch-row-pad-y: 10px;
+  --ch-row-pad-x: 10px;
+  --ch-row-hover: var(--accent);
+  --ch-value-size: 14px;       /* the main value in a cell: price, %, chance */
+  --ch-sub-size: 12px;         /* the line under it: name, time, model rank, reached / below */
+  --ch-move-weight: 600;       /* the pre-market move, the column the list is ranked by */
+
+  /* The record table and the folded earlier mornings. */
+  --ch-fold-min-h: 48px;       /* each folded morning is a full-width target, over the 44px minimum */
+  --ch-fold-gap: 2px;
+  --ch-chevron: var(--muted-foreground);
+  --ch-chevron-open: var(--ring);
+
+  /* Phone: each pick is a stacked block; this is the gap between blocks. */
+  --ch-block-gap: 0px;         /* blocks touch; a hairline (--border) separates them, like table rows */
+}

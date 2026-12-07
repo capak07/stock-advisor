@@ -62,14 +62,42 @@ const compare = (top: 3 | 5, mornings: number, listed: Partial<ChanceTally>, mod
   model: tally({ top, ...model }),
 })
 
+/** A table row's cells as read (the phone labels left out), by the row's testid. */
+const cellsOf = (html: string, testId: string): string[] => {
+  const from = html.indexOf(`data-testid="${testId}"`)
+  expect(from).toBeGreaterThan(-1)
+  return html
+    .slice(from, html.indexOf('</tr>', from))
+    .split('<td')
+    .slice(1)
+    .map((cell) =>
+      cell
+        .replace(/^[^>]*>/, '')
+        .replace(/<span class="ch-k"[^>]*>.*?<\/span>/g, '')
+        .replace(/<[^>]+>/g, '')
+        .replaceAll('&#x27;', "'")
+        .trim(),
+    )
+}
+
+/** A table's column heads, in order. */
+const headsOf = (html: string, id: string): string[] => {
+  const from = html.indexOf(`id="${id}"`)
+  const head = html.slice(from, html.indexOf('</thead>', from))
+  return [...head.matchAll(/<th(?:\s[^>]*)?>(.*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''))
+}
+
 describe('ChanceRecord', () => {
-  it('reads each group and the test line', () => {
+  it('reads each group as a row of a table, and the test line', () => {
     const html = renderToStaticMarkup(
       <ChanceRecord comparisons={[]} changed={null} records={[{ top: 3, settled: 3, hits: 2, reachedMid: 1, dollars: 0, dollarsNet: -5.5 }]} model={model} />,
     )
-    expect(html).toContain('Top 3: 2 of 3 reached +5%')
-    expect(html).toContain('1 of 3 reached the likely high')
-    expect(html).toContain('−US$5.50')
+    expect(headsOf(html, 'chance-record-table')).toEqual(['Group', 'Reached +5%', 'Reached likely high', 'Before costs', 'After the spread'])
+    expect(cellsOf(html, 'chance-record-3')).toEqual(['Top 3', '2 of 3', '1 of 3', 'US$0.00', '−US$5.50'])
+    // explicit roles keep it a table once the phone layout turns its rows into grids; each row's label heads it
+    expect(html).toContain('<table role="table" class="ch-rec" id="chance-record-table"')
+    expect(html).toContain('<tr role="row" data-testid="chance-record-3"><td role="rowheader">Top 3</td><td role="cell">')
+    expect(html).toContain('US$100 each')
     expect(html).toContain("The model&#x27;s order, in testing since 2021 on stocks still listed today: the top 3")
     expect(html).toContain('Model trained Nov 29, 2026, on data to Nov 27, 2026.')
   })
@@ -83,10 +111,8 @@ describe('ChanceRecord', () => {
         model={model}
       />,
     )
-    expect(html).toContain('Top 5: 3 of 5 reached +5%')
-    expect(html).toContain('+US$7.25')
-    expect(html).toContain('+US$1.50')
-    expect(html).toContain('Top 10: no settled picks yet')
+    expect(cellsOf(html, 'chance-record-5')).toEqual(['Top 5', '3 of 5', '2 of 5', '+US$7.25', '+US$1.50'])
+    expect(cellsOf(html, 'chance-record-10')).toEqual(['Top 10', 'No settled picks yet'])
   })
 
   it('leaves the test line out without a model or without test numbers', () => {
@@ -134,29 +160,33 @@ describe('ChanceRecord', () => {
     expect(html).toContain(changed.replaceAll("'", '&#x27;'))
   })
 
-  it('compares the top 3 and 5 as listed with the model on the same mornings', () => {
+  it("folds the top 3 and 5 as listed against the model's on the same mornings, closed", () => {
     const comparisons = [
       compare(3, 2, { settled: 6, hits: 4, dollars: 3, dollarsNet: -1.5 }, { settled: 6, hits: 2, dollars: -9, dollarsNet: -14 }),
       compare(5, 2, { settled: 10, hits: 6 }, { settled: 10, hits: 5 }),
     ]
     const html = renderToStaticMarkup(<ChanceRecord comparisons={comparisons} changed={null} records={[tally()]} model={model} />)
-    expect(html).toContain('On the same 2 mornings ranked by the pre-market move')
-    expect(html).toContain('Top 3 as listed: 4 of 6 reached +5%')
-    expect(html).toContain('+US$3.00')
-    expect(html).toContain('Model&#x27;s top 3: 2 of 6 reached +5%')
-    expect(html).toContain('−US$14.00')
-    expect(html).toContain('Top 5 as listed: 6 of 10 reached +5%')
-    expect(html).toContain('Model&#x27;s top 5: 5 of 10 reached +5%')
+    expect(html).toContain('<details class="ch-fold ch-compare">') // closed: no open attribute
+    const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'))
+    expect(summary).toContain('Against the model&#x27;s own order')
+    expect(summary).toContain('the same 2 mornings ranked by the pre-market move')
+    expect(headsOf(html, 'chance-compare-table')).toEqual(['Order', 'Reached +5%', 'Reached likely high', 'Before costs', 'After the spread'])
+    expect(cellsOf(html, 'chance-compare-listed-3')).toEqual(['Top 3 as listed', '4 of 6', '1 of 6', '+US$3.00', '−US$1.50'])
+    expect(cellsOf(html, 'chance-compare-model-3')).toEqual(["Model's top 3", '2 of 6', '1 of 6', '−US$9.00', '−US$14.00'])
+    expect(cellsOf(html, 'chance-compare-listed-5')[0]).toBe('Top 5 as listed')
+    expect(cellsOf(html, 'chance-compare-listed-5')[1]).toBe('6 of 10')
+    expect(cellsOf(html, 'chance-compare-model-5')[1]).toBe('5 of 10')
   })
 
   it('says one morning in the singular, and when no morning ranked by the pre-market move has settled', () => {
     const one = [compare(3, 1, {}, {})]
     expect(renderToStaticMarkup(<ChanceRecord comparisons={one} changed={null} records={[tally()]} model={model} />)).toContain(
-      'On the same 1 morning ranked by the pre-market move',
+      'the same 1 morning ranked by the pre-market move',
     )
     const none = [compare(3, 0, { settled: 0, hits: 0 }, { settled: 0, hits: 0 })]
     const html = renderToStaticMarkup(<ChanceRecord comparisons={none} changed={null} records={[tally()]} model={model} />)
     expect(html).toContain('No settled morning ranked by the pre-market move yet.')
-    expect(html).not.toContain('as listed:')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('as listed')
   })
 })

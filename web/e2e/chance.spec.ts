@@ -5,8 +5,7 @@ import {
   FALLBACK_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
-  MODEL_ORDER_TITLE,
-  PREMARKET_ORDER_TITLE,
+  PREMARKET_ORDER_LINE,
   STUDY_LINE,
   type ChanceStatus,
 } from '../lib/chance'
@@ -15,6 +14,9 @@ import type { PremarketStatus } from '../lib/premarket'
 import { daysAgo, nyAt, resetData, seedPlus5Model, seedPlus5Pick, seedRun, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('chance-list')
+const folds = (page: Page) => page.getByTestId('chance-earlier')
+/** A record row's cell (0 is its label); its text starts with the label the phone layout shows. */
+const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId).locator('td').nth(n)
 
 /**
  * A morning of 30 made-up picks (ZQ1-ZQ30 by rank). Ranked by the pre-market move: rank r is the model's
@@ -67,24 +69,30 @@ test('the menu opens +5% Chance after Runners and the page shows the list and it
   await expect(page.getByText(CHANCE_LINE)).toBeVisible()
   await expect(page.getByTestId('chance-notice')).toHaveCount(0) // the newest list is today's
 
-  // the newest list first, then the record, then the earlier list
-  await expect(lists(page)).toHaveCount(2)
-  const newest = lists(page).first()
+  // the newest list first, then the record, then the earlier morning, folded
+  await expect(lists(page)).toHaveCount(1)
+  const newest = lists(page)
   await expect(newest).toContainText('AKAN')
   await expect(newest).toContainText('71%')
-  await expect(newest).toContainText('Likely high +9.2%')
+  await expect(newest).toContainText('+9.2%')
   await expect(newest).toContainText('Not settled yet')
   await expect(newest).toContainText(LIKELY_HIGH_NOTE)
   await expect(page.getByText(LIKELY_HIGH_NOTE)).toHaveCount(1) // once, under the newest list only
-  const earlier = lists(page).last()
+  const earlier = folds(page)
+  await expect(earlier).toHaveCount(1)
+  await expect(earlier.locator('summary')).toContainText('Top 3: 1 of 1 reached +5%')
+  await expect(earlier.getByTestId('chance-pick')).toBeHidden() // closed
+  await earlier.locator('summary').click()
+  await expect(earlier.getByTestId('chance-pick')).toBeVisible()
   await expect(earlier).toContainText('JAGX')
   await expect(earlier).toContainText('Reached +5%')
   await expect(earlier).toContainText('+US$5.00')
-  await expect(earlier).toContainText('Reached the likely high')
+  await expect(earlier).toContainText('Reached it')
 
   const record = page.getByRole('region', { name: 'Record' })
-  await expect(record.getByTestId('chance-record-3')).toContainText('Top 3: 1 of 1 reached +5%')
-  await expect(record.getByTestId('chance-record-3')).toContainText('1 of 1 reached the likely high')
+  await expect(cell(page, 'chance-record-3', 0)).toHaveText('Top 3')
+  await expect(cell(page, 'chance-record-3', 1)).toContainText('1 of 1') // reached +5%
+  await expect(cell(page, 'chance-record-3', 2)).toContainText('1 of 1') // reached the likely high
   await expect(record.getByTestId('chance-test-line')).toHaveText(
     "The model's order, in testing since 2021 on stocks still listed today: the top 3 reached +5% on 62% of picks; average after costs −0.4% a pick",
   )
@@ -114,61 +122,74 @@ test('with no model and no lists the page shows the empty state', async ({ page 
   await expect(page.getByText(EMPTY_LINE)).toBeVisible()
   await expect(page.getByText(CHANCE_LINE)).toHaveCount(0)
   await expect(lists(page)).toHaveCount(0)
+  await expect(folds(page)).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Record' })).toHaveCount(0)
 })
 
-test('a morning ranked by the pre-market move shows its top 10 in rank order with both lines', async ({ page }) => {
+test('a morning ranked by the pre-market move shows its top 10 in rank order with its move and model rank', async ({ page }) => {
   await seedPlus5Model()
   await seedMorning(today())
   await page.goto('/chance')
-  const newest = lists(page).first()
+  const newest = lists(page)
   const rows = newest.getByTestId('chance-pick')
   await expect(rows).toHaveCount(10)
   expect(await rows.locator('a.sym').allTextContents()).toEqual(Array.from({ length: 10 }, (_, i) => `ZQ${i + 1}`))
-  await expect(rows.nth(0).getByTestId('chance-premarket')).toHaveText('Pre-market +12.3% at 8:25 AM')
+  await expect(rows.nth(0).getByTestId('chance-premarket')).toContainText('+12.3%')
+  await expect(rows.nth(0).getByTestId('chance-premarket')).toContainText('US$1.50 · 8:25 AM')
   await expect(rows.nth(0).getByTestId('chance-model-rank')).toHaveText('Model #30 of 30')
-  await expect(rows.nth(1).getByTestId('chance-premarket')).toHaveText('No pre-market trades')
+  await expect(rows.nth(1).getByTestId('chance-premarket')).toContainText('No trades')
   await expect(rows.nth(1).getByTestId('chance-model-rank')).toHaveText('Model #29 of 30')
   await expect(rows.nth(9).getByTestId('chance-model-rank')).toHaveText('Model #21 of 30')
-  await expect(newest.getByTestId('chance-order-line')).toHaveCount(0)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText(PREMARKET_ORDER_LINE)
+  await expect(newest.locator('tr.ch-cut')).toHaveText(['Top 3', 'Top 5'])
 })
 
-test("a morning ranked by the pre-market move shows the model's top 10 beside its list", async ({ page }) => {
+test('one list a morning, stacked into blocks on a phone, with nothing scrolling sideways', async ({ page }) => {
   await seedPlus5Model()
-  // the model's #2 is ZQ25, listed #25: out of the top 10 as listed (the model's #6 is ZQ29)
+  // the model's #2 is ZQ25, listed #25: only the top 10 as listed shows, and no list of the model's beside it
   await seedMorning(today(), { modelOf: (rank) => (rank === 25 ? 2 : rank === 29 ? 6 : 31 - rank) })
-  await seedPlus5Pick({ day: daysAgo(1), rank: 1, symbol: 'ZQOLD' }) // before the pre-market reading: one list
+  await seedMorning(daysAgo(1), { status: (rank) => (rank <= 3 ? 'hit' : 'miss') })
   await page.goto('/chance')
   await expect(page.getByTestId('chance-notice')).toHaveCount(0) // the newest list is today's
 
-  const listed = lists(page).first()
-  const model = page.getByTestId('chance-model-list')
-  await expect(listed).toBeVisible()
-  await expect(model).toHaveCount(1) // today's; the earlier morning has one order
-  await expect(model).toBeVisible()
-  await expect(listed.getByRole('heading', { level: 3 })).toHaveText(PREMARKET_ORDER_TITLE)
-  await expect(model.getByRole('heading', { level: 3 })).toHaveText(MODEL_ORDER_TITLE)
-  await expect(page.getByText('US$100 at the open each')).toHaveCount(2) // one heading for today's pair, one for the earlier list
-
-  await expect(listed.getByTestId('chance-pick')).toHaveCount(10)
-  await expect(listed).not.toContainText('ZQ25')
-  const rows = model.getByTestId('chance-model-pick')
-  await expect(rows).toHaveCount(10)
-  expect(await rows.locator('td:first-child').allTextContents()).toEqual(Array.from({ length: 10 }, (_, i) => String(i + 1)))
-  await expect(rows.nth(1).locator('a.sym')).toHaveText('ZQ25')
-  await expect(rows.nth(1).getByTestId('chance-listed-rank')).toHaveText('Listed #25 of 30')
-  await expect(rows.nth(1).getByTestId('chance-premarket')).toHaveText('Pre-market −11.7% at 8:25 AM')
+  const newest = lists(page)
+  await expect(lists(page)).toHaveCount(1)
+  await expect(page.getByTestId('chance-model-list')).toHaveCount(0)
+  await expect(page.getByText('Listed #')).toHaveCount(0)
+  await expect(newest.getByTestId('chance-pick')).toHaveCount(10)
+  await expect(newest).not.toContainText('ZQ25')
   await expect(page.getByText(LIKELY_HIGH_NOTE)).toHaveCount(1)
 
-  // side by side on a desktop, stacked on a phone
-  const box = async () => ({ listed: (await listed.boundingBox())!, model: (await model.boundingBox())! })
-  const wide = await box()
-  expect(wide.model.x).toBeGreaterThanOrEqual(wide.listed.x + wide.listed.width)
-  expect(Math.abs(wide.model.y - wide.listed.y)).toBeLessThan(1)
+  // the earlier morning is folded to its top 3, and opens to its list
+  const fold = folds(page)
+  await expect(fold.locator('summary')).toContainText('Top 3: 3 of 3 reached +5%')
+  await fold.locator('summary').click()
+  await expect(fold.getByTestId('chance-pick')).toHaveCount(10)
+  await expect(fold.getByTestId('chance-pick').first()).toBeVisible()
+
+  // nothing scrolls sideways, not the page and not a table inside its card (today's and the opened, settled fold's),
+  // at the widths where the layout is tightest: just above the phone layout and where the sidebar appears
+  const overflows = () =>
+    page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+  for (const width of [1440, 1080, 1024, 800, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await overflows()
+    expect(sideways, `at ${width}px`).toHaveLength(3)
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
+  }
+
+  // on a phone each pick is a block: the stock beside its pre-market move, the chance under them, each value labelled
   await page.setViewportSize({ width: 390, height: 844 })
-  const narrow = await box()
-  expect(narrow.model.y).toBeGreaterThanOrEqual(narrow.listed.y + narrow.listed.height)
-  expect(Math.abs(narrow.model.x - narrow.listed.x)).toBeLessThan(1)
+  const first = newest.getByTestId('chance-pick').first()
+  const stock = (await first.locator('td.ch-stock').boundingBox())!
+  const pre = (await first.locator('td.ch-pre').boundingBox())!
+  const chance = (await first.locator('td.ch-chance').boundingBox())!
+  expect(pre.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
+  expect(Math.abs(pre.y - stock.y)).toBeLessThan(2)
+  expect(chance.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+  await expect(first.locator('td.ch-chance .ch-k')).toBeVisible()
 })
 
 test("a morning whose pre-market prices did not load, or that has no reading, says the list is in the model's order", async ({ page }) => {
@@ -176,16 +197,17 @@ test("a morning whose pre-market prices did not load, or that has no reading, sa
   await seedMorning(today(), { fallback: true })
   await seedPlus5Pick({ day: daysAgo(1), rank: 1, symbol: 'ZQOLD' }) // before the pre-market reading
   await page.goto('/chance')
-  const newest = lists(page).first()
+  const newest = lists(page)
   await expect(newest.getByTestId('chance-order-line')).toHaveText(FALLBACK_LINE)
   const rows = newest.getByTestId('chance-pick')
   await expect(rows).toHaveCount(10)
   await expect(rows.nth(0).getByTestId('chance-model-rank')).toHaveText('Model #1 of 30')
-  await expect(rows.nth(3).getByTestId('chance-premarket')).toHaveText('Pre-market price unavailable')
-  const old = lists(page).last()
+  await expect(rows.nth(3).getByTestId('chance-premarket')).toContainText('Unavailable')
+  const old = folds(page)
+  await old.locator('summary').click()
   await expect(old).toContainText('ZQOLD')
   await expect(old.getByTestId('chance-order-line')).toHaveText(MODEL_ORDER_LINE) // no reading at all
-  await expect(old.getByTestId('chance-premarket')).toHaveCount(0)
+  await expect(old.getByTestId('chance-premarket')).toContainText('—')
   await expect(old.getByTestId('chance-model-rank')).toHaveCount(0)
 })
 
@@ -199,13 +221,21 @@ test('the record compares the two orders on the mornings ranked by the pre-marke
   await page.goto('/chance')
 
   const record = page.getByRole('region', { name: 'Record' })
-  await expect(record.getByTestId('chance-record-3')).toContainText('Top 3: 7 of 7 reached +5%')
+  await expect(cell(page, 'chance-record-3', 1)).toContainText('7 of 7')
   await expect(record.getByTestId('chance-order-changed')).toHaveText(
     `The order changed on ${longDay(daysAgo(1))}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`,
   )
-  await expect(record.getByTestId('chance-compare-mornings')).toHaveText('On the same 1 morning ranked by the pre-market move:')
-  await expect(record.getByTestId('chance-compare-listed-3')).toContainText('Top 3 as listed: 3 of 3 reached +5%')
-  await expect(record.getByTestId('chance-compare-model-3')).toContainText("Model's top 3: 0 of 3 reached +5%")
-  await expect(record.getByTestId('chance-compare-listed-5')).toContainText('Top 5 as listed: 3 of 5 reached +5%')
-  await expect(record.getByTestId('chance-compare-model-5')).toContainText("Model's top 5: 0 of 5 reached +5%")
+  const compare = record.locator('details.ch-compare')
+  await expect(record.getByTestId('chance-compare-mornings')).toHaveText(
+    "Against the model's own order · the same 1 morning ranked by the pre-market move",
+  )
+  await expect(compare.locator('table')).toBeHidden() // folded
+  await compare.locator('summary').click()
+  await expect(compare.locator('table')).toBeVisible()
+  await expect(cell(page, 'chance-compare-listed-3', 0)).toHaveText('Top 3 as listed')
+  await expect(cell(page, 'chance-compare-listed-3', 1)).toContainText('3 of 3')
+  await expect(cell(page, 'chance-compare-model-3', 0)).toHaveText("Model's top 3")
+  await expect(cell(page, 'chance-compare-model-3', 1)).toContainText('0 of 3')
+  await expect(cell(page, 'chance-compare-listed-5', 1)).toContainText('3 of 5')
+  await expect(cell(page, 'chance-compare-model-5', 1)).toContainText('0 of 5')
 })

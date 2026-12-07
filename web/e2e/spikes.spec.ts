@@ -4,6 +4,11 @@ import { EMPTY_DAY_LINE, EMPTY_LINE, NOTES, PARTIAL_LINE, RANK_NOTE, RESEARCH_LI
 import { daysAgo, lastWeekday, nyAt, resetData, seedRun, seedSpikeDay, seedSpikeRow, sql, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('spike-list')
+const folds = (page: Page) => page.getByTestId('spike-earlier')
+/** Opens the folded Notes. */
+const openNotes = (page: Page) => page.getByTestId('spike-notes').locator('summary').click()
+/** A record row's values as shown (the phone labels are hidden at this width). */
+const recordCells = (page: Page, id: string) => page.getByTestId('spike-record').getByTestId(id).getByRole('cell').allInnerTexts()
 /** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts): the live prices update every
  * minute only during the list day's session, at the server's time. */
 const pinServerClock = (page: Page, at: Date) =>
@@ -43,27 +48,38 @@ test('the menu opens Spike watch after Model top 10 and the page shows today\'s 
   const rows = newest.getByTestId('spike-row')
   await expect(rows).toHaveCount(2)
   expect(await rows.locator('a.sym').allTextContents()).toEqual(['ZS1', 'ZS2'])
-  await expect(rows.nth(0)).toContainText('List A')
-  await expect(rows.nth(0)).toContainText('Pre-market +30.0%')
-  await expect(rows.nth(0)).toContainText('yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago')
-  await expect(rows.nth(1)).toContainText('Both lists')
-  await expect(newest).toContainText('Float known for 36 of 40 stocks with heat (Yahoo 30, saved 6).')
-  await expect(newest).toContainText(RANK_NOTE)
-  await expect(newest.getByTestId('spike-more')).toHaveCount(0)
+  expect(await rows.locator('td.ch-rk').allTextContents()).toEqual(['1', '2'])
+  await expect(newest.getByText('2 listed', { exact: true })).toBeVisible()
+  // why listed: the list and the split, then the heat; the pre-market move in its own column
+  const why = rows.nth(0).getByTestId('spike-why')
+  await expect(why).toContainText('List A · split 1-for-24, 15 sessions ago')
+  await expect(why).toContainText('Close US$2.00 · yesterday +32.3% · 5 sessions +81.0% · volume 12.4×')
+  await expect(rows.nth(0).getByTestId('spike-premarket')).toContainText('+30.0%')
+  await expect(rows.nth(1).getByTestId('spike-why')).toContainText('Both lists · split 1-for-24, 15 sessions ago · float 0.45M')
+  await expect(rows.nth(1).getByTestId('spike-premarket')).toContainText('No reading')
+  // one quiet line under the list; ZS2 has no pre-market reading, so it was not ranked
+  await expect(newest.getByTestId('spike-foot')).toHaveText(
+    'Float known for 36 of 40 stocks with heat (Yahoo 30, saved 6) · the pre-market lookup failed for 1 of 2 stocks, so it was not ranked.',
+  )
+  await expect(newest.getByTestId('spike-order-note')).toHaveText(RANK_NOTE)
   await expect(newest).not.toContainText(PARTIAL_LINE)
   // live prices fill in on their own (the stub's quote is from before today's list), and a Refresh button asks again
   await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeVisible()
-  await expect(newest.getByTestId('spike-now')).toHaveText(['No trades yet today', 'No trades yet today'])
+  await expect(newest.getByRole('columnheader', { name: 'Price now' })).toBeVisible()
+  await expect(newest.getByTestId('spike-now')).toContainText(['No trades yet today', 'No trades yet today'])
 
   await expect(page.getByTestId('spike-record')).toBeVisible()
   await expect(page.getByText(RESEARCH_LINE)).toBeVisible()
+  // the notes are folded; open, each one shows
+  await expect(page.getByText(NOTES[0])).toBeHidden()
+  await openNotes(page)
   for (const note of NOTES) await expect(page.getByText(note)).toBeVisible()
   // display only: nothing here places an order
   await expect(page.getByRole('button', { name: /buy|order|place/i })).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText(/\bbuy\b|will rise|will spike|recommend/i)
 })
 
-test("the Now column fills on its own with the live price, its change from the open and from J's close, and the day's high", async ({ page }) => {
+test('the Price now column fills on its own with the live price and its change since the open, nothing more', async ({ page }) => {
   // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with a day high of US$1.50 and an open of US$1.40,
   // timed on the latest weekday before today: so the list is that day's, and its quote is from the list's day
   const day = lastWeekday()
@@ -77,9 +93,11 @@ test("the Now column fills on its own with the live price, its change from the o
   const newest = lists(page).first()
   const now = newest.getByTestId('spike-now')
   await expect(now.first()).toContainText('US$1.45')
-  await expect(now.first()).toContainText('open +3.6%')
-  await expect(now.first()).toContainText('close +45.0%')
-  await expect(now.first()).toContainText('high US$1.50')
+  await expect(now.first()).toContainText('+3.6% since open')
+  await expect(now.first().locator('.sub')).toHaveClass(/\bgain\b/)
+  // simple, as on +5% Chance: no change from J's close, no day's high
+  await expect(now.first()).not.toContainText('close')
+  await expect(now.first()).not.toContainText('high')
   // only the 10 shown were asked; Refresh asks again; an earlier day's list does not update itself
   const status = newest.getByTestId('spike-now-status')
   await expect(status).toHaveText(new RegExp(`^Live prices for 10 of 10\\. ${STATUS_TIME}$`))
@@ -94,7 +112,7 @@ test("the Now column fills on its own with the live price, its change from the o
   expect(asks()).toBe(2)
 })
 
-test("during the list day's session the Now column says it updates every minute, and does", async ({ page }) => {
+test("during the list day's session the Price now column says it updates every minute, and does", async ({ page }) => {
   // the list day is the stub's day (the latest weekday before today), and the server's clock is 11:00 AM on it
   const day = lastWeekday()
   await pinServerClock(page, nyAt(day, '11:00'))
@@ -113,7 +131,7 @@ test("during the list day's session the Now column says it updates every minute,
   await expect(status).toHaveText(/ Updates every minute\.$/)
 })
 
-test('opened before the open, the Now column starts updating itself at 9:30 AM', async ({ page }) => {
+test('opened before the open, the Price now column starts updating itself at 9:30 AM', async ({ page }) => {
   // the list day is the stub's day (the latest weekday before today), and the server's clock is 8:00 AM on it
   const day = lastWeekday()
   await pinServerClock(page, nyAt(day, '08:00'))
@@ -133,7 +151,7 @@ test('opened before the open, the Now column starts updating itself at 9:30 AM',
   await expect.poll(asks).toBe(2)
 })
 
-test('before the open the Now column says no trades yet today, and asks only the 10 shown', async ({ page }) => {
+test('before the open the Price now column says no trades yet today, and asks only the 10 shown', async ({ page }) => {
   // today's list at 8:00 AM; the stub's quote is from the latest weekday before today, as Yahoo's chart is until the
   // 9:30 AM open
   await pinServerClock(page, nyAt(today(), '08:00'))
@@ -142,17 +160,18 @@ test('before the open the Now column says no trades yet today, and asks only the
   await page.goto('/spikes')
   const newest = lists(page).first()
   await expect(newest.getByTestId('spike-row')).toHaveCount(10)
-  await expect(newest.getByTestId('spike-more')).toHaveText('2 more stocks matched the rules.')
+  await expect(newest.getByText('10 of 12 listed', { exact: true })).toBeVisible()
+  await expect(newest.getByTestId('spike-foot')).toContainText('2 more stocks matched the rules · ')
   // (on a weekend no update is due, so the line may end at the time)
   await expect(newest.getByTestId('spike-now-status')).toHaveText(
     new RegExp(`^No trades yet today: live prices start at the 9:30 AM open\\. ${STATUS_TIME}(?: Updates every minute from the 9:30 AM open\\.)?$`),
   )
   const now = newest.getByTestId('spike-now')
-  await expect(now).toHaveText(Array<string>(10).fill('No trades yet today'))
+  await expect(now).toContainText(Array<string>(10).fill('No trades yet today'))
   await expect(newest).not.toContainText('US$1.45')
 })
 
-test('the record counts a settled double, and the earlier list shows each result', async ({ page }) => {
+test('the record counts a settled double, and the earlier morning folds to one line and opens to each result', async ({ page }) => {
   await seedSpikeDay()
   await seedSpikeRow({ symbol: 'ZS1' })
   const settledAt = new Date().toISOString()
@@ -174,27 +193,79 @@ test('the record counts a settled double, and the earlier list shows each result
   await seedSpikeRow({ day: daysAgo(1), jDay: daysAgo(2), symbol: 'ZS5', floatValue: 3, status: 'void' })
   await page.goto('/spikes')
 
+  // the record is a small table: names, mornings, doubled, up 50%+, median close, closed up
   const record = page.getByTestId('spike-record')
-  await expect(record.getByTestId('spike-record-a')).toHaveText(
-    'List A: 2 names on 1 morning · 1 doubled the next day (50.0%) · 1 up 50% or more · median next close +28.5% · 1 of 2 closed up',
-  )
+  await expect(record.getByRole('table')).toBeVisible()
+  expect(await recordCells(page, 'spike-record-a')).toEqual(['2', '1', '1 (50.0%)', '1', '+28.5%', '1 of 2'])
+  await expect(record.getByTestId('spike-record-f')).toContainText('No names on 1 morning')
   await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 1.")
   await expect(record.getByTestId('spike-misses')).toHaveText(
     "Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 1.",
   )
   await expect(record).toContainText('top 10 each morning, since the first list')
 
-  await expect(lists(page)).toHaveCount(2)
-  const earlier = lists(page).last()
+  // today's list is the only open one; the earlier morning is folded to one line, and opens to its results
+  await expect(lists(page)).toHaveCount(1)
+  await expect(folds(page)).toHaveCount(1)
+  const earlier = folds(page)
+  await expect(earlier.locator('summary')).toContainText('1 doubled · 1 up 50%+')
+  await expect(earlier.locator('summary')).toContainText('median close +28.5%')
   const rows = earlier.getByTestId('spike-row')
+  await expect(rows.first()).toBeHidden()
+  await earlier.locator('summary').click()
+  await expect(rows.first()).toBeVisible()
   expect(await rows.locator('a.sym').allTextContents()).toEqual(['ZS3', 'ZS4', 'ZS5'])
   await expect(rows.nth(0)).toContainText('Doubled')
   await expect(rows.nth(1)).toContainText('−3.0%')
   await expect(rows.nth(2)).toContainText('Void: split')
   // only today's list has live prices; neither list has pre-market prices, so each says it keeps the usual order
   await expect(earlier.getByTestId('spike-now')).toHaveCount(0)
+  await expect(earlier.getByRole('columnheader', { name: 'Price now' })).toHaveCount(0)
   await expect(earlier.getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
   await expect(page.getByText(UNRANKED_NOTE)).toHaveCount(2)
+})
+
+test('nothing scrolls sideways at any width, and on a phone each stock is a block', async ({ page }) => {
+  // today's list (live) and an earlier, settled morning, opened
+  await seedSpikeDay({ listed: 12 })
+  for (let i = 0; i < 12; i += 1) {
+    await seedSpikeRow({ symbol: `ZW${String(i).padStart(2, '0')}`, onF: i % 3 === 0, floatValue: i + 1, premarketStatus: 'priced', premarketMove: 0.4 - i / 100 })
+  }
+  await seedSpikeDay({ day: daysAgo(1), jDay: daysAgo(2), listed: 2, settledAt: new Date().toISOString(), pricedD: 4900, up50Count: 0, doubled: [] })
+  const settled = { day: daysAgo(1), jDay: daysAgo(2), status: 'settled' as const, dOpen: 2, dLow: 1.9, dDollar: 900_000, doubled: false, up50: false }
+  await seedSpikeRow({ ...settled, symbol: 'ZE1', floatValue: 1, dHigh: 2.2, dClose: 2.1, highChange: 0.1, closeChange: 0.05 })
+  await seedSpikeRow({ ...settled, symbol: 'ZE2', floatValue: 2, dHigh: 2.1, dClose: 1.8, highChange: 0.05, closeChange: -0.1 })
+  await page.goto('/spikes')
+  await folds(page).first().locator('summary').click()
+  await expect(folds(page).first().getByTestId('spike-row').first()).toBeVisible()
+
+  const overflows = () =>
+    page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+  // 1120 and 1200: the live list's container is just over 760px there, the widest point at which its six columns
+  // must still fit side by side
+  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await overflows()
+    expect(sideways, `at ${width}px`).toHaveLength(3)
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
+  }
+
+  // on a phone each stock is a block: the stock beside its pre-market move, Price now and the result under them,
+  // why listed across the bottom; the values are labelled
+  await page.setViewportSize({ width: 390, height: 844 })
+  const first = lists(page).getByTestId('spike-row').first()
+  const stock = (await first.locator('td.ch-stock').boundingBox())!
+  const pre = (await first.locator('td.ch-pre').boundingBox())!
+  const now = (await first.locator('td.ch-now').boundingBox())!
+  const why = (await first.locator('td.sw-why').boundingBox())!
+  expect(pre.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
+  expect(Math.abs(pre.y - stock.y)).toBeLessThan(2)
+  expect(now.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+  expect(why.y).toBeGreaterThanOrEqual(now.y + now.height - 1)
+  expect(why.width).toBeGreaterThan(stock.width + pre.width - 1)
+  await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
 })
 
 test('the record counts only the top 10 each morning showed', async ({ page }) => {
@@ -227,7 +298,7 @@ test('the record counts only the top 10 each morning showed', async ({ page }) =
   await page.goto('/spikes')
 
   const record = page.getByTestId('spike-record')
-  await expect(record.getByTestId('spike-record-a')).toContainText('List A: 10 names on 1 morning · 0 doubled the next day (0.0%)')
+  expect((await recordCells(page, 'spike-record-a')).slice(0, 3)).toEqual(['10', '1', '0 (0.0%)'])
   await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 0.")
   await expect(record.getByTestId('spike-misses')).toHaveText(
     "Across all cheap stocks, 1 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
@@ -237,7 +308,7 @@ test('the record counts only the top 10 each morning showed', async ({ page }) =
   const rows = list.getByTestId('spike-row')
   await expect(rows).toHaveCount(10)
   expect(await rows.locator('a.sym').allTextContents()).not.toContain('ZT10')
-  await expect(list.getByTestId('spike-more')).toHaveText('1 more stock matched the rules.')
+  await expect(list.getByTestId('spike-foot')).toContainText('1 more stock matched the rules · ')
 })
 
 test("when the newest list is not today's the page says why", async ({ page }) => {
@@ -277,6 +348,7 @@ test('before the first list the page says when it comes', async ({ page }) => {
   await expect(page.getByText(SPIKES_LINE)).toHaveCount(0)
   await expect(lists(page)).toHaveCount(0)
   await expect(page.getByTestId('spike-record')).toHaveCount(0)
+  await openNotes(page)
   await expect(page.getByText(NOTES[0])).toBeVisible()
 })
 
@@ -288,6 +360,7 @@ test('when the tables cannot be read the page shows the error instead of crashin
     await expect(page.getByRole('heading', { name: 'Spike watch', level: 1 })).toBeVisible()
     await expect(page.getByTestId('spike-error')).toHaveText(/^Spike watch could not load: permission denied for table spike_days/)
     await expect(lists(page)).toHaveCount(0)
+    await openNotes(page)
     await expect(page.getByText(NOTES[0])).toBeVisible()
   } finally {
     await sql`grant select on spike_days to authenticated`

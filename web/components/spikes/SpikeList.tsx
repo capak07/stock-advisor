@@ -1,36 +1,29 @@
 'use client'
 
-import { RefreshCw } from 'lucide-react'
+import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
-import { shortDay } from '@/lib/dates'
-import { fmtPct, fmtPrice } from '@/lib/format'
-import { premarketLine } from '@/lib/premarket'
+import { K, Premarket, PriceNow, dayTitle, toneOf, type NowPrices } from '@/components/ListCells'
+import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
+import { fmtPct } from '@/lib/format'
 import {
   EMPTY_DAY_LINE,
   PARTIAL_LINE,
   RANK_NOTE,
   TOP,
   UNRANKED_NOTE,
-  coverageLine,
+  footLine,
   hasPremarketMove,
-  listMark,
+  heatLine,
+  listedLabel,
   lookupFailed,
-  moreLine,
+  morningTally,
   rankRows,
-  reasonsLine,
-  unpricedLine,
+  shrankLine,
   type SpikeDay,
   type SpikeRow,
 } from '@/lib/spikes'
-import { nowStatus, tradedSince, type NowQuote } from '@/lib/spikes-now'
+import { nowStatus } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
-import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
-
-const toneOf = (value: number) => (value > 0 ? 'gain' : value < 0 ? 'loss' : '')
-
-/** "Thursday, Dec 3" */
-const dayTitle = (day: string) =>
-  `${new Date(`${day}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', timeZone: 'UTC' })}, ${shortDay(day)}`
 
 /** A row's next-day result: doubled, up 50% or its close against J's close; or why it has none. */
 function Result({ row }: { row: SpikeRow }) {
@@ -42,78 +35,69 @@ function Result({ row }: { row: SpikeRow }) {
     return (
       <>
         <span className="num gain">{row.doubled ? 'Doubled' : 'Up 50%'}</span>
-        <div className={`sub num ${toneOf(row.closeChange)}`}>{`close ${close}`}</div>
+        <div className={`sub num ${toneOf(row.closeChange)}`.trimEnd()}>{`close ${close}`}</div>
       </>
     )
   }
   return (
     <>
-      <span className={`num ${toneOf(row.closeChange)}`}>{close}</span>
+      <span className={`num ${toneOf(row.closeChange)}`.trimEnd()}>{close}</span>
       {row.highChange !== null && <div className="sub num">{`high ${fmtPct(row.highChange * 100)}`}</div>}
     </>
   )
 }
 
 /**
- * The Now cell: the live price, its change from today's open (when Yahoo gave the open) and from J's close, and the
- * day's high so far. Blank until the first prices arrive and for a stock not asked (`asked`: the stocks shown); then
- * "No live price" for a stock Yahoo didn't price, and "No trades yet today" for a quote from before the list's `day`
- * (before the open Yahoo still shows the last session, Ruling R12).
+ * Why listed, two lines (owner 2026-12-07): the list and what shrank the stock's tradable shares (a List A row's split,
+ * a List F row's float, marked "saved" for a saved reading, its dollar value in the tooltip); then the heat, muted.
  */
-export function NowCell({ row, day, quote, asked }: { row: SpikeRow; day: string; quote: NowQuote | undefined; asked: boolean }) {
-  if (!quote || !asked) {
-    return (
-      <td className="r" data-testid="spike-now">
-        {asked ? <span className="sub">No live price</span> : null}
-      </td>
-    )
-  }
-  if (!tradedSince(quote, day)) {
-    return (
-      <td className="r" data-testid="spike-now">
-        <span className="sub">No trades yet today</span>
-      </td>
-    )
-  }
-  const fromOpen = quote.open !== null ? quote.price / quote.open - 1 : null
-  const change = row.jClose !== null && row.jClose > 0 ? quote.price / row.jClose - 1 : null
+function Why({ row }: { row: SpikeRow }) {
+  const line = shrankLine(row)
   return (
-    <td className="r" data-testid="spike-now">
-      <span className="num">{fmtPrice(quote.price, 'USD')}</span>
-      {fromOpen !== null && (
-        <div className={`sub num ${toneOf(fromOpen)}`} title="Since today's 9:30 AM open">{`open ${fmtPct(fromOpen * 100)}`}</div>
-      )}
-      {change !== null && (
-        <div className={`sub num ${toneOf(change)}`} title="Since J's close">{`close ${fmtPct(change * 100)}`}</div>
-      )}
-      {quote.dayHigh !== null && <div className="sub num">{`high ${fmtPrice(quote.dayHigh, 'USD')}`}</div>}
-    </td>
+    <>
+      <div className="sw-why1">
+        <b>{line.list}</b>
+        {line.split && ` · ${line.split}`}
+        {line.float && (
+          <>
+            {' · '}
+            <span title={line.floatValue ? `Float value ${line.floatValue} at yesterday's close` : undefined}>{line.float}</span>
+            {line.saved && <span className="sw-saved"> saved</span>}
+          </>
+        )}
+      </div>
+      <div className="sub">{heatLine(row)}</div>
+    </>
   )
 }
 
-function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Record<string, NowQuote>; asked: Set<string> } | null }) {
-  const premarket = premarketLine(row)
-  const premarketTone = row.premarketStatus === 'priced' && row.premarketMove !== null ? toneOf(row.premarketMove) : ''
+function Row({ row, place, now }: { row: SpikeRow; place: number; now: NowPrices | null }) {
   return (
-    <tr data-testid="spike-row">
-      <td>
+    <tr role="row" data-testid="spike-row">
+      <td role="cell" className="ch-rk num">
+        {place}
+      </td>
+      <td role="rowheader" className="ch-stock">
         <Link className="sym" href={tickerHref(row.symbol, 'stock')}>
           {row.symbol}
         </Link>
-        {row.name && <div className="sub">{row.name}</div>}
+        {row.name && <div className="sub ch-name">{row.name}</div>}
       </td>
-      <td>
-        <span className="pill">{listMark(row)}</span>
+      <td role="cell" className="sw-why" data-testid="spike-why">
+        <Why row={row} />
       </td>
-      <td className="dt-wrap sw-why">
-        {row.jClose !== null && <span className="num">{`Close ${fmtPrice(row.jClose, 'USD')}`}</span>}
-        <div className="sub">{reasonsLine(row)}</div>
+      <td role="cell" className="ch-pre r" data-testid="spike-premarket">
+        <K>Pre-market</K>
+        <Premarket p={row} />
       </td>
-      <td className="r">
-        {premarket ? <span className={`sub num ${premarketTone}`}>{premarket}</span> : <span className="sub">—</span>}
-      </td>
-      {now && <NowCell row={row} day={day} quote={now.quotes[row.symbol]} asked={now.asked.has(row.symbol)} />}
-      <td className="r">
+      {now && (
+        <td role="cell" className="ch-now r" data-testid="spike-now">
+          <K>Price now</K>
+          <PriceNow symbol={row.symbol} now={now} />
+        </td>
+      )}
+      <td role="cell" className="ch-result r">
+        <K>Result</K>
         <Result row={row} />
       </td>
     </tr>
@@ -121,21 +105,100 @@ function Row({ row, day, now }: { row: SpikeRow; day: string; now: { quotes: Rec
 }
 
 /**
- * One morning's list, ranked by the pre-market move (`rankRows`: the biggest move first, then the stocks without one in
- * the old order, both lists first and then the smallest float), its top `TOP` shown: each stock's symbol and name, its
- * list, why it is listed (J's close, the changes, volume, the split and the float), the 8:20 pre-market reading and
- * its next-day result. Under it, how many more matched, the day's float coverage and, on a partial morning, that List
- * F is partial. Then the order note: with `note` (today's list), that the list is ranked, or that with no pre-market
- * prices it keeps the usual order; without, only the latter (Review Focus 1). Last, on a ranked list (today's or
- * earlier), how many stocks the pre-market lookup failed for (`lookupFailed`; stocks with no pre-market trades are not
- * counted), since those were never ranked; a list that kept the usual order has `UNRANKED_NOTE` instead. A morning that
- * listed nothing says so (unless it was partial: then List F could not be checked, and the page says that instead).
- *
- * With `refresh` (the page passes the server action `refreshSpikeNow`, Ruling R3), a Now column and a Refresh button:
- * the live price, its change from today's open and from J's close, and the day's high so far, fetched when the page
- * opens, every minute during the list day's regular session while the tab is in view (from the open when the page
- * opened before it; owner 2026-12-07), and on Refresh, never stored; only the stocks shown are asked, and a quote from before the list's day has no trades yet
- * today. Display only: nothing is ordered.
+ * A morning's table: its shown stocks in rank order, with `now` (today's list) a Price now column before the result.
+ * It shares +5% Chance's list styles (styles/pages.css, `.ch-table`); where it has less room than its columns need,
+ * each row becomes a stacked block (a container query), each value under its label (K). The explicit roles keep the
+ * table's semantics for screen readers once CSS turns its rows into grids.
+ */
+function SpikeTable({ shown, labelledBy, now }: { shown: SpikeRow[]; labelledBy: string; now: NowPrices | null }) {
+  return (
+    <div className="dt-scroll ch-scroll">
+      <table role="table" className={`data-table ch-table sw-table${now ? ' ch-live' : ''}`} aria-labelledby={labelledBy}>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader">#</th>
+            <th role="columnheader">Stock</th>
+            <th role="columnheader">Why listed</th>
+            <th role="columnheader" className="r">
+              Pre-market
+            </th>
+            {now && (
+              <th role="columnheader" className="r">
+                Price now
+              </th>
+            )}
+            <th role="columnheader" className="r">
+              Result
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {shown.map((row, i) => (
+            <Row key={`${row.day}-${row.symbol}`} row={row} place={i + 1} now={now} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/**
+ * A morning's list, worked out once: the top `TOP` by `rankRows`, whether any stock had a pre-market move (else the
+ * list keeps the usual order), the order note (with `note`, today's list, that it is ranked or keeps the usual order;
+ * without, only the latter: Review Focus 1) and, on a ranked list, how many stocks the pre-market lookup failed for
+ * (`lookupFailed`; stocks with no pre-market trades are not counted), since those were never ranked.
+ */
+function morningOf(rows: SpikeRow[], note: boolean) {
+  const shown = rankRows(rows).slice(0, TOP)
+  const ranked = rows.some(hasPremarketMove)
+  return {
+    shown,
+    orderNote: shown.length === 0 ? null : ranked ? (note ? RANK_NOTE : null) : UNRANKED_NOTE,
+    unpriced: ranked ? rows.filter(lookupFailed).length : 0,
+  }
+}
+
+const OrderNote = ({ text }: { text: string | null }) =>
+  text === null ? null : (
+    <p className="sub ch-order" data-testid="spike-order-note">
+      {text}
+    </p>
+  )
+
+/**
+ * Under a list: one quiet line (lib/spikes footLine: how many more matched, the float coverage, the unpriced count);
+ * on a partial morning, that List F is partial, with its amber dot; a morning that listed nothing says so above it
+ * (unless it was partial: then List F could not be checked, and the partial line says that instead).
+ */
+function Foot({ day, rows, shown, unpriced }: { day: SpikeDay; rows: SpikeRow[]; shown: number; unpriced: number }) {
+  return (
+    <>
+      {rows.length === 0 && !day.floatPartial && (
+        <p className="sub sw-empty" data-testid="spike-empty-day">
+          {EMPTY_DAY_LINE}
+        </p>
+      )}
+      <p className="sub sw-foot" data-testid="spike-foot">
+        {footLine(day, rows.length - shown, unpriced, rows.length)}
+      </p>
+      {day.floatPartial && (
+        <p className="sw-partial" data-testid="spike-partial-day">
+          {PARTIAL_LINE}
+        </p>
+      )}
+    </>
+  )
+}
+
+/**
+ * The newest morning's list, a card (owner 2026-12-07: "show clear list and the price now column to be simple like
+ * the 5% chance and model top 10 pages"): its day, how many of the listed it shows, the order note, then each stock's
+ * place, symbol and name, why it is listed (lib/spikes shrankLine over heatLine), the 8:20 pre-market move over its
+ * price and time, and its next-day result; under it the foot line. With `refresh` (the page passes the server action
+ * `refreshSpikeNow`), a Price now column and a Refresh button: each stock's live price and its change since today's
+ * open, asked when the page opens, every minute in the list day's session while the tab is in view (from the open when
+ * the page opened before it) and on Refresh, never stored (components/useLiveNow); only the stocks shown are asked.
+ * Display only: nothing is ordered.
  */
 export function SpikeList({
   day,
@@ -149,92 +212,94 @@ export function SpikeList({
   note?: boolean
 }) {
   const id = `spike-${day.day}-h`
-  const shown = rankRows(rows).slice(0, TOP)
-  const more = rows.length - shown.length
-  const ranked = rows.some(hasPremarketMove)
-  const orderNote = shown.length === 0 ? null : ranked ? (note ? RANK_NOTE : null) : UNRANKED_NOTE
-  const unpriced = ranked ? rows.filter(lookupFailed).length : 0
+  const { shown, orderNote, unpriced } = morningOf(rows, note)
   const { live, result, pending, ask, quotes, asked } = useLiveNow(
     refresh,
     shown.map((r) => r.symbol),
     day.day,
   )
-  const now = live ? { quotes, asked } : null
 
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="spike-list">
-      <div className="section-head" style={{ marginBottom: 4 }}>
+      <div className="section-head ch-head">
         <h2 id={id}>{dayTitle(day.day)}</h2>
-        {live ? (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            aria-label={pending ? 'Refreshing live prices' : 'Refresh live prices'}
-            disabled={pending}
-            onClick={ask}
-          >
-            <RefreshCw className={pending ? 'sw-spin' : undefined} />
-            Refresh
-          </button>
-        ) : (
-          <span className="label">{`${day.listed} listed`}</span>
-        )}
+        <div className="ch-head-r">
+          {rows.length > 0 && <span className="label">{listedLabel(shown.length, rows.length)}</span>}
+          {live && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label={pending ? 'Refreshing live prices' : 'Refresh live prices'}
+              disabled={pending}
+              onClick={ask}
+            >
+              <RefreshCw className={pending ? 'sw-spin' : undefined} />
+              Refresh
+            </button>
+          )}
+        </div>
       </div>
+      <OrderNote text={orderNote} />
       {result && (
-        <p className="sub" style={{ margin: '0 0 8px' }} data-testid="spike-now-status" role="status">
+        <p className="sub ch-now-status" data-testid="spike-now-status" role="status">
           {nowStatus(result)}
         </p>
       )}
-      {shown.length > 0 ? (
-        <div className="dt-scroll">
-          <table className="data-table dt-table" aria-labelledby={id}>
-            <thead>
-              <tr>
-                <th>Stock</th>
-                <th>List</th>
-                <th>Why listed</th>
-                <th className="r">Pre-market</th>
-                {now && <th className="r">Now</th>}
-                <th className="r">Result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => (
-                <Row key={`${row.day}-${row.symbol}`} row={row} day={day.day} now={now} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        !day.floatPartial && (
-          <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-empty-day">
-            {EMPTY_DAY_LINE}
-          </p>
-        )
-      )}
-      {more > 0 && (
-        <p className="sub" style={{ margin: '8px 0 0' }} data-testid="spike-more">
-          {moreLine(more)}
-        </p>
-      )}
-      <p className="sub" style={{ margin: '12px 0 0' }} data-testid="spike-coverage">
-        {coverageLine(day)}
-      </p>
-      {day.floatPartial && (
-        <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-partial-day">
-          {PARTIAL_LINE}
-        </p>
-      )}
-      {orderNote && (
-        <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-order-note">
-          {orderNote}
-        </p>
-      )}
-      {unpriced > 0 && (
-        <p className="sub" style={{ margin: '4px 0 0' }} data-testid="spike-unpriced">
-          {unpricedLine(unpriced, rows.length)}
-        </p>
-      )}
+      {shown.length > 0 && <SpikeTable shown={shown} labelledBy={id} now={live ? { quotes, asked, day: day.day } : null} />}
+      <Foot day={day} rows={rows} shown={shown.length} unpriced={unpriced} />
     </section>
+  )
+}
+
+/**
+ * An earlier morning, folded (closed) to one line (owner 2026-12-07): its day, how many of its settled top 10 doubled
+ * and rose 50% or more, and their median close against J's close (lib/spikes morningTally); or that it is not settled
+ * yet, had nothing settled, or listed no stock (on a partial morning, that List F could not be checked). Open, the order note when it kept the usual order, the same table as
+ * the newest list without Price now, and its foot line. Display only: nothing is ordered.
+ */
+export function SpikeFold({ day, rows }: { day: SpikeDay; rows: SpikeRow[] }) {
+  const id = `spike-${day.day}-h`
+  const { shown, orderNote, unpriced } = morningOf(rows, false)
+  const tally = morningTally(rows)
+  return (
+    <details className="ch-fold" data-testid="spike-earlier">
+      <summary>
+        <ChevronRight className="chev" aria-hidden />
+        <span className="ch-fold-day" id={id}>
+          {dayTitle(day.day)}
+        </span>
+        <span className="ch-fold-top">
+          {rows.length === 0 ? (
+            day.floatPartial ? (
+              'None listed · List F partial'
+            ) : (
+              'No stock matched'
+            )
+          ) : day.settledAt === null ? (
+            'Not settled yet'
+          ) : tally.settled === 0 ? (
+            'Nothing settled'
+          ) : (
+            <>
+              <b>{tally.doubled}</b>
+              {' doubled · '}
+              <b>{tally.up50}</b>
+              {' up 50%+'}
+            </>
+          )}
+        </span>
+        {day.settledAt !== null && tally.medianClose !== null && (
+          <span className="ch-fold-net">
+            <span className="ch-fold-lbl">median close </span>
+            <span className={`num ${toneOf(tally.medianClose)}`.trimEnd()}>{fmtPct(tally.medianClose * 100)}</span>
+          </span>
+        )}
+      </summary>
+      <div className="ch-fold-body">
+        <OrderNote text={orderNote} />
+        {shown.length > 0 && <SpikeTable shown={shown} labelledBy={id} now={null} />}
+        <Foot day={day} rows={rows} shown={shown.length} unpriced={unpriced} />
+      </div>
+    </details>
   )
 }

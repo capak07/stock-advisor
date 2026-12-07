@@ -554,6 +554,35 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-fold-lbl { display: block; font-size: 11px; }
 }
 
+/* ---------- Spike watch: one clear list (spikes_1.html, theme spikes_theme_1.css; owner 2026-12-07) ---------- */
+/* The page shares +5% Chance's list, record and fold styles above (.ch-page on its main); only Why listed, the foot
+   line, the partial-float dot and the stacked layout's areas are its own. Amber only for the partial-float dot. */
+.sw-table .sw-why { min-width: 22ch; max-width: 34ch; }
+.sw-why1 { font-size: 13.5px; line-height: 1.35; text-wrap-style: pretty; }
+.sw-why1 b { font-weight: 500; }
+.sw-saved { font: 11px/1 var(--font-mono); letter-spacing: .02em; color: var(--muted-foreground); }
+.sw-empty { margin: 4px 0 0; }
+.sw-foot { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.5; }
+.sw-partial { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; font-size: 13px; color: var(--foreground); }
+.sw-partial::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--attention); transform: translateY(-1px); }
+.ch-small .sw-partial:first-child { margin-top: 0; }
+/* Notes, folded: the heading is the fold's label, its count on the right. */
+.ch-fold.sw-notes > summary { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.sw-notes > summary h2 { margin: 0; }
+.sw-notes .dt-notes { margin-top: 4px; }
+@media (min-width: 1200px) { .sw-notes .dt-notes { margin-left: 34px; } }
+/* Where the table has too little room, each stock a stacked block: stock and pre-market; price now (today's list)
+   and result; why listed across. */
+@container ch-list (max-width: 759.98px) {
+  .ch-table.sw-table tbody tr { grid-template-areas: "rk stock pre" "rk . result" "rk why why"; }
+  .ch-table.sw-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk now result" "rk why why"; }
+  .ch-table.sw-table td.sw-why { grid-area: why; min-width: 0; max-width: none; }
+}
+/* Phone: the record's six values sit in three rows beside the list's name. */
+@media (max-width: 767px) {
+  .ch-rec.sw-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 4; }
+}
+
 /* ---------- today_1.html ---------- */
 .today-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .today-col { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
@@ -762,7 +791,6 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 /* A 1D chart while its 5-minute prices load: the chart's own height, so nothing jumps. */
 .chart-wait { display: grid; place-items: center; }
 
-/* Spike watch: the reasons cell wraps at a readable width; Refresh's icon turns while the live prices load. */
-.sw-why { min-width: 240px; }
+/* Refresh's icon turns while the live prices load (Spike watch, +5% Chance, Model top 10). */
 .sw-spin { animation: spin 900ms linear infinite; }
 @media (prefers-reduced-motion: reduce) { .sw-spin { animation: none !important; } }

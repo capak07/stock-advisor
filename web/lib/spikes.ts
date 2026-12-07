@@ -5,7 +5,7 @@
  * ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Nothing is ordered or sized.
  */
 
-import { fmtPct } from './format'
+import { fmtPct, fmtPrice } from './format'
 import type { PremarketReading } from './premarket'
 
 export type FloatSource = 'yahoo' | 'saved' | 'none' | 'unknown'
@@ -136,7 +136,7 @@ export const EMPTY_LINE = 'The first list appears before the next US open.'
 
 /** The page's limits, one line each. */
 export const NOTES: readonly string[] = [
-  "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in; each row says where its float came from.",
+  "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked saved in the list.",
   'New listings join after 25 sessions of history.',
   'Prices are daily bars adjusted for splits; results are settled the next morning.',
   "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
@@ -211,12 +211,9 @@ const dayKey = (day: string, symbol: string): string => `${day} ${symbol}`
 /** The keys (`dayKey`) of each morning's top 10 in `rows`. */
 const topKeys = (rows: SpikeRow[]): Set<string> => new Set(topOfEachDay(rows).map((r) => dayKey(r.day, r.symbol)))
 
-/** "The pre-market lookup failed for 20 of 48 stocks, so they were not ranked." (`k` of the list's `n`) */
-export const unpricedLine = (k: number, n: number): string =>
-  `The pre-market lookup failed for ${k} of ${n} stocks, so ${k === 1 ? 'it was' : 'they were'} not ranked.`
-
-/** "1 more stock matched the rules." / "38 more stocks matched the rules." */
-export const moreLine = (n: number): string => `${n} more ${n === 1 ? 'stock' : 'stocks'} matched the rules.`
+/** The list card's label: "10 of 48 listed" when it shows fewer than it listed, else "4 listed". */
+export const listedLabel = (shown: number, listed: number): string =>
+  shown < listed ? `${shown} of ${listed} listed` : `${listed} listed`
 
 /** "Both lists", "List A" or "List F". */
 export const listMark = (row: SpikeRow): string => (both(row) ? 'Both lists' : row.onA ? 'List A' : 'List F')
@@ -237,16 +234,7 @@ const fmtUsdShort = (n: number): string => {
   return `US$${Math.round(n)}`
 }
 
-const SOURCE_NAME: Record<'yahoo' | 'saved', string> = { yahoo: 'Yahoo', saved: 'saved' }
-
-function floatPart(row: SpikeRow): string {
-  if ((row.floatSource === 'yahoo' || row.floatSource === 'saved') && row.floatShares !== null) {
-    const details = [row.floatValue === null ? null : fmtUsdShort(row.floatValue), SOURCE_NAME[row.floatSource]]
-    return `float ${fmtShares(row.floatShares)} (${details.filter((d) => d !== null).join(', ')})`
-  }
-  return row.floatSource === 'none' ? 'no float from Yahoo' : 'float unknown'
-}
-
+/** "split 1-for-24, 15 sessions ago", "split 1-for-25, yesterday", "split 1-for-25"; null for a ratio it cannot read. */
 function splitPart(row: SpikeRow): string | null {
   if (row.splitRatio === null || row.splitRatio <= 0 || row.splitRatio >= 1) return null
   const ratio = `split 1-for-${Math.round(1 / row.splitRatio)}`
@@ -256,25 +244,74 @@ function splitPart(row: SpikeRow): string | null {
   return `${ratio}, ${k} ${k === 1 ? 'session' : 'sessions'} ago`
 }
 
+/** Why a stock is listed, line 1: its list and why its tradable shares shrank. */
+export interface ShrankLine {
+  /** "List A", "List F" or "Both lists". */
+  list: string
+  /** A List A row's reverse split: "split 1-for-24, 15 sessions ago"; null on List F alone or when unreadable. */
+  split: string | null
+  /** A List F row's float: "float 0.52M", "no float from Yahoo" or "float unknown"; null on List A alone. */
+  float: string | null
+  /** The float is a saved reading (Yahoo refused this morning): the list marks it "saved". */
+  saved: boolean
+  /** The float's dollar value at J's close, "US$1.2M", for its tooltip; null without one. */
+  floatValue: string | null
+}
+
 /**
- * Why a stock is listed, in one line: yesterday's change, the 5-session change, volume × the usual, the reverse split
- * (`1-for-N, K sessions ago`) and the float (shares, dollar value and where it came from). A missing part is left out.
- * "yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago · float 0.52M (US$1.2M, Yahoo)"
+ * Line 1 of Why listed (owner 2026-12-07): the list, then what shrank the stock's tradable shares: a List A row's
+ * reverse split, a List F row's float (whether it is a saved reading, and its dollar value), both on both lists.
  */
-export function reasonsLine(row: SpikeRow): string {
+export function shrankLine(row: SpikeRow): ShrankLine {
+  const shares = row.floatSource === 'yahoo' || row.floatSource === 'saved' ? row.floatShares : null
+  const float = !row.onF
+    ? null
+    : shares !== null
+      ? `float ${fmtShares(shares)}`
+      : row.floatSource === 'none'
+        ? 'no float from Yahoo'
+        : 'float unknown'
+  const known = float !== null && shares !== null
+  return {
+    list: listMark(row),
+    split: row.onA ? splitPart(row) : null,
+    float,
+    saved: known && row.floatSource === 'saved',
+    floatValue: known && row.floatValue !== null ? fmtUsdShort(row.floatValue) : null,
+  }
+}
+
+/**
+ * Line 2 of Why listed, the heat: J's close, its change, the 5-session change and volume × the usual; a missing part is
+ * left out. "Close US$2.31 · yesterday +32.3% · 5 sessions +81.0% · volume 12.4×"
+ */
+export function heatLine(row: SpikeRow): string {
   const parts: (string | null)[] = [
+    row.jClose === null ? null : `Close ${fmtPrice(row.jClose, 'USD')}`,
     row.jChange === null ? null : `yesterday ${fmtPct(row.jChange * 100)}`,
     row.run5Change === null ? null : `5 sessions ${fmtPct(row.run5Change * 100)}`,
     row.volumeX === null ? null : `volume ${row.volumeX.toFixed(1)}×`,
-    splitPart(row),
-    floatPart(row),
   ]
   return parts.filter((p) => p !== null).join(' · ')
 }
 
-/** "Float known for 126 of 137 stocks with heat (Yahoo 0, saved 126)." */
-export const coverageLine = (day: SpikeDay): string =>
-  `Float known for ${day.floatYahoo + day.floatSaved} of ${day.heat} stocks with heat (Yahoo ${day.floatYahoo}, saved ${day.floatSaved}).`
+/**
+ * The quiet line under a list: how many more stocks matched past the top 10 (`more`), the morning's float coverage,
+ * and on a ranked list how many of its `total` stocks the pre-market lookup failed for (`unpriced`); zeros left out.
+ * "38 more stocks matched the rules · float known for 126 of 137 stocks with heat (Yahoo 0, saved 126) · the
+ * pre-market lookup failed for 3 of 48 stocks, so they were not ranked."
+ */
+export function footLine(day: SpikeDay, more: number, unpriced: number, total: number): string {
+  const parts = [
+    more > 0 ? `${more} more ${more === 1 ? 'stock' : 'stocks'} matched the rules` : null,
+    `float known for ${day.floatYahoo + day.floatSaved} of ${day.heat} stocks with heat (Yahoo ${day.floatYahoo}, saved ${day.floatSaved})`,
+    unpriced > 0
+      ? `the pre-market lookup failed for ${unpriced} of ${total} stocks, so ${unpriced === 1 ? 'it was' : 'they were'} not ranked`
+      : null,
+  ].filter((p): p is string => p !== null)
+  const line = `${parts.join(' · ')}.`
+  return line.charAt(0).toUpperCase() + line.slice(1)
+}
 
 const settledDays = (days: SpikeDay[]): SpikeDay[] => days.filter((d) => d.settledAt !== null)
 
@@ -306,6 +343,31 @@ export function tallyOf(rows: SpikeRow[], days: SpikeDay[], list: 'A' | 'F' | 'e
     up50: names.filter((r) => r.up50 === true).length,
     medianClose: median(closes),
     closedUp: closes.filter((c) => c > 0).length,
+  }
+}
+
+/** One morning's settled top 10, for its folded line. */
+export interface MorningTally {
+  settled: number
+  doubled: number
+  up50: number
+  /** The median next close against J's close, a fraction; null with nothing settled. */
+  medianClose: number | null
+}
+
+/**
+ * A morning's folded line (owner 2026-12-07): of the top 10 it showed (`rankRows`, any status), the settled ones, how
+ * many doubled, how many rose 50% or more, and their median next close against J's close.
+ */
+export function morningTally(rows: SpikeRow[]): MorningTally {
+  const top = rankRows(rows)
+    .slice(0, TOP)
+    .filter((r) => r.status === 'settled')
+  return {
+    settled: top.length,
+    doubled: top.filter((r) => r.doubled === true).length,
+    up50: top.filter((r) => r.up50 === true).length,
+    medianClose: median(top.map((r) => r.closeChange).filter((c): c is number => c !== null)),
   }
 }
 

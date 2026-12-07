@@ -2,8 +2,8 @@
 
 import { ChevronRight, Info, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
+import { K, Premarket, PriceNow, dayTitle, toneOf, type NowPrices } from '@/components/ListCells'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
-import { shortDay } from '@/lib/dates'
 import {
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
@@ -13,7 +13,6 @@ import {
   modelRankLine,
   modelRecordOf,
   orderLine,
-  premarketCell,
   reachedLikelyHigh,
   recordOf,
   topLine,
@@ -21,15 +20,10 @@ import {
   type ChancePick,
 } from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
-import { nowStatus, tradedSince, type NowQuote } from '@/lib/spikes-now'
+import { nowStatus } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
-const toneOf = (value: number) => (value > 0 ? 'gain' : value < 0 ? 'loss' : '')
-
-/** "Tuesday, Dec 1" */
-const dayTitle = (day: string) =>
-  `${new Date(`${day}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', timeZone: 'UTC' })}, ${shortDay(day)}`
 
 /** The picks a list shows: the top 10 of the day's 30. */
 const SHOWN = 10
@@ -47,20 +41,6 @@ const shownOf = (picks: ChancePick[], order: ChanceOrder) => {
     .filter((r): r is { p: ChancePick; place: number } => r.place !== null && r.place <= SHOWN)
     .sort((a, b) => a.place - b.place)
 }
-
-/** Today's live prices for the Price now column (components/useLiveNow): the quotes, the symbols asked and the list's day. */
-interface Now {
-  quotes: Record<string, NowQuote>
-  asked: Set<string>
-  day: string
-}
-
-/** A value's label in the phone layout (each pick a stacked block); screen readers hear the column head instead. */
-const K = ({ children }: { children: string }) => (
-  <span className="ch-k" aria-hidden="true">
-    {children}
-  </span>
-)
 
 /**
  * The result on US$100 at the open: what a settled pick did, or why it has no result. A pick that reached +5% also
@@ -84,48 +64,7 @@ function Result({ p }: { p: ChancePick }) {
   )
 }
 
-/**
- * The Price now cell: the live price over its change since today's 9:30 AM open (when Yahoo gave the open). Blank until
- * the first prices arrive and for a stock not asked; then "No live price" for a stock Yahoo didn't price, and "No
- * trades yet today" for a quote from before the list's day (before the open Yahoo still shows the last session).
- */
-function PriceNow({ symbol, now }: { symbol: string; now: Now }) {
-  if (!now.asked.has(symbol)) return null
-  const quote = now.quotes[symbol]
-  if (!quote) return <span className="sub">No live price</span>
-  if (!tradedSince(quote, now.day)) return <span className="sub">No trades yet today</span>
-  const fromOpen = quote.open !== null ? quote.price / quote.open - 1 : null
-  return (
-    <>
-      <span className="num">{fmtPrice(quote.price, 'USD')}</span>
-      {fromOpen !== null && (
-        <div className={`sub num ${toneOf(fromOpen)}`.trimEnd()} title="Since today's 9:30 AM open">
-          {`${fmtPct(fromOpen * 100)} since open`}
-        </div>
-      )}
-    </>
-  )
-}
-
-/** The pre-market column: the move (coloured) over its price and time, why there is none, or a dash before the reading. */
-function Premarket({ p }: { p: ChancePick }) {
-  const cell = premarketCell(p)
-  if (cell === null)
-    return (
-      <span className="num sub">
-        <span aria-hidden="true">—</span>
-        <span className="sr-only">No reading</span>
-      </span>
-    )
-  return (
-    <>
-      <span className={cell.move === null ? 'sub ch-none' : `num ch-move ${toneOf(cell.move)}`.trimEnd()}>{cell.value}</span>
-      {cell.sub && <div className={cell.move === null ? 'sub' : 'sub num'}>{cell.sub}</div>}
-    </>
-  )
-}
-
-function Row({ p, place, order, now }: { p: ChancePick; place: number; order: ChanceOrder; now: Now | null }) {
+function Row({ p, place, order, now }: { p: ChancePick; place: number; order: ChanceOrder; now: NowPrices | null }) {
   const mid = reachedLikelyHigh(p)
   // under the chance, where the pick sits in the other order
   const other = order === 'model' ? listedRankLine(p) : modelRankLine(p)
@@ -203,7 +142,7 @@ function PickTable({
   picks: ChancePick[]
   order: ChanceOrder
   labelledBy: string
-  now?: Now | null
+  now?: NowPrices | null
 }) {
   const rows = shownOf(picks, order)
   const last = rows.at(-1)?.place ?? 0

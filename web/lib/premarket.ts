@@ -1,5 +1,5 @@
 import { etClock } from './daytrade'
-import { fmtPct } from './format'
+import { fmtPct, fmtPrice } from './format'
 
 /**
  * A stock's reading before the open, as the pipeline stores it (advisor/premarket): `priced` (a price, its move
@@ -33,6 +33,38 @@ export function premarketLine(p: PremarketReading): string | null {
       if (p.premarketMove === null) return 'Pre-market price unavailable'
       const move = `Pre-market ${fmtPct(p.premarketMove * 100)}`
       return p.premarketAt === null ? move : `${move} at ${etClock(p.premarketAt)}`
+    }
+  }
+}
+
+/** A list's pre-market column (+5% Chance, Model top 10, Spike watch): the value (its move, or why there is none) and the line under it. */
+export interface PremarketCell {
+  value: string
+  /** The move as a fraction, for its colour; null without one. */
+  move: number | null
+  sub: string | null
+}
+
+/**
+ * The pre-market column: a priced move ("+12.3%") over its price and time on New York's clock ("US$1.71 · 8:25
+ * AM", either left out when missing); "No trades" over "before the open"; "Unavailable" over "lookup failed"
+ * when the lookup failed, or over "move not known" when a priced row has no move. Null on rows from before the reading.
+ */
+export function premarketCell(p: PremarketReading & { premarketPrice: number | null }): PremarketCell | null {
+  switch (p.premarketStatus) {
+    case null:
+      return null
+    case 'no_trades':
+      return { value: 'No trades', move: null, sub: 'before the open' }
+    case 'failed':
+      return { value: 'Unavailable', move: null, sub: 'lookup failed' }
+    case 'priced': {
+      if (p.premarketMove === null) return { value: 'Unavailable', move: null, sub: 'move not known' }
+      const parts = [
+        p.premarketPrice === null ? null : fmtPrice(p.premarketPrice, 'USD'),
+        p.premarketAt === null ? null : etClock(p.premarketAt),
+      ].filter((part): part is string => part !== null)
+      return { value: fmtPct(p.premarketMove * 100), move: p.premarketMove, sub: parts.length ? parts.join(' · ') : null }
     }
   }
 }

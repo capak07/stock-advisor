@@ -17,7 +17,6 @@ import {
   modelRankLine,
   orderChangedLine,
   orderLine,
-  premarketCell,
   rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
@@ -28,7 +27,7 @@ import {
   type ChanceStatus,
   type ChanceTest,
 } from './chance'
-import type { PremarketStatus } from './premarket'
+import { premarketCell, type PremarketStatus } from './premarket'
 
 /** A pick opened at 2.00 with a likely high of +8% (2.16); the highs by rank: 2.20, 2.05, 2.12, then 2.30. */
 const HIGHS: Record<number, number> = { 1: 2.2, 2: 2.05, 3: 2.12 }

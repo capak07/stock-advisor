@@ -9,20 +9,21 @@ import {
   SPIKES_LINE,
   TOP,
   UNRANKED_NOTE,
-  coverageLine,
+  footLine,
   hasPremarketMove,
+  heatLine,
   listMark,
+  listedLabel,
   lookupFailed,
   missesLine,
-  moreLine,
+  morningTally,
   orderRows,
   partialMornings,
   rankRows,
-  reasonsLine,
+  shrankLine,
   spikesNotice,
   tallyOf,
   topOfEachDay,
-  unpricedLine,
   up50Line,
   type SpikeDay,
   type SpikeRow,
@@ -110,7 +111,7 @@ describe('copy', () => {
     expect(EMPTY_DAY_LINE).toBe('No stock matched either list this morning.')
     expect(EMPTY_LINE).toBe('The first list appears before the next US open.')
     expect(NOTES).toEqual([
-      "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in; each row says where its float came from.",
+      "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked saved in the list.",
       'New listings join after 25 sessions of history.',
       'Prices are daily bars adjusted for splits; results are settled the next morning.',
       "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
@@ -211,18 +212,12 @@ describe('lookupFailed', () => {
   })
 })
 
-describe('unpricedLine', () => {
-  it('says how many stocks the pre-market lookup failed for', () => {
-    expect(unpricedLine(1, 29)).toBe('The pre-market lookup failed for 1 of 29 stocks, so it was not ranked.')
-    expect(unpricedLine(20, 48)).toBe('The pre-market lookup failed for 20 of 48 stocks, so they were not ranked.')
-  })
-})
-
-describe('moreLine', () => {
-  it('counts the stocks past the top 10', () => {
+describe('listedLabel', () => {
+  it('says how many of the listed stocks are shown', () => {
     expect(TOP).toBe(10)
-    expect(moreLine(1)).toBe('1 more stock matched the rules.')
-    expect(moreLine(38)).toBe('38 more stocks matched the rules.')
+    expect(listedLabel(10, 48)).toBe('10 of 48 listed')
+    expect(listedLabel(4, 4)).toBe('4 listed')
+    expect(listedLabel(1, 1)).toBe('1 listed')
   })
 })
 
@@ -234,52 +229,91 @@ describe('listMark', () => {
   })
 })
 
-describe('reasonsLine', () => {
-  it('reads a GOVX-like row: the change, the split and the float', () => {
-    const line = reasonsLine(
-      row({
-        symbol: 'ZGVX',
-        onA: true,
-        onF: true,
-        jClose: 2.31,
-        jChange: 0.323,
-        run5Change: 0.81,
-        volumeX: 12.4,
-        splitRatio: 1 / 24,
-        sessionsSinceSplit: 15,
-        floatShares: 520_000,
-        floatSource: 'yahoo',
-        floatValue: 1_201_200,
-      }),
+describe('shrankLine', () => {
+  it('gives a List A row its split and no float', () => {
+    const line = shrankLine(row({ splitRatio: 1 / 24, sessionsSinceSplit: 15, floatShares: 520_000, floatSource: 'yahoo', floatValue: 1_201_200 }))
+    expect(line).toEqual({ list: 'List A', split: 'split 1-for-24, 15 sessions ago', float: null, saved: false, floatValue: null })
+  })
+
+  it('gives a List F row its float, its dollar value and no split', () => {
+    const line = shrankLine(
+      row({ onA: false, onF: true, splitRatio: null, sessionsSinceSplit: null, floatShares: 520_000, floatSource: 'yahoo', floatValue: 1_201_200 }),
     )
-    expect(line).toContain('+32.3%')
-    expect(line).toContain('1-for-24, 15 sessions ago')
-    expect(line).toContain('float 0.52M')
-    expect(line).toBe('yesterday +32.3% · 5 sessions +81.0% · volume 12.4× · split 1-for-24, 15 sessions ago · float 0.52M (US$1.2M, Yahoo)')
+    expect(line).toEqual({ list: 'List F', split: null, float: 'float 0.52M', saved: false, floatValue: 'US$1.2M' })
   })
 
-  it('says where a saved float came from, and when there is none', () => {
-    expect(reasonsLine(row({ floatShares: 760_000, floatValue: 95_000, floatSource: 'saved' }))).toContain('float 0.76M (US$95K, saved)')
-    expect(reasonsLine(row({ floatSource: 'none' }))).toContain('no float from Yahoo')
-    expect(reasonsLine(row({ floatSource: 'unknown' }))).toContain('float unknown')
-  })
-
-  it('leaves out what is missing: no 5-session change, no volume, no split', () => {
-    const line = reasonsLine(row({ run5Change: null, volumeX: null, splitRatio: null, sessionsSinceSplit: null, jChange: -0.05 }))
-    expect(line).toBe('yesterday −5.0% · float unknown')
+  it('gives a row on both lists the split and the float, and marks a saved float', () => {
+    const line = shrankLine(
+      row({ onF: true, splitRatio: 0.1, sessionsSinceSplit: 2, floatShares: 760_000, floatSource: 'saved', floatValue: 95_000 }),
+    )
+    expect(line).toEqual({ list: 'Both lists', split: 'split 1-for-10, 2 sessions ago', float: 'float 0.76M', saved: true, floatValue: 'US$95K' })
   })
 
   it('counts one session and a split on yesterday', () => {
-    expect(reasonsLine(row({ splitRatio: 0.04, sessionsSinceSplit: 1 }))).toContain('split 1-for-25, 1 session ago')
-    expect(reasonsLine(row({ splitRatio: 0.04, sessionsSinceSplit: 0 }))).toContain('split 1-for-25, yesterday')
+    expect(shrankLine(row({ splitRatio: 0.04, sessionsSinceSplit: 1 })).split).toBe('split 1-for-25, 1 session ago')
+    expect(shrankLine(row({ splitRatio: 0.04, sessionsSinceSplit: 0 })).split).toBe('split 1-for-25, yesterday')
+    expect(shrankLine(row({ splitRatio: 0.04, sessionsSinceSplit: null })).split).toBe('split 1-for-25')
+  })
+
+  it('leaves out a split it cannot read, and says when a List F float is missing', () => {
+    expect(shrankLine(row({ splitRatio: null })).split).toBeNull()
+    expect(shrankLine(row({ splitRatio: 2 })).split).toBeNull()
+    const none = shrankLine(row({ onA: false, onF: true, floatSource: 'none' }))
+    expect(none).toEqual({ list: 'List F', split: null, float: 'no float from Yahoo', saved: false, floatValue: null })
+    expect(shrankLine(row({ onA: false, onF: true, floatSource: 'unknown' })).float).toBe('float unknown')
+  })
+
+  it('writes a tiny float in thousands', () => {
+    expect(shrankLine(row({ onF: true, floatShares: 8_000, floatSource: 'yahoo', floatValue: 800 })).float).toBe('float 8K')
   })
 })
 
-describe('coverageLine', () => {
-  it('counts the floats known on a morning Yahoo refused (Review Focus 1)', () => {
-    expect(coverageLine(day({ heat: 137, floatYahoo: 0, floatSaved: 126 }))).toBe(
-      'Float known for 126 of 137 stocks with heat (Yahoo 0, saved 126).',
+describe('heatLine', () => {
+  it("reads yesterday's close, its change, the 5-session change and the volume", () => {
+    expect(heatLine(row({ jClose: 2.31, jChange: 0.323, run5Change: 0.81, volumeX: 12.4 }))).toBe(
+      'Close US$2.31 · yesterday +32.3% · 5 sessions +81.0% · volume 12.4×',
     )
+  })
+
+  it('leaves out what is missing', () => {
+    expect(heatLine(row({ jClose: null, run5Change: null, volumeX: null, jChange: -0.05 }))).toBe('yesterday −5.0%')
+  })
+})
+
+describe('footLine', () => {
+  it('reads how many more matched, the float coverage and the unpriced stocks in one line', () => {
+    expect(footLine(day({ heat: 137, floatYahoo: 0, floatSaved: 126 }), 38, 3, 48)).toBe(
+      '38 more stocks matched the rules · float known for 126 of 137 stocks with heat (Yahoo 0, saved 126) · the pre-market lookup failed for 3 of 48 stocks, so they were not ranked.',
+    )
+  })
+
+  it('says 1 more and 1 unpriced in the singular, and leaves out zeros', () => {
+    expect(footLine(day({ heat: 40, floatYahoo: 30, floatSaved: 6 }), 1, 1, 11)).toBe(
+      '1 more stock matched the rules · float known for 36 of 40 stocks with heat (Yahoo 30, saved 6) · the pre-market lookup failed for 1 of 11 stocks, so it was not ranked.',
+    )
+    expect(footLine(day({ heat: 40, floatYahoo: 30, floatSaved: 6 }), 0, 0, 4)).toBe(
+      'Float known for 36 of 40 stocks with heat (Yahoo 30, saved 6).',
+    )
+  })
+})
+
+describe('morningTally', () => {
+  it("counts the settled stocks of the morning's top 10: doubled, up 50% and the median close", () => {
+    const rows = [
+      settled({ symbol: 'ZA', premarketStatus: 'priced', premarketMove: 0.3, doubled: true, up50: true, closeChange: 0.6 }),
+      settled({ symbol: 'ZB', premarketStatus: 'priced', premarketMove: 0.2, up50: true, closeChange: 0.1 }),
+      settled({ symbol: 'ZC', premarketStatus: 'priced', premarketMove: 0.1, closeChange: -0.2 }),
+      row({ symbol: 'ZV', premarketStatus: 'priced', premarketMove: 0.05, status: 'void' }),
+    ]
+    expect(morningTally(rows)).toEqual({ settled: 3, doubled: 1, up50: 2, medianClose: 0.1 })
+  })
+
+  it('counts only the top 10 the morning showed, and nothing settled as no median', () => {
+    const top = Array.from({ length: 10 }, (_, i) =>
+      settled({ symbol: `ZT${i}`, premarketStatus: 'priced', premarketMove: 0.5 - i / 100, closeChange: 0 }))
+    const eleventh = settled({ symbol: 'ZX', doubled: true, up50: true, closeChange: 1 })
+    expect(morningTally([...top, eleventh])).toEqual({ settled: 10, doubled: 0, up50: 0, medianClose: 0 })
+    expect(morningTally([row({ status: 'open' })])).toEqual({ settled: 0, doubled: 0, up50: 0, medianClose: null })
   })
 })
 

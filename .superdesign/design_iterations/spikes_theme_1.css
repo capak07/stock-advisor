@@ -1,0 +1,45 @@
+/* Spike watch, one clear list (superdesign step 2, 2026-12-07). Not a new theme: like +5% Chance and Model top 10, the
+ * page keeps Glass (theme_2.css), cold and dark, with no new colour. It reuses the +5% Chance tokens
+ * (chance_theme_1.css) so the three pages read as one family, and names only the few parts Spike watch adds.
+ * Load order in a mockup: theme_2.css, glass_ui.css, chance_theme_1.css, this file.
+ *
+ * Colour is for meaning only:
+ *   --gain / --loss  the pre-market move, Price now's change since the open, the result, the record's median close.
+ *   --attention      only the partial-float warning (List F partial this morning), as the app's warn banner uses it.
+ *   --ring (ice)     focus and an open fold's chevron; never a gain or a loss.
+ * The list mark (List A / List F / Both lists) is plain text, not a coloured pill: which list is a fact, not a signal.
+ * Fonts stay Geist (text) and Geist Mono (every number, tabular), the app's own.
+ * Checked in dark: --muted-foreground on the night background about 8:1; --gain about 9:1; --loss about 7:1.
+ */
+:root,
+.dark {
+  /* Same rhythm as +5% Chance: two-line rows, the ranked-by column (Pre-market) a little heavier. */
+  --sw-row-pad-y: var(--ch-row-pad-y);
+  --sw-row-pad-x: var(--ch-row-pad-x);
+  --sw-row-hover: var(--ch-row-hover);
+  --sw-value-size: var(--ch-value-size);   /* price, %, the list line */
+  --sw-sub-size: var(--ch-sub-size);       /* name, time, the heat line, "since open" */
+  --sw-move-weight: var(--ch-move-weight); /* the pre-market move: the list is ranked by it */
+
+  /* Why listed: line 1 is the list and why its shares shrank (foreground), line 2 the heat (muted). A long line wraps
+   * rather than widening the table; the column is capped so Price now and Result stay in view at 1024px. */
+  --sw-why-max: 34ch;
+  --sw-list-weight: 500;                   /* "List A" / "List F" / "Both lists" at the start of line 1 */
+  --sw-saved-mark: var(--muted-foreground);/* the small "saved" after a float read from a saved reading */
+
+  /* The quiet footer under the list: "38 more matched the rules · float known for 126 of 137 · …". */
+  --sw-foot-color: var(--muted-foreground);
+  --sw-foot-size: 12px;
+  --sw-foot-rule: 1px solid var(--border); /* a hairline above it, so it reads as about the list, not a row */
+
+  /* The partial-float warning, only on such a morning: a dot and the line, no box. */
+  --sw-partial-dot: var(--attention);
+
+  /* Record table and the folds: the same as +5% Chance (full-width 48px targets, ice chevron when open). */
+  --sw-fold-min-h: var(--ch-fold-min-h);
+  --sw-chevron: var(--ch-chevron);
+  --sw-chevron-open: var(--ch-chevron-open);
+
+  /* Phone: each stock a stacked block, hairline between, as on +5% Chance. */
+  --sw-block-gap: var(--ch-block-gap);
+}

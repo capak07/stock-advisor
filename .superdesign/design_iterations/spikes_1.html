@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spike watch · Advisor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="theme_2.css">
+<link rel="stylesheet" href="glass_ui.css">
+<link rel="stylesheet" href="chance_theme_1.css">
+<link rel="stylesheet" href="spikes_theme_1.css">
+<script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+<!--
+  Spike watch, one clear list (superdesign step 4, 2026-12-07). Layout, theme (spikes_theme_1.css over chance_theme_1.css
+  and theme_2.css) and motion approved by the owner. SAMPLE DATA ONLY: the tickers (ZS...) and every number are made up.
+-->
+<style>
+  .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .mock-pill { color: var(--attention) !important; }
+
+  /* ---------- The list ---------- */
+  .sw-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+  .sw-head-r { display: flex; align-items: center; gap: 12px; }
+  .sw-status { margin: 0 0 4px; font-size: 13px; color: var(--muted-foreground); }
+  .sw-order { margin: 0 0 10px; font-size: 13px; color: var(--muted-foreground); }
+  .sw-scroll { container: sw-list / inline-size; }
+  .sw-table { width: 100%; border-collapse: collapse; }
+  .sw-table th {
+    text-align: left; vertical-align: bottom; padding: 0 var(--sw-row-pad-x) 8px; white-space: nowrap;
+    font: 500 11px/1.2 var(--font-mono) !important; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground) !important;
+  }
+  .sw-table td { vertical-align: top; padding: var(--sw-row-pad-y) var(--sw-row-pad-x); border-top: 1px solid var(--border); transition: background-color 120ms ease-out; }
+  .sw-table th:first-child, .sw-table td:first-child { padding-left: 0; }
+  .sw-table th:last-child, .sw-table td:last-child { padding-right: 0; }
+  .sw-table .r { text-align: right; }
+  .v { font: 500 var(--sw-value-size)/1.25 var(--font-mono) !important; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; white-space: nowrap; }
+  .v.move { font-weight: var(--sw-move-weight) !important; }
+  .v.word { font-family: var(--font-sans) !important; font-size: 13px !important; }
+  .s { display: block; margin-top: 3px; font-size: var(--sw-sub-size); line-height: 1.35; color: var(--muted-foreground); }
+  .s.num { font-size: var(--sw-sub-size) !important; font-variant-numeric: tabular-nums; }
+  .rk { font: 500 13px/1.25 var(--font-mono) !important; color: var(--muted-foreground); }
+  .sw-table .sym { font-size: 14px; }
+  .sw-table a.sym:hover { text-decoration: underline !important; text-underline-offset: 3px; }
+  .k { display: none; }
+
+  /* Why listed: line 1 the list and why its shares shrank, line 2 the heat (muted); wraps, never widens the table */
+  .c-why { min-width: 22ch; max-width: var(--sw-why-max); }
+  .why1 { font-size: 13.5px; line-height: 1.35; text-wrap: pretty; }
+  .why1 b { font-weight: var(--sw-list-weight); }
+  .why1 .saved { font-size: 11px; color: var(--sw-saved-mark); font-family: var(--font-mono); letter-spacing: .02em; }
+  .why2 { text-wrap: pretty; }
+
+  /* The quiet footer and the partial-float warning */
+  .sw-foot { margin: 10px 0 0; padding-top: 10px; border-top: var(--sw-foot-rule); font-size: var(--sw-foot-size); line-height: 1.5; color: var(--sw-foot-color); }
+  .sw-partial { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 0; font-size: 13px; color: var(--foreground); }
+  .sw-partial::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--sw-partial-dot); transform: translateY(-1px); }
+
+  /* Wide: row hover */
+  @container sw-list (min-width: 760px) {
+    .sw-table tbody tr:hover td { background: var(--sw-row-hover); }
+  }
+
+  /* Narrow card: each stock a stacked block */
+  @container sw-list (max-width: 759.98px) {
+    .sw-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .sw-table, .sw-table tbody { display: block; }
+    .sw-table tbody tr {
+      display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; row-gap: 10px;
+      grid-template-areas: "rk stock pre" "rk . result" "rk why why";
+      padding: 12px 0; border-top: 1px solid var(--border);
+    }
+    .sw-table.live tbody tr { grid-template-areas: "rk stock pre" "rk now result" "rk why why"; }
+    .sw-table tbody tr:first-child { border-top: 0; }
+    .sw-table td { display: block; padding: 0 !important; border: 0 !important; }
+    .sw-table td.c-rk { grid-area: rk; }
+    .sw-table td.c-stock { grid-area: stock; min-width: 0; }
+    .sw-table td.c-stock .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sw-table td.c-pre { grid-area: pre; text-align: right; }
+    .sw-table td.c-now { grid-area: now; text-align: left; }
+    .sw-table td.c-result { grid-area: result; text-align: right; }
+    .sw-table td.c-why { grid-area: why; min-width: 0; max-width: none; }
+    .k { display: block; margin-bottom: 3px; font: 500 10.5px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground); }
+    .c-pre .k { display: none; }
+    .c-why .k { display: none; }
+  }
+
+  /* ---------- Record ---------- */
+  .rec-scroll { container: sw-rec / inline-size; }
+  .rec { width: 100%; max-width: 920px; border-collapse: collapse; table-layout: fixed; }
+  .rec col.c-grp { width: 18%; }
+  .rec th { text-align: right; vertical-align: bottom; padding: 0 10px 8px; font: 500 11px/1.25 var(--font-mono) !important; text-transform: uppercase; letter-spacing: .08em; color: var(--muted-foreground) !important; }
+  .rec th:first-child { text-align: left; padding-left: 0; }
+  .rec th:last-child, .rec td:last-child { padding-right: 0; }
+  .rec td { text-align: right; padding: 10px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+  .rec td:first-child { text-align: left; padding-left: 0; font-weight: 600; font-size: 13.5px; }
+  .rec .of { color: var(--muted-foreground); }
+  .rec tbody tr:first-child td { border-top: 0; }
+  .fine { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted-foreground); }
+  .fine-block { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+  @container sw-rec (max-width: 639.98px) {
+    .rec thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .rec, .rec tbody { display: block; }
+    .rec tbody tr { display: grid; grid-template-columns: 76px repeat(3, minmax(0, 1fr)); gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+    .rec tbody tr:first-child { border-top: 0; }
+    .rec td { padding: 0 !important; border: 0 !important; text-align: left !important; }
+    .rec td:first-child { grid-row: 1 / 3; }
+    .rec td .k { display: block; }
+  }
+
+  /* ---------- Folds: earlier mornings, notes ---------- */
+  .fold { border-top: 1px solid var(--border); }
+  .fold:first-of-type { border-top: 0; }
+  .fold > summary {
+    list-style: none; cursor: pointer; min-height: var(--sw-fold-min-h); padding: 8px 4px 8px 0;
+    display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; border-radius: var(--radius-sm);
+    transition: background-color 120ms ease-out;
+  }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary:hover { background: var(--sw-row-hover); }
+  .fold > summary .chev { width: 16px; height: 16px; color: var(--sw-chevron); transition: transform 200ms ease-out, color 200ms ease-out; }
+  .fold[open] > summary .chev { transform: rotate(90deg); color: var(--sw-chevron-open); }
+  .fold-day { font-weight: 600; font-size: 14px; }
+  .fold-top { font-size: 13px; color: var(--muted-foreground); white-space: nowrap; }
+  .fold-top b { color: var(--foreground); font-weight: 600; }
+  .fold-net { font-size: 13px; white-space: nowrap; text-align: right; }
+  .fold-net .lbl { color: var(--muted-foreground); font-family: var(--font-sans); }
+  @media (min-width: 768px) { .fold-top, .fold-net { min-width: 12rem; } }
+  .fold-body { padding: 4px 0 14px; }
+  @media (min-width: 1200px) { .fold-body { padding-left: 34px; } }
+  .notes > summary { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .notes h2 { font-size: 16px; margin: 0; }
+  .notes ul { margin: 0; padding: 4px 0 6px 20px; display: grid; gap: 8px; font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+  @media (min-width: 1200px) { .notes ul { margin-left: 34px; } }
+
+  /* Open: the content fades up (220ms); close: it fades out faster (150ms). Height is never animated. */
+  .fold::details-content {
+    opacity: 0; transform: translateY(6px);
+    transition: opacity 150ms ease-in, transform 150ms ease-in, content-visibility 150ms allow-discrete;
+  }
+  .fold[open]::details-content { opacity: 1; transform: none; transition-duration: 220ms; transition-timing-function: ease-out; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fold::details-content, .fold[open]::details-content, .fold > summary .chev, .fold > summary, .sw-table td { transition: none !important; }
+    .sw-spin { animation: none !important; }
+  }
+  @keyframes sw-spin { to { transform: rotate(360deg); } }
+  .sw-spin { animation: sw-spin 900ms linear infinite; }
+
+  @media (max-width: 767px) {
+    .fold > summary { grid-template-columns: 20px minmax(0, 1fr) auto; }
+    .fold > summary .fold-top { grid-column: 2; grid-row: 2; }
+    .fold > summary .fold-net { grid-column: 3; grid-row: 1 / 3; }
+    .fold-net .lbl { display: block; font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="liquid" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/>
+    <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
+    <feDisplacementMap in="SourceGraphic" in2="soft" scale="38" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+<div class="aurora"></div>
+
+<div class="shell">
+  <aside class="sidebar glass glass-strong glass-liquid">
+    <div class="brand"><span class="brand-mark">◆</span>ADVISOR</div>
+    <nav class="nav">
+      <a class="nav-link" href="today_1.html"><i data-lucide="sun"></i>Today</a>
+      <a class="nav-link" href="portfolio_2.html"><i data-lucide="wallet"></i>Portfolio</a>
+      <a class="nav-link" href="daytrade_1.html"><i data-lucide="chart-candlestick"></i>Day trade</a>
+      <a class="nav-link" href="#"><i data-lucide="trending-up"></i>Runners</a>
+      <a class="nav-link" href="chance_1.html"><i data-lucide="percent"></i>+5% Chance</a>
+      <a class="nav-link" href="#"><i data-lucide="list-ordered"></i>Model top 10</a>
+      <a class="nav-link" href="spikes_1.html" aria-current="page"><i data-lucide="zap"></i>Spike watch</a>
+      <a class="nav-link" href="picks_2.html"><i data-lucide="sparkles"></i>Picks</a>
+      <a class="nav-link" href="watchlist_2.html"><i data-lucide="eye"></i>Watchlist</a>
+      <div class="nav-sep"></div>
+      <a class="nav-link" href="#"><i data-lucide="activity"></i>Sources</a>
+      <a class="nav-link" href="#"><i data-lucide="settings"></i>Settings</a>
+    </nav>
+    <div class="sidebar-foot"><span>Not financial advice.</span></div>
+  </aside>
+
+  <div class="content">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">◆</span></div>
+      <div class="searchbar glass glass-strong glass-liquid">
+        <i data-lucide="search"></i>
+        <input placeholder="Search any stock…" aria-label="Search any stock">
+        <span class="kbd only-lg">/</span>
+      </div>
+      <span class="pill mock-pill"><i data-lucide="flask-conical"></i>Mockup · sample data</span>
+      <button class="icon-btn" data-theme-toggle aria-label="Light or dark"><i data-lucide="moon"></i></button>
+    </header>
+
+    <main class="page">
+      <div class="page-head enter" style="--i:0">
+        <div style="min-width:0">
+          <div class="label">Under $20 · listed before the open</div>
+          <h1 style="margin-top:6px">Spike watch</h1>
+          <p class="sub" style="max-width:78ch">Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.</p>
+        </div>
+      </div>
+
+      <!-- Today's list -->
+      <section class="card card-pad glass enter" style="--i:1" aria-labelledby="today-h" id="today"></section>
+
+      <!-- Record -->
+      <section class="card card-pad glass enter" style="--i:2" aria-labelledby="record-h">
+        <div class="sw-head">
+          <h2 id="record-h">Record</h2>
+          <span class="label">top 10 each morning, since the first list</span>
+        </div>
+        <div class="rec-scroll"><table class="rec" aria-labelledby="record-h" id="record"></table></div>
+        <div class="fine-block">
+          <p class="sw-partial" style="margin-top:0">List F leaves out 1 partial morning (too few floats).</p>
+          <p class="fine">Listed stocks that rose 50% or more the next day: 9; in that morning's top 10: 7.</p>
+          <p class="fine">Across all cheap stocks, 6 doubled on 4 mornings; on a list the night before: 2; in that morning's top 10: 2.</p>
+          <p class="fine">In the research, about 2 to 3 in 100 of all the stocks matching the rules doubled the next day, and the typical one fell about 3%.</p>
+        </div>
+      </section>
+
+      <!-- Earlier mornings -->
+      <section class="card card-pad glass enter" style="--i:3" aria-labelledby="earlier-h">
+        <div class="sw-head">
+          <h2 id="earlier-h">Earlier mornings</h2>
+          <span class="label">top 10 · next close against the listing close</span>
+        </div>
+        <div id="earlier"></div>
+      </section>
+
+      <!-- Notes, folded -->
+      <section class="card card-pad glass enter" style="--i:4" aria-labelledby="notes-h">
+        <details class="fold notes">
+          <summary><i data-lucide="chevron-right" class="chev"></i><h2 id="notes-h">Notes</h2><span class="fold-top">7 notes</span></summary>
+          <ul>
+            <li>Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked <span style="font-family:var(--font-mono);font-size:11px">saved</span> in the list.</li>
+            <li>New listings join after 25 sessions of history.</li>
+            <li>Prices are daily bars adjusted for splits; results are settled the next morning.</li>
+            <li>The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.</li>
+            <li>Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed about 2.5% below its open.</li>
+            <li>The research had no delisted stocks, which flatters it.</li>
+            <li>The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.</li>
+          </ul>
+        </details>
+      </section>
+    </main>
+  </div>
+</div>
+
+<nav class="tabbar glass glass-strong glass-liquid" aria-label="Main">
+  <a class="tab" href="today_1.html"><i data-lucide="sun"></i>Today</a>
+  <a class="tab" href="portfolio_2.html"><i data-lucide="wallet"></i>Portfolio</a>
+  <a class="tab" href="daytrade_1.html"><i data-lucide="chart-candlestick"></i>Day trade</a>
+  <a class="tab" href="#"><i data-lucide="search"></i>Search</a>
+  <a class="tab" href="spikes_1.html" aria-current="page"><i data-lucide="ellipsis"></i>More</a>
+</nav>
+
+<script>
+/* Sample data only: made-up tickers and numbers, from a seeded generator so the page is the same on every load. */
+(function () {
+  let seed = 20261207
+  const rnd = () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  const pick = (a) => a[Math.floor(rnd() * a.length)]
+  const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXY'
+  const KINDS = ['Bio', 'Therapeutics', 'Mining', 'Energy', 'Holdings', 'Robotics', 'Pharma', 'Labs', 'Metals', 'Networks']
+
+  const pct = (x, d = 1) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(d)}%`
+  const usd = (x) => `US$${x.toFixed(x < 1 ? 4 : 2)}`
+  const tone = (x) => (x > 0 ? 'gain' : x < 0 ? 'loss' : '')
+  const shares = (n) => (n < 10000 ? `${Math.round(n / 1000)}K` : `${(n / 1e6).toFixed(2)}M`)
+  const usdShort = (n) => (n >= 1e6 ? `US$${(n / 1e6).toFixed(1)}M` : `US$${Math.round(n / 1000)}K`)
+
+  const DAYS = [
+    { day: 'Monday, Dec 7', settled: false, listed: 48, heat: 137, known: 126, yahoo: 0, failed: 3, partial: false },
+    { day: 'Friday, Dec 4', settled: true, listed: 41, heat: 129, known: 118, yahoo: 112, failed: 0, partial: false },
+    { day: 'Thursday, Dec 3', settled: true, listed: 22, heat: 131, known: 61, yahoo: 61, failed: 2, partial: true },
+    { day: 'Wednesday, Dec 2', settled: true, listed: 37, heat: 120, known: 109, yahoo: 104, failed: 0, partial: false },
+    { day: 'Tuesday, Dec 1', settled: true, listed: 35, heat: 117, known: 106, yahoo: 99, failed: 1, partial: false },
+    { day: 'Monday, Nov 30', settled: true, listed: 30, heat: 102, known: 95, yahoo: 90, failed: 0, partial: false },
+  ]
+
+  function morning(m, di) {
+    const rows = Array.from({ length: 10 }, (_, i) => {
+      const letter = LETTERS[(i * 5 + di * 3) % LETTERS.length]
+      const kind = i % 3 === 0 ? 'both' : rnd() < 0.55 ? 'A' : 'F'
+      const close = 0.25 + rnd() * 6
+      const noTrades = i === 7
+      const failed = i === 9 && m.failed > 0
+      const move = noTrades || failed ? null : Math.max(1, 46 - i * 5 - rnd() * 4)
+      const floatShares = 150000 + rnd() * 820000
+      const saved = m.yahoo === 0 || rnd() < 0.15
+      const r = rnd()
+      const high = r < 0.08 ? 100 + rnd() * 90 : r < 0.18 ? 50 + rnd() * 45 : 2 + rnd() * 40
+      const closeChange = Math.min(high - 2, -35 + rnd() * (high * 0.8 + 30))
+      const open = close * (1 + (move ?? 0) / 100) * (0.9 + rnd() * 0.15)
+      const price = open * (0.82 + rnd() * 0.3)
+      return {
+        rank: i + 1, symbol: `ZS${letter}`, name: `Example ${pick(KINDS)}`,
+        onA: kind !== 'F', onF: kind !== 'A',
+        split: 5 + Math.floor(rnd() * 45), ago: Math.floor(rnd() * 28),
+        floatShares, floatValue: floatShares * close, saved,
+        close, jChange: 8 + rnd() * 70, run5: rnd() < 0.6 ? 30 + rnd() * 160 : null, volX: 2 + rnd() * 30,
+        move, noTrades, failed, preAt: `8:${20 + Math.floor(rnd() * 5)} AM`,
+        price, fromOpen: (price / open - 1) * 100, waiting: i === 8,
+        settled: m.settled, high, closeChange,
+        doubled: closeChange >= 100 || high >= 100, up50: high >= 50,
+        status: !m.settled ? 'open' : i === 6 && di === 2 ? 'void' : 'settled',
+      }
+    })
+    return { ...m, rows }
+  }
+  const mornings = DAYS.map(morning)
+
+  function why(p) {
+    const list = p.onA && p.onF ? 'Both lists' : p.onA ? 'List A' : 'List F'
+    const split = p.onA ? `split 1-for-${p.split}, ${p.ago === 0 ? 'yesterday' : `${p.ago} session${p.ago === 1 ? '' : 's'} ago`}` : null
+    const flt = p.onF
+      ? `<span title="Float value ${usdShort(p.floatValue)} at yesterday's close">float ${shares(p.floatShares)}</span>${p.saved ? ' <span class="saved">saved</span>' : ''}`
+      : null
+    const line1 = [`<b>${list}</b>`, split, flt].filter(Boolean).join(' · ')
+    const heat = [`Close ${usd(p.close)}`, `yesterday ${pct(p.jChange)}`, p.run5 === null ? null : `5 sessions ${pct(p.run5)}`, `volume ${p.volX.toFixed(1)}×`]
+      .filter(Boolean).join(' · ')
+    return `<div class="why1">${line1}</div><span class="s why2">${heat}</span>`
+  }
+
+  function pre(p) {
+    if (p.noTrades) return `<span class="v word muted">No trades</span><span class="s">before the open</span>`
+    if (p.failed) return `<span class="v muted" aria-hidden="true">—</span><span class="sr-only">No reading</span><span class="s">lookup failed</span>`
+    return `<span class="v move ${tone(p.move)}">${pct(p.move)}</span><span class="s num">${usd(p.close * (1 + p.move / 100))} · ${p.preAt}</span>`
+  }
+
+  function now(p) {
+    if (p.waiting) return `<span class="k">Price now</span><span class="v word muted">No trades yet today</span>`
+    return `<span class="k">Price now</span><span class="v">${usd(p.price)}</span><span class="s num ${tone(p.fromOpen)}">${pct(p.fromOpen)} since open</span>`
+  }
+
+  function result(p) {
+    if (p.status === 'open') return `<span class="k">Result</span><span class="v word muted">Not settled yet</span>`
+    if (p.status === 'void') return `<span class="k">Result</span><span class="v word muted">Void: split</span>`
+    if (p.doubled || p.up50) {
+      return `<span class="k">Result</span><span class="v gain">${p.doubled ? 'Doubled' : 'Up 50%'}</span><span class="s num ${tone(p.closeChange)}">close ${pct(p.closeChange)}</span>`
+    }
+    return `<span class="k">Result</span><span class="v ${tone(p.closeChange)}">${pct(p.closeChange)}</span><span class="s num">high ${pct(p.high)}</span>`
+  }
+
+  function table(m, labelledBy, live) {
+    const rows = m.rows.map((p) => `<tr role="row">
+      <td class="c-rk" role="cell"><span class="rk">${p.rank}</span></td>
+      <td class="c-stock" role="rowheader"><a class="sym" href="ticker_2.html">${p.symbol}</a><span class="s">${p.name}</span></td>
+      <td class="c-why" role="cell"><span class="k">Why listed</span>${why(p)}</td>
+      <td class="c-pre r" role="cell">${pre(p)}</td>
+      ${live ? `<td class="c-now r" role="cell">${now(p)}</td>` : ''}
+      <td class="c-result r" role="cell">${result(p)}</td>
+    </tr>`).join('')
+    return `<div class="sw-scroll"><table class="sw-table${live ? ' live' : ''}" role="table" aria-labelledby="${labelledBy}">
+      <thead role="rowgroup"><tr role="row"><th role="columnheader">#</th><th role="columnheader">Stock</th><th role="columnheader">Why listed</th><th class="r" role="columnheader">Pre-market</th>${live ? '<th class="r" role="columnheader">Price now</th>' : ''}<th class="r" role="columnheader">Result</th></tr></thead>
+      <tbody role="rowgroup">${rows}</tbody></table></div>`
+  }
+
+  function foot(m) {
+    const parts = [
+      `${m.listed - 10} more stocks matched the rules`,
+      `float known for ${m.known} of ${m.heat} stocks with heat (Yahoo ${m.yahoo}, saved ${m.known - m.yahoo})`,
+      m.failed ? `the pre-market lookup failed for ${m.failed} of ${m.listed}, so ${m.failed === 1 ? 'it was' : 'they were'} not ranked` : null,
+    ]
+    return `<p class="sw-foot">${parts.filter(Boolean).join(' · ')}.</p>` +
+      (m.partial ? `<p class="sw-partial">Too few floats this morning: List F is partial and left out of its record.</p>` : '')
+  }
+
+  // Today: the live list
+  const today = mornings[0]
+  document.getElementById('today').innerHTML = `
+    <div class="sw-head"><h2 id="today-h">${today.day}</h2>
+      <div class="sw-head-r"><span class="label">10 of ${today.listed} listed</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="refresh" aria-label="Refresh live prices"><i data-lucide="refresh-cw"></i>Refresh</button></div></div>
+    <p class="sw-status" role="status" id="status">Live prices for 9 of 10; 1 not traded yet today. 3:59 PM New York time. Updates every minute.</p>
+    <p class="sw-order">Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.</p>
+    ${table(today, 'today-h', true)}
+    ${foot(today)}`
+
+  // Mockup only: the Refresh button waits and spins for a moment, then the status time moves on
+  document.getElementById('refresh').addEventListener('click', (e) => {
+    const btn = e.currentTarget
+    btn.disabled = true
+    btn.setAttribute('aria-label', 'Refreshing live prices')
+    btn.querySelector('svg')?.classList.add('sw-spin')
+    setTimeout(() => {
+      btn.disabled = false
+      btn.setAttribute('aria-label', 'Refresh live prices')
+      btn.querySelector('svg')?.classList.remove('sw-spin')
+      document.getElementById('status').textContent = 'Live prices for 9 of 10; 1 not traded yet today. 4:00 PM New York time.'
+    }, 900)
+  })
+
+  // Record: the top 10 of every settled morning, by list
+  const settled = mornings.filter((m) => m.settled)
+  const tally = (list) => {
+    const counted = list === 'F' ? settled.filter((m) => !m.partial) : settled
+    const fOk = (m) => !m.partial
+    const rows = counted.flatMap((m) => m.rows.filter((p) => p.status === 'settled' && (list === 'A' ? p.onA : list === 'F' ? p.onF : p.onA || (p.onF && fOk(m)))))
+    const closes = rows.map((p) => p.closeChange).sort((a, b) => a - b)
+    const mid = closes.length ? (closes.length % 2 ? closes[(closes.length - 1) / 2] : (closes[closes.length / 2 - 1] + closes[closes.length / 2]) / 2) : null
+    return {
+      names: rows.length, mornings: counted.length, doubled: rows.filter((p) => p.doubled).length,
+      up50: rows.filter((p) => p.up50).length, median: mid, up: closes.filter((c) => c > 0).length,
+    }
+  }
+  const recRow = (label, t) => `<tr role="row"><td role="rowheader">${label}</td>
+    <td role="cell"><span class="k">Names</span><span class="num">${t.names}</span></td>
+    <td role="cell"><span class="k">Mornings</span><span class="num">${t.mornings}</span></td>
+    <td role="cell"><span class="k">Doubled</span><span class="num">${t.doubled}</span> <span class="of">(${((t.doubled / t.names) * 100).toFixed(1)}%)</span></td>
+    <td role="cell"><span class="k">Up 50%+</span><span class="num">${t.up50}</span></td>
+    <td role="cell"><span class="k">Median close</span><span class="num ${tone(t.median)}">${pct(t.median)}</span></td>
+    <td role="cell"><span class="k">Closed up</span><span class="num">${t.up}</span> <span class="of">of ${t.names}</span></td></tr>`
+  document.getElementById('record').setAttribute('role', 'table')
+  document.getElementById('record').innerHTML = `<colgroup><col class="c-grp"><col><col><col><col><col><col></colgroup>
+    <thead role="rowgroup"><tr role="row"><th role="columnheader"><span class="sr-only">List</span></th><th role="columnheader">Names</th><th role="columnheader">Mornings</th><th role="columnheader">Doubled</th><th role="columnheader">Up 50%+</th><th role="columnheader">Median close</th><th role="columnheader">Closed up</th></tr></thead>
+    <tbody role="rowgroup">${recRow('List A', tally('A'))}${recRow('List F', tally('F'))}${recRow('Either list', tally('either'))}</tbody>`
+
+  // Earlier mornings: folded, one line each; open shows the same list without Price now
+  document.getElementById('earlier').innerHTML = mornings.slice(1).map((m, i) => {
+    const rows = m.rows.filter((p) => p.status === 'settled')
+    const doubled = rows.filter((p) => p.doubled).length
+    const up50 = rows.filter((p) => p.up50).length
+    const closes = rows.map((p) => p.closeChange).sort((a, b) => a - b)
+    const median = closes.length % 2 ? closes[(closes.length - 1) / 2] : (closes[closes.length / 2 - 1] + closes[closes.length / 2]) / 2
+    const id = `m${i}-h`
+    return `<details class="fold">
+      <summary><i data-lucide="chevron-right" class="chev"></i><span class="fold-day" id="${id}">${m.day}</span>
+        <span class="fold-top"><b>${doubled}</b> doubled · <b>${up50}</b> up 50%+</span>
+        <span class="fold-net"><span class="lbl">median close </span><span class="num ${tone(median)}">${pct(median)}</span></span></summary>
+      <div class="fold-body">
+        ${table(m, id, false)}
+        ${foot(m)}
+      </div></details>`
+  }).join('')
+})()
+</script>
+<script src="glass_ui.js"></script>
+</body>
+</html>

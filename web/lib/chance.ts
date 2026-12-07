@@ -1,6 +1,6 @@
 import { longDay } from './dates'
-import { etClock, nyTime } from './daytrade'
-import { fmtPct, fmtPrice } from './format'
+import { nyTime } from './daytrade'
+import { fmtPct } from './format'
 import type { PremarketStatus } from './premarket'
 
 export type ChanceStatus = 'open' | 'hit' | 'miss' | 'no_price'
@@ -180,38 +180,6 @@ export function rankedByPremarket(picks: ChancePick[]): boolean {
 export function orderLine(picks: ChancePick[]): string {
   if (rankedByPremarket(picks)) return PREMARKET_ORDER_LINE
   return picks.some((p) => p.premarketStatus !== null) ? FALLBACK_LINE : MODEL_ORDER_LINE
-}
-
-/** A pick's pre-market column: the value (its move, or why there is none) and the line under it. */
-export interface PremarketCell {
-  value: string
-  /** The move as a fraction, for its colour; null without one. */
-  move: number | null
-  sub: string | null
-}
-
-/**
- * The pre-market column: a priced move ("+12.3%") over its price and time on New York's clock ("US$1.71 · 8:25
- * AM", either left out when missing); "No trades" over "before the open"; "Unavailable" over "lookup failed"
- * when the lookup failed, or over "move not known" when a priced row has no move. Null on rows from before the reading.
- */
-export function premarketCell(p: ChancePick): PremarketCell | null {
-  switch (p.premarketStatus) {
-    case null:
-      return null
-    case 'no_trades':
-      return { value: 'No trades', move: null, sub: 'before the open' }
-    case 'failed':
-      return { value: 'Unavailable', move: null, sub: 'lookup failed' }
-    case 'priced': {
-      if (p.premarketMove === null) return { value: 'Unavailable', move: null, sub: 'move not known' }
-      const parts = [
-        p.premarketPrice === null ? null : fmtPrice(p.premarketPrice, 'USD'),
-        p.premarketAt === null ? null : etClock(p.premarketAt),
-      ].filter((part): part is string => part !== null)
-      return { value: fmtPct(p.premarketMove * 100), move: p.premarketMove, sub: parts.length ? parts.join(' · ') : null }
-    }
-  }
 }
 
 /** A folded morning's line, in parts so the count can stand out: "Top 3: " "2 of 3" " reached +5%". */

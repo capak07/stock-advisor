@@ -16,7 +16,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: pipeline
@@ -53,6 +53,7 @@ jobs:
 
           logging.basicConfig(level=logging.WARNING)
           print("yfinance", yf.__version__)
+          LOAD = 7000  # 2026-12-07 first probe: 2,000 then 20 of 20; now the run's full volume
           SYMS = ["TWG", "POAS", "SXTC", "JEM", "MSS", "OMH", "UZX", "CHSN", "AIXI", "NCT",
                   "EHGO", "GOVX", "JAGX", "EVRL", "POLA", "AAPL", "MSFT", "TSLA", "F", "KO"]
 
@@ -73,15 +74,22 @@ jobs:
               print(f"{label}: answered {ok} of {len(SYMS)} in {time.monotonic() - t0:.1f}s", flush=True)
 
           floats("cold")
-          raw = urllib.request.urlopen("https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt", timeout=30)
-          names = [ln.split("|")[0] for ln in raw.read().decode().splitlines()[1:-1]]
-          names = [n for n in names if n.isalpha()][:2000]
+          names = []
+          for f in ("nasdaqlisted.txt", "otherlisted.txt"):
+              raw = urllib.request.urlopen(f"https://www.nasdaqtrader.com/dynamic/SymDir/{f}", timeout=30)
+              names += [ln.split("|")[0] for ln in raw.read().decode().splitlines()[1:-1]]
+          names = sorted({n for n in names if n.isalpha()})[:LOAD]
           t0 = time.monotonic()
           got = 0
           for k in range(0, len(names), 200):
-              df = yf.download(names[k:k + 200], period="6mo", interval="1d", group_by="ticker", threads=True,
+              df = yf.download(names[k:k + 200], period="1y", interval="1d", group_by="ticker", threads=True,
                                progress=False, auto_adjust=False, actions=True)
               got += sum(1 for n in names[k:k + 200] if n in df.columns.get_level_values(0))
           print(f"heavy load: daily bars for {got} of {len(names)} in {time.monotonic() - t0:.0f}s", flush=True)
           floats("after load")
+          t0 = time.monotonic()
+          yf.download(names[:132], period="2y", interval="1d", group_by="ticker", threads=True, progress=False,
+                      auto_adjust=False, actions=True)  # like the run's split check on its stocks with heat
+          print(f"split-check-sized download in {time.monotonic() - t0:.0f}s", flush=True)
+          floats("after the split check")
           EOF

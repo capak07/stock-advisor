@@ -1,0 +1,87 @@
+name: float-probe
+
+# Runs when the float-probe branch is pushed, or by hand. On 2026-12-07 the pre-open run's Spike watch float pass
+# got "Yahoo refused 10 stocks in a row; stopped after 10 of 132" (seven seconds, quick rejects) while the same
+# lookup answers from home. This asks Yahoo for 20 floats from a runner twice, cold and then after downloading about
+# 2,000 stocks' daily bars (the run downloads 5,588 before its float pass), and probes Yahoo's cookie and crumb
+# steps, to tell a block on GitHub's runners from a throttle after heavy use. Public data only; no secrets.
+on:
+  push:
+    branches: [float-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - run: uv sync --locked --no-dev
+      - name: Yahoo's cookie and crumb steps
+        working-directory: .
+        run: |
+          ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          jar=$(mktemp)
+          probe() {
+            label="$1"; shift
+            result=$(curl -s -o /tmp/body -m 30 -w "%{http_code} first-byte=%{time_starttransfer}s bytes=%{size_download}" "$@" || true)
+            echo "$label: $result | $(head -c 160 /tmp/body | tr '\n' ' ')"
+          }
+          probe "fc.yahoo.com cookie" -A "$ua" -c "$jar" "https://fc.yahoo.com"
+          echo "cookies set: $(grep -c -v '^#' "$jar" || true)"
+          probe "getcrumb" -A "$ua" -b "$jar" "https://query1.finance.yahoo.com/v1/test/getcrumb"
+          crumb=$(cat /tmp/body)
+          probe "quoteSummary TWG with crumb" -A "$ua" -b "$jar" \
+            "https://query2.finance.yahoo.com/v10/finance/quoteSummary/TWG?modules=defaultKeyStatistics&crumb=$crumb"
+          probe "quoteSummary TWG no crumb" -A "$ua" \
+            "https://query2.finance.yahoo.com/v10/finance/quoteSummary/TWG?modules=defaultKeyStatistics"
+          probe "chart TWG (works in the run)" -A "$ua" \
+            "https://query2.finance.yahoo.com/v8/finance/chart/TWG?range=5d&interval=1d"
+      - name: Floats cold, then after a heavy bar download
+        run: |
+          uv run python - <<'EOF'
+          import time, logging, urllib.request
+          import yfinance as yf
+          from advisor.spikes.floats import _yahoo_info
+
+          logging.basicConfig(level=logging.WARNING)
+          print("yfinance", yf.__version__)
+          SYMS = ["TWG", "POAS", "SXTC", "JEM", "MSS", "OMH", "UZX", "CHSN", "AIXI", "NCT",
+                  "EHGO", "GOVX", "JAGX", "EVRL", "POLA", "AAPL", "MSFT", "TSLA", "F", "KO"]
+
+          def floats(label):
+              t0, ok = time.monotonic(), 0
+              for i, s in enumerate(SYMS):
+                  if i:
+                      time.sleep(0.15)  # the app's pause
+                  t = time.monotonic()
+                  try:
+                      a = _yahoo_info(s) or {}
+                      fl, so = a.get("floatShares"), a.get("sharesOutstanding")
+                      got = f"keys={len(a)} floatShares={fl} sharesOutstanding={so}"
+                      ok += fl is not None or so is not None
+                  except Exception as e:  # noqa: BLE001
+                      got = f"{type(e).__name__}: {str(e)[:200]}"
+                  print(f"  {label} {s:<5} {time.monotonic() - t:5.2f}s  {got}", flush=True)
+              print(f"{label}: answered {ok} of {len(SYMS)} in {time.monotonic() - t0:.1f}s", flush=True)
+
+          floats("cold")
+          raw = urllib.request.urlopen("https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt", timeout=30)
+          names = [ln.split("|")[0] for ln in raw.read().decode().splitlines()[1:-1]]
+          names = [n for n in names if n.isalpha()][:2000]
+          t0 = time.monotonic()
+          got = 0
+          for k in range(0, len(names), 200):
+              df = yf.download(names[k:k + 200], period="6mo", interval="1d", group_by="ticker", threads=True,
+                               progress=False, auto_adjust=False, actions=True)
+              got += sum(1 for n in names[k:k + 200] if n in df.columns.get_level_values(0))
+          print(f"heavy load: daily bars for {got} of {len(names)} in {time.monotonic() - t0:.0f}s", flush=True)
+          floats("after load")
+          EOF

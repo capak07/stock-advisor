@@ -47,8 +47,9 @@ export interface NowResult {
   next: number | null
 }
 
-/** 'minute': every minute in the list day's session; 'open': from the open, before it; null: not on their own. */
-export type Updates = 'minute' | 'open' | null
+/** 'minute': every minute in the list day's session; 'open': from the open, before it; 'early': from 4:00 AM, before it
+ * (Pre & after hours, lib/extended-now.ts); null: not on their own. */
+export type Updates = 'minute' | 'open' | 'early' | null
 
 /** Before the open, the page asks this long after 9:30 AM, in ms. */
 const AFTER_OPEN = 5_000
@@ -68,9 +69,10 @@ export function autoSchedule(day: string, now: string): { updates: Updates; next
   return { updates: 'open', next: (SESSION_OPEN - t.minutes) * 60_000 - sinceMinute + AFTER_OPEN }
 }
 
-const UPDATES_LINE: Record<'minute' | 'open', string> = {
+const UPDATES_LINE: Record<'minute' | 'open' | 'early', string> = {
   minute: ' Updates every minute.',
   open: ' Updates every minute from the 9:30 AM open.',
+  early: ' Updates every minute from 4:00 AM.',
 }
 
 /** The line over the list after an answer: its message, the New York time, and how it updates itself. */

@@ -1,0 +1,44 @@
+name: extended
+
+# Pre & after hours (display only): advisor.extended.job settles the earlier lists, then builds the list due, if any:
+# the after-hours list from 7:30 PM ET until the next open, the pre-market list 8:00-9:30 AM ET on a session day. It
+# works out what is due itself and never rebuilds a stored list, so an extra or late start does no harm.
+# - workflow_run: every completed run workflow. The pre-open run is dispatched on time at 8:15 AM ET by pg_cron, so
+#   the pre-market list is on time without any new setup.
+# - schedule: backstops at 8:25 AM and 7:35 PM ET, both DST offsets. GitHub creates this repo's scheduled runs hours
+#   late, so supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time at the same times.
+on:
+  workflow_run:
+    workflows: [run]
+    types: [completed]
+  schedule:
+    - cron: "25 12 * * 1-5"  # 8:25 AM EDT
+    - cron: "25 13 * * 1-5"  # 8:25 AM EST
+    - cron: "35 23 * * 1-5"  # 7:35 PM EDT
+    - cron: "35 0 * * 2-6"  # 7:35 PM EST (00:35 UTC the next day)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extended
+  cancel-in-progress: false
+
+jobs:
+  extended:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false  # this job never restores or saves a cache
+      - run: uv sync --locked --no-dev
+      - name: Settle and build the pre & after hours lists
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run python -m advisor.extended.job

@@ -5,7 +5,7 @@
  * ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Nothing is ordered or sized.
  */
 
-import { fmtPct, fmtPrice } from './format'
+import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import type { PremarketReading } from './premarket'
 
 export type FloatSource = 'yahoo' | 'saved' | 'none' | 'unknown'
@@ -224,14 +224,6 @@ const fmtShares = (n: number): string => {
   if (n < 10_000_000) return `${(n / 1_000_000).toFixed(2)}M`
   if (n < 1_000_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   return `${(n / 1_000_000_000).toFixed(1)}B`
-}
-
-/** US dollars, short: "US$1.2M", "US$95K", "US$800". */
-const fmtUsdShort = (n: number): string => {
-  if (n >= 1_000_000_000) return `US$${(n / 1_000_000_000).toFixed(1)}B`
-  if (n >= 1_000_000) return `US$${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `US$${Math.round(n / 1_000)}K`
-  return `US$${Math.round(n)}`
 }
 
 /** "split 1-for-24, 15 sessions ago", "split 1-for-25, yesterday", "split 1-for-25"; null for a ratio it cannot read. */

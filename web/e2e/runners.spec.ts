@@ -23,7 +23,7 @@ const openCards = (page: Page) => page.getByTestId('open-runner-card')
 const backtestCard = (page: Page) => page.getByRole('region', { name: 'Backtest' })
 // a minute ago: this morning's check, unless the test runs in the first minute after midnight
 const finished = () => new Date(Date.now() - 60_000).toISOString()
-const SIDEBAR = ['Today', 'Portfolio', 'Day trade', 'Runners', '+5% Chance', 'Model top 10', 'Spike watch', 'Picks', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings']
+const SIDEBAR = ['Today', 'Portfolio', 'Day trade', 'Runners', '+5% Chance', 'Model top 10', 'Spike watch', 'Pre & after hours', 'Picks', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings']
 
 test.beforeEach(resetData)
 

@@ -44,3 +44,11 @@ export const fmtQty = (value: number): string =>
 /** A number as an input box should hold it: plain decimals (never `1e-7`), no grouping, no rounding a coin quantity away. */
 export const plainNumber = (value: number): string =>
   value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 })
+
+/** US dollars, short: "US$1.2M", "US$95K", "US$800". */
+export const fmtUsdShort = (n: number): string => {
+  if (n >= 1_000_000_000) return `US$${(n / 1_000_000_000).toFixed(1)}B`
+  if (n >= 1_000_000) return `US$${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `US$${Math.round(n / 1_000)}K`
+  return `US$${Math.round(n)}`
+}

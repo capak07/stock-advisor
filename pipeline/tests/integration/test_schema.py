@@ -905,6 +905,59 @@ def test_spike_tables_are_owner_read_pipeline_write(owned_db):
         assert str(stored) == pipeline_value.strip("'")
 
 
+EXTENDED_DAY = (
+    "insert into extended_days (session_day, session, base_day, result_day, cutoff, universe, answered, in_band,"
+    " matched) values ('2026-12-07', 'post', '2026-12-07', '2026-12-08', '2026-12-08 00:30+00', 5600, 5400, 1500, 23)"
+)
+EXTENDED_ROW = (
+    "insert into extended_watch (session_day, session, rank, symbol, base_close, price, move, price_at, active)"
+    " values ('2026-12-07', 'post', %s, %s, 2.23, 2.97, 0.3318, '2026-12-08 00:30+00', 18)"
+)
+
+
+def test_extended_tables_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(EXTENDED_DAY)
+        owned_db.execute(EXTENDED_ROW, (1, "AAA"))  # status defaults to 'open'
+        assert owned_db.execute("update extended_watch set status = 'settled'").rowcount == 1
+        assert owned_db.execute("update extended_days set settled_at = now()").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        for table in ("extended_days", "extended_watch"):
+            assert owned_db.execute(f"select count(*) as n from {table}").fetchone()["n"] == 1
+        assert owned_db.execute("update extended_watch set status = 'void'").rowcount == 0
+        assert owned_db.execute("delete from extended_watch").rowcount == 0
+        assert owned_db.execute("delete from extended_days").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(EXTENDED_DAY.replace("'post'", "'pre'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from extended_days").fetchall() == []
+        assert owned_db.execute("select * from extended_watch").fetchall() == []
+    assert owned_db.execute("select status from extended_watch").fetchone()["status"] == "settled"
+
+
+def test_extended_lists_keep_one_row_per_symbol_and_rank_and_go_with_their_day(db):
+    db.execute(EXTENDED_DAY)
+    db.execute(EXTENDED_ROW, (1, "AAA"))
+    for rank, symbol, error in [
+        (2, "AAA", psycopg.errors.UniqueViolation),  # the same symbol twice in one list
+        (1, "BBB", psycopg.errors.UniqueViolation),  # the same rank twice
+        (31, "BBB", psycopg.errors.CheckViolation),
+        (0, "BBB", psycopg.errors.CheckViolation),
+    ]:
+        with pytest.raises(error):
+            db.execute(EXTENDED_ROW, (rank, symbol))
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):  # no list for the pre-market that day
+        db.execute(EXTENDED_ROW.replace("'post'", "'pre'"), (1, "AAA"))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("update extended_watch set status = 'late'")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(EXTENDED_DAY.replace("'post'", "'midday'"))
+    db.execute(EXTENDED_DAY.replace("'post'", "'pre'"))
+    db.execute(EXTENDED_ROW.replace("'post'", "'pre'"), (1, "AAA"))  # another list may hold it
+    db.execute("delete from extended_days where session = 'post'")
+    assert [r["session"] for r in db.execute("select session from extended_watch").fetchall()] == ["pre"]
+
+
 def test_runners_max_loss_defaults_to_50(owned_db):
     assert float(owned_db.execute("select runners_max_loss_cad as v from settings").fetchone()["v"]) == 50
 

@@ -2,6 +2,7 @@ import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
 import type { ChancePick } from '../lib/chance'
+import type { ExtendedDay, ExtendedRow } from '../lib/extended'
 import type { SpikeDay, SpikeRow } from '../lib/spikes'
 import { weekStart, type Weekly5Pick } from '../lib/weekly5'
 import type { Backtest, BacktestReport, Runner } from '../lib/runners'
@@ -20,7 +21,7 @@ export async function resetData() {
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
             avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks,
-            spike_watch, spike_days, spike_floats
+            spike_watch, spike_days, spike_floats, extended_watch, extended_days
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -900,6 +901,92 @@ export async function seedSpikeRow(over: Partial<SpikeRow> = {}) {
     high_change: r.highChange,
     close_change: r.closeChange,
     doubled: r.doubled,
+    up50: r.up50,
+    status: r.status,
+  })}`
+}
+
+/** One `extended_days` row (a Pre & after hours list). Defaults: Mon 2026-12-07's after-hours list (cutoff 7:30 PM New
+ * York), settled on Tue Dec 8, 2 of 5,412 answered stocks matched, not settled. */
+export async function seedExtendedDay(over: Partial<ExtendedDay> = {}) {
+  const d: ExtendedDay = {
+    sessionDay: '2026-12-07',
+    session: 'post',
+    baseDay: '2026-12-07',
+    resultDay: '2026-12-08',
+    cutoff: '2026-12-08T00:30:00Z',
+    universe: 5588,
+    answered: 5412,
+    inBand: 2100,
+    matched: 2,
+    droppedSplit: 0,
+    partial: false,
+    settledAt: null,
+    ...over,
+  }
+  await sql`insert into extended_days ${sql({
+    session_day: d.sessionDay,
+    session: d.session,
+    base_day: d.baseDay,
+    result_day: d.resultDay,
+    cutoff: d.cutoff,
+    universe: d.universe,
+    answered: d.answered,
+    in_band: d.inBand,
+    matched: d.matched,
+    dropped_split: d.droppedSplit,
+    partial: d.partial,
+    settled_at: d.settledAt,
+  })}`
+}
+
+/** One `extended_watch` row. Defaults: ZX1 (a made-up stock), rank 1 on Mon 2026-12-07's after-hours list: closed at
+ * US$2.00 (+31.2%, US$55.4M traded), US$2.50 at 7:25 PM (+25.0%), 18 five-minute bars traded, not settled. */
+export async function seedExtendedRow(over: Partial<ExtendedRow> = {}) {
+  const r: ExtendedRow = {
+    sessionDay: '2026-12-07',
+    session: 'post',
+    rank: 1,
+    symbol: 'ZX1',
+    name: 'Zx One Corp',
+    baseClose: 2,
+    baseChange: 0.312,
+    baseDollar: 55_400_000,
+    price: 2.5,
+    move: 0.25,
+    priceAt: '2026-12-08T00:25:00Z',
+    active: 18,
+    rOpen: null,
+    rHigh: null,
+    rLow: null,
+    rClose: null,
+    highChange: null,
+    closeChange: null,
+    up30: null,
+    up50: null,
+    status: 'open',
+    ...over,
+  }
+  await sql`insert into extended_watch ${sql({
+    session_day: r.sessionDay,
+    session: r.session,
+    rank: r.rank,
+    symbol: r.symbol,
+    name: r.name,
+    base_close: r.baseClose,
+    base_change: r.baseChange,
+    base_dollar: r.baseDollar,
+    price: r.price,
+    move: r.move,
+    price_at: r.priceAt,
+    active: r.active,
+    r_open: r.rOpen,
+    r_high: r.rHigh,
+    r_low: r.rLow,
+    r_close: r.rClose,
+    high_change: r.highChange,
+    close_change: r.closeChange,
+    up30: r.up30,
     up50: r.up50,
     status: r.status,
   })}`

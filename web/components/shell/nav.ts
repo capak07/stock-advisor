@@ -5,6 +5,7 @@ import {
   Flame,
   History,
   ListOrdered,
+  MoonStar,
   PiggyBank,
   Rocket,
   Settings,
@@ -33,7 +34,8 @@ export interface NavItem {
  * Day trade and is the first page under More; +5% Chance (the morning list of cheap stocks most likely to reach +5%
  * above the open, display only) follows Runners; Model top 10 (the same picks in the model's own order, owner
  * 2026-12-07) follows +5% Chance; Spike watch (the morning watch list of cheap stocks whose tradable shares just
- * shrank, display only) follows Model top 10.
+ * shrank, display only) follows Model top 10; Pre & after hours (the cheap stocks moving 10% or more before the open
+ * and after the close, display only, owner 2026-12-07) follows Spike watch.
  * Track record joins with live grading (Plan 4c).
  */
 export const NAV: readonly NavItem[] = [
@@ -44,6 +46,7 @@ export const NAV: readonly NavItem[] = [
   { href: '/chance', label: '+5% Chance', icon: Target, tab: false, group: 'more' },
   { href: '/chance-model', label: 'Model top 10', icon: ListOrdered, tab: false, group: 'more' },
   { href: '/spikes', label: 'Spike watch', icon: Flame, tab: false, group: 'more' },
+  { href: '/extended', label: 'Pre & after hours', icon: MoonStar, tab: false, group: 'more' },
   { href: '/picks', label: 'Picks', icon: Sparkles, tab: true, group: 'main' },
   { href: '/history', label: 'History', icon: History, tab: false, group: 'more' },
   { href: '/invest', label: 'Invest', icon: PiggyBank, tab: false, group: 'more' },

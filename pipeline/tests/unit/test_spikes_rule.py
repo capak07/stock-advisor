@@ -5,6 +5,7 @@ import pytest
 
 from advisor.models import DailyBar
 from advisor.runners.rule import Series, series_of, split_days
+from advisor.spikes.live import _day_count, _Move, _row_fields
 from advisor.spikes.rule import (
     MIN_INDEX,
     PRICE_MAX,
@@ -216,22 +217,66 @@ def test_split_after_j():
 
 
 def test_next_day_doubled_needs_the_dollar_floor():
-    s = _series([QUIET, (2.50, 4.00, 2.40, 3.00, 100_000.0)])
+    s = _series([QUIET, (2.50, 5.00, 2.40, 3.75, 100_000.0)])  # J closes 2.00, D opens 2.50
     j, d = BASE, BASE + 1
     got = next_day(s, j, d)
     assert got.doubled and got.up50
-    assert got.high_change == 1.0 and got.close_change == 0.5
-    assert (got.d_open, got.d_high, got.d_low, got.d_close) == (2.50, 4.00, 2.40, 3.00)
-    assert got.d_dollar == pytest.approx(300_000.0)
+    assert got.high_change == 1.0 and got.close_change == 0.5  # from D's open, not J's close (+150%, +87.5%)
+    assert (got.d_open, got.d_high, got.d_low, got.d_close) == (2.50, 5.00, 2.40, 3.75)
+    assert got.d_dollar == pytest.approx(375_000.0)
 
-    thin = next_day(_series([QUIET, (2.50, 4.00, 2.40, 3.00, 50_000.0)]), j, d)
+    thin = next_day(_series([QUIET, (2.50, 5.00, 2.40, 3.75, 50_000.0)]), j, d)  # $187,500 traded on D
     assert not thin.doubled and not thin.up50
 
 
 def test_next_day_up50_without_doubling():
-    got = next_day(_series([QUIET, (2.50, 3.00, 2.40, 2.80, 200_000.0)]), BASE, BASE + 1)
+    got = next_day(_series([QUIET, (2.50, 3.75, 2.40, 2.80, 200_000.0)]), BASE, BASE + 1)
     assert got.up50 and not got.doubled
     assert got.high_change == pytest.approx(0.5)
+
+
+def test_next_day_counts_from_the_open_not_the_jump_before_it():
+    # TWG listed Mon 2026-12-07: J (Fri) closed 1.70 and D opened 2.825. Against J's close its high was +98.8% and its
+    # close +31.2% ("Up 50%"); from the open, which is all anyone could act on after the list, it was neither.
+    s = _series([_flat(1.70), (2.825, 3.38, 2.13, 2.23, 25_334_000.0)])
+    got = next_day(s, BASE, BASE + 1)
+    assert got.high_change == pytest.approx(0.19646, abs=1e-5)
+    assert got.close_change == pytest.approx(-0.21062, abs=1e-5)
+    assert not got.up50 and not got.doubled
+    assert got.d_open == 2.825 and got.d_dollar == pytest.approx(2.23 * 25_334_000)
+
+
+def test_next_day_a_gap_down_doubles_from_the_open():
+    s = _series([_flat(1.00), (0.50, 1.02, 0.49, 0.90, 1_000_000.0)])  # D's high barely above J's 1.00 close
+    got = next_day(s, BASE, BASE + 1)
+    assert got.doubled and got.up50
+    assert got.high_change == pytest.approx(1.04) and got.close_change == pytest.approx(0.80)
+
+
+@pytest.mark.parametrize("bad_open", [0.0, -1.0, float("nan"), float("inf")])
+def test_next_day_without_a_usable_open_has_no_result(bad_open):
+    s = _series([QUIET, (2.00, 5.00, 1.90, 4.00, 1_000_000.0)])
+    s.open[BASE + 1] = bad_open  # a bar with no usable open (DailyBar itself refuses one of 0 or less)
+    got = next_day(s, BASE, BASE + 1)  # no ZeroDivisionError
+    assert np.isnan(got.high_change) and np.isnan(got.close_change)
+    assert not got.doubled and not got.up50
+    assert (got.d_high, got.d_close) == (5.00, 4.00)
+
+
+@pytest.mark.parametrize("bad_open", [0.0, float("nan")])
+def test_a_d_without_a_usable_open_settles_no_price_and_the_day_count_skips_it(bad_open):
+    j, d = BASE, BASE + 1
+    zero = _series([QUIET, (2.00, 5.00, 1.90, 4.00, 1_000_000.0)])  # a double from J's 2.00 close, but no usable open
+    zero.open[d] = bad_open
+    row = {"j_day": zero.days[j], "day": zero.days[d]}
+    assert _row_fields(row, zero, [], gave_up=False) == {"status": "no_price"}
+
+    dbl = _series([QUIET, (2.00, 4.40, 1.96, 3.00, 1_000_000.0)])  # a real double from its 2.00 open
+    moves = [_Move(symbol, s, j, d, next_day(s, j, d)) for symbol, s in (("DBL", dbl), ("ZERO", zero))]
+    got = _day_count(moves, {}, {})
+    assert (got["priced_d"], got["up50_count"]) == (2, 1)
+    assert [x["symbol"] for x in got["doubled"]] == ["DBL"]
+    assert got["doubled"][0]["high"] == pytest.approx(1.2) and got["doubled"][0]["close"] == pytest.approx(0.5)
 
 
 def test_voided_by_an_event_on_j_minus_1_j_or_d():

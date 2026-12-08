@@ -24,8 +24,9 @@ const LISTS = [
 const COLS = 6
 
 /**
- * One list's row: its names and mornings, how many doubled the next day (and the share), rose 50% or more, the median
- * next close against J's close and how many closed up; or that nothing is settled yet, or that its mornings had no names.
+ * One list's row: its names and mornings, how many doubled from the open (and the share), rose 50% or more from it, the
+ * median close from the open and how many closed above it; or that nothing is settled yet, or that its mornings had no
+ * names.
  */
 function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTally }) {
   const empty = t.mornings === 0 ? 'Nothing settled yet' : t.names === 0 ? `No names on ${plural(t.mornings, 'morning')}` : null
@@ -78,11 +79,12 @@ function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTall
 /**
  * The record since the first list (owner 2026-12-07: a small table, as on +5% Chance), over the top 10 each morning
  * showed (lib/spikes topOfEachDay, ranked from all that morning's `rows`, of any status), from settled rows on settled
- * mornings only (void and no-price rows left out, lib/spikes tallyOf): for List A, List F and either list, the names
- * and mornings, how many doubled the next day, rose 50% or more, the median next close against J's close and how many
- * closed up. Under it, how many partial mornings List F leaves out; the listed stocks that rose 50% or more and how
- * many were in the top 10; every cheap stock that doubled and how many of those were listed and in the top 10 (the
- * misses); and the research line. A watch list's record, not a strategy's: nothing is ordered.
+ * mornings only (void and no-price rows left out, lib/spikes tallyOf), every result from the listing day's open (owner
+ * 2026-12-08): for List A, List F and either list, the names and mornings, how many doubled, rose 50% or more, the
+ * median close and how many closed above the open. Under it, how many partial mornings List F leaves out; the listed
+ * stocks that rose 50% or more and how many were in the top 10; every cheap stock that doubled and how many of those
+ * were listed and in the top 10 (the misses); and the research line. A watch list's record, not a strategy's: nothing
+ * is ordered.
  */
 export function SpikeRecord({ rows, days }: { rows: SpikeRow[]; days: SpikeDay[] }) {
   const top = topOfEachDay(rows)
@@ -91,7 +93,7 @@ export function SpikeRecord({ rows, days }: { rows: SpikeRow[]; days: SpikeDay[]
     <section className="card card-pad enter" aria-labelledby="spike-record-h" data-testid="spike-record">
       <div className="section-head ch-head">
         <h2 id="spike-record-h">Record</h2>
-        <span className="label">top 10 each morning, since the first list</span>
+        <span className="label">top 10 each morning, from the open, since the first list</span>
       </div>
       <table role="table" className="ch-rec sw-rec" aria-labelledby="spike-record-h">
         <colgroup>

@@ -98,10 +98,10 @@ const settled = (over: Partial<SpikeRow>): SpikeRow =>
 describe('copy', () => {
   it('is the fixed page copy', () => {
     expect(SPIKES_LINE).toBe(
-      'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.',
+      'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Results count the regular session only, from the open; moves before the open are on Pre & after hours. A watch list, not picks: nothing is ordered.',
     )
     expect(RESEARCH_LINE).toBe(
-      'In the research, about 2 to 3 in 100 of all the stocks matching the rules doubled the next day, and the typical one fell about 3%.',
+      'Over the month replayed (Nov 4 to Dec 7, 2026), 10 of the 629 stocks matching the rules doubled from the open, and the typical one closed 1.5% below its open.',
     )
     expect(RANK_NOTE).toBe(
       'Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.',
@@ -113,9 +113,9 @@ describe('copy', () => {
     expect(NOTES).toEqual([
       "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked saved in the list.",
       'New listings join after 25 sessions of history.',
-      'Prices are daily bars adjusted for splits; results are settled the next morning.',
+      "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are settled the next morning.",
       "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
-      'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed about 2.5% below its open.',
+      "Moves before the open don't count here: Pre & after hours lists those. In the month tested, 7 in 100 of the top 10 rose 50% or more from the open (3 in 100 of the rest), and the typical one closed about 2.5% below its open.",
       'The research had no delisted stocks, which flatters it.',
       'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
     ])
@@ -398,7 +398,7 @@ describe('missesLine', () => {
     ]
     const rows = [settled({ day: '2026-12-02', symbol: 'ZD1', doubled: true, up50: true })]
     expect(missesLine(days, rows)).toBe(
-      "Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1; in that morning's top 10: 1.",
+      "Across all cheap stocks, 5 doubled from the open on 2 mornings; on a list the night before: 1; in that morning's top 10: 1.",
     )
   })
 
@@ -412,14 +412,14 @@ describe('missesLine', () => {
       }),
     ]
     expect(missesLine(days, [])).toBe(
-      "Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 2; in that morning's top 10: 0.",
+      "Across all cheap stocks, 2 doubled from the open on 1 morning; on a list the night before: 2; in that morning's top 10: 0.",
     )
   })
 
   it('leaves out days not settled yet', () => {
     const days = [day({ doubled: [] }), day({ day: '2026-12-05', settledAt: null, doubled: null })]
     expect(missesLine(days, [])).toBe(
-      "Across all cheap stocks, 0 doubled on 1 morning; on a list the night before: 0; in that morning's top 10: 0.",
+      "Across all cheap stocks, 0 doubled from the open on 1 morning; on a list the night before: 0; in that morning's top 10: 0.",
     )
   })
 })
@@ -446,7 +446,7 @@ describe('up50Line', () => {
       row({ day: '2026-12-03', symbol: 'ZU4', status: 'void', up50: true }),
       settled({ day: '2026-12-04', symbol: 'ZU5', up50: true }),
     ]
-    expect(up50Line(days, rows)).toBe("Listed stocks that rose 50% or more the next day: 2; in that morning's top 10: 2.")
+    expect(up50Line(days, rows)).toBe("Listed stocks that rose 50% or more from the open: 2; in that morning's top 10: 2.")
   })
 
   it("counts a listed stock outside that morning's top 10 as listed, not in the top 10 (Review Focus 5)", () => {
@@ -455,9 +455,9 @@ describe('up50Line', () => {
       settled({ day: '2026-12-04', symbol: 'ZLATE', doubled: true, up50: true }),
     ]
     const days = [day({ doubled: [{ symbol: 'ZLATE', high: 1.5, close: 0.4, on: 'A' }] })]
-    expect(up50Line(days, rows)).toBe("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 0.")
+    expect(up50Line(days, rows)).toBe("Listed stocks that rose 50% or more from the open: 1; in that morning's top 10: 0.")
     expect(missesLine(days, rows)).toBe(
-      "Across all cheap stocks, 1 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
+      "Across all cheap stocks, 1 doubled from the open on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
     )
   })
 })

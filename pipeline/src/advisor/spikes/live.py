@@ -221,7 +221,7 @@ def _row(
 
 @dataclass(frozen=True)
 class _Move:
-    """A priced stock's D against its J, from this run's bars (indices into `s`)."""
+    """A priced stock's J and D, from this run's bars (indices into `s`), and how D traded from its own open."""
 
     symbol: str
     s: Series
@@ -312,8 +312,9 @@ def _on(move: _Move, marks: Mapping[str, tuple[bool, bool]], events: SplitEvents
 
 def _day_count(moves: Sequence[_Move], marks: Mapping[str, tuple[bool, bool]],
                events: Mapping[str, SplitEvents]) -> dict:
-    """A day's whole-market count: how many were priced, how many rose 50% and every doubler, biggest high first.
-    A rise with a split touching J-1, J or D (an event, or `split_days` on D) is not real and counts in neither."""
+    """A day's whole-market count: how many were priced, how many rose 50% and every doubler, biggest high first,
+    each doubler's `high` and `close` from D's open (owner 2026-12-08), as every rise here is. A rise with a split
+    touching J-1, J or D (an event, or `split_days` on D) is not real and counts in neither."""
     up50, doubled = 0, []
     for m in moves:
         found = events.get(m.symbol, [])
@@ -336,9 +337,9 @@ def _settling(
 ) -> _Settling:
     """Settle earlier mornings from this run's bars (reads and the one split fetch only; nothing is written here).
 
-    Every open row dated J or earlier is graded against its J (`settled`, `void`, `no_price`, or left `open`), and
-    every unsettled day dated J or earlier gets its whole-market count once at least MIN_PRICED of the day's
-    `priced` stocks have bars on both its J and D in this run (a thin fetch waits for a later run, counted under
+    Every open row dated J or earlier is graded on its D, from D's open (`settled`, `void`, `no_price`, or left
+    `open`), and every unsettled day dated J or earlier gets its whole-market count once at least MIN_PRICED of the
+    day's `priced` stocks have bars on both its J and D in this run (a thin fetch waits for a later run, counted under
     `days_waiting`), or regardless once GIVE_UP sessions after D are on or before J. The split events of the rows
     with a bar on D and of the counted days' up-50% stocks are fetched in one `splits` call; one that raises is
     named under `settle_splits_error` and the settling goes on with `split_days` alone; the symbols asked that its

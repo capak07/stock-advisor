@@ -2,7 +2,9 @@
  * Spike watch (owner 2026-12-04): a display-only watch list of cheap US stocks whose tradable shares just shrank (a
  * recent reverse split, List A, or a float under a million shares, List F) and that showed heat on the last session
  * (J). The pipeline lists them before the open (advisor/spikes) and settles each day the next morning. Each list is
- * ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Nothing is ordered or sized.
+ * ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Every result counts the listing day's regular
+ * session only, from its open (owner 2026-12-08): a move before the open is Pre & after hours'. Nothing is ordered or
+ * sized.
  */
 
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
@@ -53,16 +55,19 @@ export interface SpikeRow extends PremarketReading {
   dClose: number | null
   /** D's close times its volume. */
   dDollar: number | null
-  /** D's high against J's close. */
+  /** D's high from D's open. */
   highChange: number | null
-  /** D's close against J's close. */
+  /** D's close from D's open. */
   closeChange: number | null
   doubled: boolean | null
   up50: boolean | null
   status: SpikeStatus
 }
 
-/** A stock that doubled on a listing day, across all cheap stocks; `high` and `close` are fractions on J's close. */
+/**
+ * A stock that doubled from the open on a listing day, across all cheap stocks; `high` and `close` are fractions from
+ * D's open.
+ */
 export interface SpikeDoubler {
   symbol: string
   high: number
@@ -110,17 +115,17 @@ export interface SpikeTally {
   mornings: number
   doubled: number
   up50: number
-  /** The median next close against J's close, a fraction; null with no names. */
+  /** The median of D's close from D's open, a fraction; null with no names. */
   medianClose: number | null
-  /** Names whose next close was above J's close. */
+  /** Names whose close on D was above D's open. */
   closedUp: number
 }
 
 export const SPIKES_LINE =
-  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Much of the rise often comes before the open, and from the open the typical one falls. A watch list, not picks: nothing is ordered.'
+  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Results count the regular session only, from the open; moves before the open are on Pre & after hours. A watch list, not picks: nothing is ordered.'
 
 export const RESEARCH_LINE =
-  'In the research, about 2 to 3 in 100 of all the stocks matching the rules doubled the next day, and the typical one fell about 3%.'
+  'Over the month replayed (Nov 4 to Dec 7, 2026), 10 of the 629 stocks matching the rules doubled from the open, and the typical one closed 1.5% below its open.'
 
 export const RANK_NOTE =
   'Ranked by the pre-market move, biggest first. Stocks without a pre-market price come after: both lists first, then the smallest float.'
@@ -138,9 +143,9 @@ export const EMPTY_LINE = 'The first list appears before the next US open.'
 export const NOTES: readonly string[] = [
   "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked saved in the list.",
   'New listings join after 25 sessions of history.',
-  'Prices are daily bars adjusted for splits; results are settled the next morning.',
+  "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are settled the next morning.",
   "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
-  'Much of the rise often comes before the open. In that month, 7 in 100 of the top 10 rose 50% or more above their opening price (3 in 100 of the rest), and the typical one closed about 2.5% below its open.',
+  "Moves before the open don't count here: Pre & after hours lists those. In the month tested, 7 in 100 of the top 10 rose 50% or more from the open (3 in 100 of the rest), and the typical one closed about 2.5% below its open.",
   'The research had no delisted stocks, which flatters it.',
   'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
 ]
@@ -316,10 +321,10 @@ const median = (values: number[]): number | null => {
 
 /**
  * A list's record: settled rows only (open, void and no-price rows left out), from settled days only, so the names
- * and the mornings cover the same days. The record passes `topOfEachDay(rows)`, so only each morning's top 10 count.
- * List F, and the F part of either, leave out partial days (`floatPartial`): a stock on both lists still counts in
- * either through List A. Mornings are the settled days counted, an empty morning included; partial ones are left out
- * for List F.
+ * and the mornings cover the same days; each name's result is from its listing day's open. The record passes
+ * `topOfEachDay(rows)`, so only each morning's top 10 count. List F, and the F part of either, leave out partial days
+ * (`floatPartial`): a stock on both lists still counts in either through List A. Mornings are the settled days
+ * counted, an empty morning included; partial ones are left out for List F.
  */
 export function tallyOf(rows: SpikeRow[], days: SpikeDay[], list: 'A' | 'F' | 'either'): SpikeTally {
   const counted = settledDays(days)
@@ -343,13 +348,13 @@ export interface MorningTally {
   settled: number
   doubled: number
   up50: number
-  /** The median next close against J's close, a fraction; null with nothing settled. */
+  /** The median of D's close from D's open, a fraction; null with nothing settled. */
   medianClose: number | null
 }
 
 /**
  * A morning's folded line (owner 2026-12-07): of the top 10 it showed (`rankRows`, any status), the settled ones, how
- * many doubled, how many rose 50% or more, and their median next close against J's close.
+ * many doubled and how many rose 50% or more from the open, and their median close from the open.
  */
 export function morningTally(rows: SpikeRow[]): MorningTally {
   const top = rankRows(rows)
@@ -369,9 +374,9 @@ export const partialMornings = (days: SpikeDay[]): number => settledDays(days).f
 const LISTED: ReadonlySet<SpikeDoubler['on']> = new Set(['A+F', 'A', 'F'])
 
 /**
- * Every cheap stock that doubled on the settled mornings, how many were on a list the night before, and how many of
- * those were in that morning's top 10 (`rows` is every row of those days, of any status):
- * "Across all cheap stocks, 5 doubled on 2 mornings; on a list the night before: 1; in that morning's top 10: 1."
+ * Every cheap stock that doubled from the open on the settled mornings, how many were on a list the night before, and
+ * how many of those were in that morning's top 10 (`rows` is every row of those days, of any status): "Across all
+ * cheap stocks, 5 doubled from the open on 2 mornings; on a list the night before: 1; in that morning's top 10: 1."
  */
 export function missesLine(days: SpikeDay[], rows: SpikeRow[]): string {
   const counted = settledDays(days)
@@ -380,20 +385,21 @@ export function missesLine(days: SpikeDay[], rows: SpikeRow[]): string {
   const top = topKeys(rows)
   const inTop = listed.filter((d) => top.has(dayKey(d.day, d.symbol))).length
   const m = counted.length
-  return `Across all cheap stocks, ${doublers.length} doubled on ${m} ${m === 1 ? 'morning' : 'mornings'}; on a list the night before: ${listed.length}; in that morning's top 10: ${inTop}.`
+  return `Across all cheap stocks, ${doublers.length} doubled from the open on ${m} ${m === 1 ? 'morning' : 'mornings'}; on a list the night before: ${listed.length}; in that morning's top 10: ${inTop}.`
 }
 
 /**
- * The listed stocks that rose 50% or more the next day (settled rows on settled days), and how many of them were in
- * that morning's top 10 (`rows` is every row, of any status). Partial mornings count: leaving them out is List F's
- * tally's rule alone. "Listed stocks that rose 50% or more the next day: 48; in that morning's top 10: 38."
+ * The listed stocks that rose 50% or more from the open on their listing day (settled rows on settled days), and how
+ * many of them were in that morning's top 10 (`rows` is every row, of any status). Partial mornings count: leaving
+ * them out is List F's tally's rule alone. "Listed stocks that rose 50% or more from the open: 48; in that morning's
+ * top 10: 38."
  */
 export function up50Line(days: SpikeDay[], rows: SpikeRow[]): string {
   const settledOn = new Set(settledDays(days).map((d) => d.day))
   const up50 = rows.filter((r) => r.status === 'settled' && settledOn.has(r.day) && r.up50 === true)
   const top = topKeys(rows)
   const inTop = up50.filter((r) => top.has(dayKey(r.day, r.symbol))).length
-  return `Listed stocks that rose 50% or more the next day: ${up50.length}; in that morning's top 10: ${inTop}.`
+  return `Listed stocks that rose 50% or more from the open: ${up50.length}; in that morning's top 10: ${inTop}.`
 }
 
 /** "Thursday, Dec 3", as the +5% Chance notice writes the day. */

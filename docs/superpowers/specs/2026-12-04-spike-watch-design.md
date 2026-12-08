@@ -131,7 +131,8 @@ earlier are read when listing.
 - **Storage:** one `spike_watch` row per listed stock and one `spike_days` row for D. A second run the same morning
   keeps the first list (insert, nothing on conflict), so a list once seen never changes.
 - **Settling each listed row:** each morning, every earlier day not yet settled is settled from the bars on its day D,
-  each row against its J close. The fields: D's open, high, low and close, and D's close x volume. Then:
+  each row against its J close. (Superseded 2026-12-08 by the owner: every result is from D's open; see the addendum
+  below.) The fields: D's open, high, low and close, and D's close x volume. Then:
   - **doubled:** high at least 2x J's close, with close x volume on D at least $250,000 (the research used the same
     floor);
   - **up 50%:** 1.5x, with the same floor;
@@ -142,6 +143,23 @@ earlier are read when listing.
   many of them doubled on D (the same test, with splits voided). For each doubler, whether it was on List A, List F,
   both, or neither; if neither, whether it had heat or a recent split. Stored on D's `spike_days` row.
 - **Time:** the stage should add about 3 minutes at most; the float pass is about a minute for 150 stocks.
+
+**Addendum 2026-12-08 (owner): results from D's open.** The owner, verbatim: "The before open thing should have been
+counted in the pre/post market hours page the spike page is only for predicted stocks expected to spike during the
+market hours". So every Spike watch result is measured from D's regular-session open, not J's close: D's high and
+close changes are against D's open, and doubled and up 50% are D's high at 2x and 1.5x D's open (the $250,000 floor on
+D is unchanged). A D whose open is not a positive number settles `no_price` and is left out of the day's count.
+
+- What changed: each row's result (its column now reads "From the open": Doubled, Up 50%, or its close and high), the
+  record (doubled, up 50%+, median close, closed up), each earlier morning's folded line, the up-50% line ("Listed
+  stocks that rose 50% or more from the open") and the whole-market doublers line ("Across all cheap stocks, N doubled
+  from the open on M mornings"), including which stocks count as doublers and each one's stored high and close.
+- Unchanged: the lists, the heat rules, the ranking by the pre-market move, the void rule, and Price now (which already
+  shows the change since today's open). Moves before the open are Pre & after hours' to count.
+- The stored `spike_watch` rows and `spike_days` counts were recounted from the open once, by the controller (a
+  one-off data update, not the pipeline's settle).
+- The case that prompted it: TWG, listed Mon 2026-12-07. J (Fri) closed 1.70, D opened 2.825, high 3.38, close 2.23.
+  Against J's close the page read "Up 50%, close +31.2%"; from the open it was high +19.6%, close -21.1%.
 
 ### Database (migration 0025)
 
@@ -158,7 +176,8 @@ earlier are read when listing.
   - day, j_day;
   - counts: priced, heat, on_a, on_f, listed, dropped_split (stocks with heat left off for a split after J);
   - float sources: float_yahoo, float_saved, float_none, float_unknown, float_partial (coverage under 80%);
-  - settle: settled_at, priced_d, up50_count, doubled (jsonb: symbol, high and close against J's close, which list).
+  - settle: settled_at, priced_d, up50_count, doubled (jsonb: symbol, high and close against J's close, which list;
+    from D's open since 2026-12-08, see the addendum above).
 - `spike_floats`: symbol (primary key), float_shares, shares_out, market_cap, short_pct, read_on.
 - Row-level security and grants as for the +5% tables: the owner reads, the pipeline writes. Rows older than 2 years
   are pruned, as the other lists do.

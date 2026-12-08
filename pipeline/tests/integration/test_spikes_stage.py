@@ -527,6 +527,30 @@ def test_the_next_morning_settles_a_double_a_fifty_and_a_fall(db):
     assert float(by["FALL"]["close_change"]) == pytest.approx(2.0 / 2.64 - 1)
 
 
+def test_results_count_from_the_open_not_the_jump_before_it(db):
+    # Owner 2026-12-08: a move before the open is Pre & after hours'; Spike watch counts D from its own open.
+    wed = {"GAPUP": wed_hot("GAPUP"), "GAPDN": wed_hot("GAPDN"), "QUIET": wed_quiet("QUIET")}
+    listed_thursday(db, wed, {s: on_a(wed)[s] for s in ("GAPUP", "GAPDN")})
+    fri = {
+        "GAPUP": d_bar(wed["GAPUP"], 5.40, 3.20, open=4.00),  # 2x J's 2.64 close, but +35% from the open
+        "GAPDN": d_bar(wed["GAPDN"], 2.70, 2.00, open=1.32),  # barely over J's close, but doubled from the open
+        "QUIET": d_bar(wed["QUIET"], 4.20, 3.00, open=2.20),  # off the lists: +91% from its open, not a doubler
+    }
+    got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(on_a(wed)))
+    assert {k: got[k] for k in SETTLE} == {**SETTLE, "settled": 2, "days_settled": 1}
+    up, down = row_of(db, "GAPUP"), row_of(db, "GAPDN")
+    assert (up["doubled"], up["up50"], down["doubled"], down["up50"]) == (False, False, True, True)
+    assert float(up["high_change"]) == pytest.approx(5.40 / 4.00 - 1)
+    assert float(up["close_change"]) == pytest.approx(3.20 / 4.00 - 1)
+    assert float(down["high_change"]) == pytest.approx(2.70 / 1.32 - 1)
+    assert float(down["close_change"]) == pytest.approx(2.00 / 1.32 - 1)
+    day = day_row(db, D)
+    assert (day["priced_d"], day["up50_count"]) == (3, 2)
+    assert [(d["symbol"], d["on"]) for d in day["doubled"]] == [("GAPDN", "A")]
+    assert day["doubled"][0]["high"] == pytest.approx(2.70 / 1.32 - 1)
+    assert day["doubled"][0]["close"] == pytest.approx(2.00 / 1.32 - 1)
+
+
 def test_a_double_on_thin_dollars_is_not_doubled(db):
     wed = {"THIN": wed_hot("THIN")}
     listed_thursday(db, wed)
@@ -660,7 +684,7 @@ def test_the_day_counts_every_doubler_and_marks_the_misses(db):
         "SPLT": d_bar(wed["SPLT"], 4.1, 2.5),  # no heat on J, a reverse split 10 sessions before
         "UP60": d_bar(wed["UP60"], 3.2, 2.2),  # up 60%, not doubled
         "UPSP": d_bar(wed["UPSP"], 3.2, 2.2),  # up 60% with a split dated D: not counted
-        "SPLD": d_bar(wed["SPLD"], 4.4, 4.2, open=4.2, volume=500_000.0),  # a split by shape: not counted
+        "SPLD": d_bar(wed["SPLD"], 6.4, 6.0, open=4.2, volume=500_000.0),  # up 52% from its open, a split by shape: not counted
         "QUIET": d_bar(wed["QUIET"], 2.04, 2.0),
         "HALT": wed["HALT"],  # no bar on D: not priced
         "DEAR": d_bar(wed["DEAR"], 60.0, 55.0),  # $25 on J: outside the band

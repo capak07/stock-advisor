@@ -4,12 +4,14 @@ A stock is on the watch list for the session after J when it is in the universe 
 $20.00, at least 25 earlier bars, not a suspected unrecorded split) and has heat on J: a +20% day, a high at twice the
 previous close in the last 20 bars, a double over 5 bars (not across a suspected unrecorded split), or 10x its usual
 volume. List A adds a reverse split in the
-30 sessions through J. The next day D is judged against J's close and is void when a split touches J-1, J or D.
+30 sessions through J. The next day D is judged from its own regular-session open (owner 2026-12-08: a move before
+the open belongs on Pre & after hours) and is void when a split touches J-1, J or D.
 
 Nothing here places an order, sizes a position or sends an alert. Split events are `(day, ratio)` as Yahoo gives
 them (0.04 is 1-for-25); an event's day maps to the first bar on or after it.
 """
 
+import math
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -144,21 +146,29 @@ def split_after(events: SplitEvents, j_day: date) -> bool:
 
 
 def next_day(s: Series, j: int, d: int) -> NextDay:
-    """How D traded against J's close."""
-    j_close = float(s.close[j])
+    """How D traded from its own regular-session open (owner 2026-12-08: the move before the open is Pre & after
+    hours' to count, not Spike watch's): D's high and close against D's open, doubled and up 50% on D's high over D's
+    open, each only on at least MIN_D_DOLLAR traded on D. `j` is unused here (the signature is kept). An open that is
+    not a positive number gives NaN changes and neither mark, so the settle makes the row `no_price` and the day's
+    count skips it."""
+    d_open = float(s.open[d])
     d_high, d_close = float(s.high[d]), float(s.close[d])
     d_dollar = d_close * float(s.volume[d])
     liquid = d_dollar >= MIN_D_DOLLAR
+    if math.isfinite(d_open) and d_open > 0:
+        high_x, close_x = d_high / d_open, d_close / d_open
+    else:
+        high_x = close_x = math.nan
     return NextDay(
-        d_open=float(s.open[d]),
+        d_open=d_open,
         d_high=d_high,
         d_low=float(s.low[d]),
         d_close=d_close,
         d_dollar=d_dollar,
-        high_change=d_high / j_close - 1,
-        close_change=d_close / j_close - 1,
-        doubled=liquid and _at_least(d_high / j_close, DOUBLE_X),
-        up50=liquid and _at_least(d_high / j_close, UP50_X),
+        high_change=high_x - 1,
+        close_change=close_x - 1,
+        doubled=liquid and _at_least(high_x, DOUBLE_X),
+        up50=liquid and _at_least(high_x, UP50_X),
     )
 
 

@@ -187,7 +187,8 @@ test('the record counts a settled double, and the earlier morning folds to one l
       { symbol: 'ZQX', high: 1.1, close: 0.2, on: 'none' },
     ],
   })
-  const settled = { day: daysAgo(1), jDay: daysAgo(2), status: 'settled' as const, dOpen: 2.1, dLow: 1.9, dDollar: 900_000 }
+  // results are stored from D's open (owner 2026-12-08): ZS3's high 4.40 is +120% and its close 3.20 +60% from 2.00
+  const settled = { day: daysAgo(1), jDay: daysAgo(2), status: 'settled' as const, dOpen: 2, dLow: 1.9, dDollar: 900_000 }
   await seedSpikeRow({ ...settled, symbol: 'ZS3', floatValue: 1, dHigh: 4.4, dClose: 3.2, highChange: 1.2, closeChange: 0.6, doubled: true, up50: true })
   await seedSpikeRow({ ...settled, symbol: 'ZS4', floatValue: 2, dHigh: 2.2, dClose: 1.94, highChange: 0.1, closeChange: -0.03, doubled: false, up50: false })
   await seedSpikeRow({ day: daysAgo(1), jDay: daysAgo(2), symbol: 'ZS5', floatValue: 3, status: 'void' })
@@ -198,11 +199,14 @@ test('the record counts a settled double, and the earlier morning folds to one l
   await expect(record.getByRole('table')).toBeVisible()
   expect(await recordCells(page, 'spike-record-a')).toEqual(['2', '1', '1 (50.0%)', '1', '+28.5%', '1 of 2'])
   await expect(record.getByTestId('spike-record-f')).toContainText('No names on 1 morning')
-  await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 1.")
+  await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more from the open: 1; in that morning's top 10: 1.")
   await expect(record.getByTestId('spike-misses')).toHaveText(
-    "Across all cheap stocks, 2 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 1.",
+    "Across all cheap stocks, 2 doubled from the open on 1 morning; on a list the night before: 1; in that morning's top 10: 1.",
   )
-  await expect(record).toContainText('top 10 each morning, since the first list')
+  await expect(record).toContainText('top 10 each morning, from the open, since the first list')
+  await expect(page.getByText('top 10 · from the open', { exact: true })).toBeVisible()
+  await expect(lists(page).getByRole('columnheader', { name: 'From the open' })).toBeVisible()
+  await expect(lists(page).getByRole('columnheader', { name: 'Result' })).toHaveCount(0)
 
   // today's list is the only open one; the earlier morning is folded to one line, and opens to its results
   await expect(lists(page)).toHaveCount(1)
@@ -266,6 +270,7 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   expect(why.y).toBeGreaterThanOrEqual(now.y + now.height - 1)
   expect(why.width).toBeGreaterThan(stock.width + pre.width - 1)
   await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
+  await expect(first.locator('td.ch-result .ch-k')).toHaveText('From the open')
 })
 
 test('the record counts only the top 10 each morning showed', async ({ page }) => {
@@ -299,9 +304,9 @@ test('the record counts only the top 10 each morning showed', async ({ page }) =
 
   const record = page.getByTestId('spike-record')
   expect((await recordCells(page, 'spike-record-a')).slice(0, 3)).toEqual(['10', '1', '0 (0.0%)'])
-  await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more the next day: 1; in that morning's top 10: 0.")
+  await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more from the open: 1; in that morning's top 10: 0.")
   await expect(record.getByTestId('spike-misses')).toHaveText(
-    "Across all cheap stocks, 1 doubled on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
+    "Across all cheap stocks, 1 doubled from the open on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",
   )
 
   const list = lists(page).first()

@@ -36,9 +36,9 @@ function Notes() {
 /**
  * Spike watch (owner 2026-12-04): each morning before the open, the pipeline lists the cheap US stocks whose tradable
  * shares just shrank (a recent reverse split, List A, or a float under a million shares, List F) and that showed heat
- * on the last session, and settles each list the next morning. Each list is ranked by the pre-market move and shows
- * its top 10 (owner 2026-12-05). Laid out like +5% Chance and Model top 10 (owner 2026-12-07): the newest list with a
- * simple Price now (the server action `refreshSpikeNow`: when the page opens, every minute during the list day's
+ * on the last session, and settles each list the next morning, every result from the listing day's open (owner
+ * 2026-12-08). Each list is ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Laid out like +5%
+ * Chance and Model top 10 (owner 2026-12-07): the newest list with a simple Price now (the server action `refreshSpikeNow`: when the page opens, every minute during the list day's
  * session, and on its Refresh), the record since the first list as a small table, the 5 earlier mornings each folded
  * to one line, and the notes folded. When the newest list is not today's (New York), a line under the heading says why
  * (lib/spikes spikesNotice). If the tables cannot be read (migration 0025 not applied yet), it says so instead of
@@ -88,7 +88,7 @@ export default async function SpikesPage() {
             <section className="card card-pad enter" aria-labelledby="spike-earlier-h">
               <div className="section-head ch-head">
                 <h2 id="spike-earlier-h">Earlier mornings</h2>
-                <span className="label">top 10 · next close against the close before listing</span>
+                <span className="label">top 10 · from the open</span>
               </div>
               {earlier.slice(0, EARLIER).map((list) => (
                 <SpikeFold key={list.day.day} day={list.day} rows={list.rows} />

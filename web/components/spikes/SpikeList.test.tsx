@@ -190,7 +190,7 @@ describe('SpikeList', () => {
     const html = renderToStaticMarkup(<SpikeList day={day({ listed: 12 })} rows={ranked(12)} refresh={refresh} />)
     expect([...html.matchAll(/data-testid="spike-now"/g)]).toHaveLength(10)
     const heads = [...html.matchAll(/role="columnheader"[^>]*>([^<]*)</g)].map((m) => m[1])
-    expect(heads).toEqual(['#', 'Stock', 'Why listed', 'Pre-market', 'Price now', 'Result'])
+    expect(heads).toEqual(['#', 'Stock', 'Why listed', 'Pre-market', 'Price now', 'From the open'])
   })
 
   it('says no stock matched on a morning that listed none, still with the float coverage', () => {
@@ -237,6 +237,8 @@ describe('SpikeList', () => {
       row({ id: 6, symbol: 'ZS6', status: 'void' }),
     ].map((r, i) => ({ ...r, floatValue: 1_000_000 + i }))
     const shown = rowsOf(renderToStaticMarkup(<SpikeList day={day()} rows={rows} />))
+    // stacked on a narrow card, each result sits under its label: results count from the listing day's open
+    for (const r of shown) expect(r).toContain('<span class="ch-k" aria-hidden="true">From the open</span>')
     expect(shown[0]).toContain('Doubled')
     expect(shown[0]).toContain('close +60.0%')
     expect(shown[1]).toContain('Up 50%')

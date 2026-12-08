@@ -25,7 +25,7 @@ import {
 import { nowStatus } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
-/** A row's next-day result: doubled, up 50% or its close against J's close; or why it has none. */
+/** A row's result from the listing day's open: doubled, up 50% or its close from the open; or why it has none. */
 function Result({ row }: { row: SpikeRow }) {
   if (row.status === 'open') return <span className="sub">Not settled yet</span>
   if (row.status === 'void') return <span className="sub">Void: split</span>
@@ -97,7 +97,7 @@ function Row({ row, place, now }: { row: SpikeRow; place: number; now: NowPrices
         </td>
       )}
       <td role="cell" className="ch-result r">
-        <K>Result</K>
+        <K>From the open</K>
         <Result row={row} />
       </td>
     </tr>
@@ -128,7 +128,7 @@ function SpikeTable({ shown, labelledBy, now }: { shown: SpikeRow[]; labelledBy:
               </th>
             )}
             <th role="columnheader" className="r">
-              Result
+              From the open
             </th>
           </tr>
         </thead>
@@ -194,8 +194,8 @@ function Foot({ day, rows, shown, unpriced }: { day: SpikeDay; rows: SpikeRow[];
  * The newest morning's list, a card (owner 2026-12-07: "show clear list and the price now column to be simple like
  * the 5% chance and model top 10 pages"): its day, how many of the listed it shows, the order note, then each stock's
  * place, symbol and name, why it is listed (lib/spikes shrankLine over heatLine), the 8:20 pre-market move over its
- * price and time, and its next-day result; under it the foot line. With `refresh` (the page passes the server action
- * `refreshSpikeNow`), a Price now column and a Refresh button: each stock's live price and its change since today's
+ * price and time, and its result from the listing day's open (owner 2026-12-08); under it the foot line. With
+ * `refresh` (the page passes the server action `refreshSpikeNow`), a Price now column and a Refresh button: each stock's live price and its change since today's
  * open, asked when the page opens, every minute in the list day's session while the tab is in view (from the open when
  * the page opened before it) and on Refresh, never stored (components/useLiveNow); only the stocks shown are asked.
  * Display only: nothing is ordered.
@@ -253,9 +253,10 @@ export function SpikeList({
 
 /**
  * An earlier morning, folded (closed) to one line (owner 2026-12-07): its day, how many of its settled top 10 doubled
- * and rose 50% or more, and their median close against J's close (lib/spikes morningTally); or that it is not settled
- * yet, had nothing settled, or listed no stock (on a partial morning, that List F could not be checked). Open, the order note when it kept the usual order, the same table as
- * the newest list without Price now, and its foot line. Display only: nothing is ordered.
+ * and rose 50% or more from the open, and their median close from the open (lib/spikes morningTally); or that it is
+ * not settled yet, had nothing settled, or listed no stock (on a partial morning, that List F could not be checked).
+ * Open, the order note when it kept the usual order, the same table as the newest list without Price now, and its foot
+ * line. Display only: nothing is ordered.
  */
 export function SpikeFold({ day, rows }: { day: SpikeDay; rows: SpikeRow[] }) {
   const id = `spike-${day.day}-h`

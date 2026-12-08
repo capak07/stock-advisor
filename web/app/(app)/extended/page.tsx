@@ -2,10 +2,13 @@ import { ChevronRight, TriangleAlert } from 'lucide-react'
 import type { Metadata } from 'next'
 import { ExtendedFold, ExtendedList } from '@/components/extended/ExtendedList'
 import { ExtendedRecord } from '@/components/extended/ExtendedRecord'
+import { ForecastCard } from '@/components/extended/ForecastCard'
 import { ownerClient } from '@/lib/auth'
-import { loadExtended, type ExtendedData } from '@/lib/data/extended'
+import { loadExtended } from '@/lib/data/extended'
+import { loadForecast } from '@/lib/data/extended-forecast'
 import { EMPTY_LINE, EXTENDED_LINE, NOTES } from '@/lib/extended'
-import { refreshExtendedNow } from './actions'
+import { PAGE_LINE } from '@/lib/extended-forecast'
+import { refreshExtendedNow, refreshForecastNow } from './actions'
 
 export const metadata: Metadata = { title: 'Pre & after hours' }
 
@@ -32,6 +35,13 @@ function Notes() {
   )
 }
 
+/** A load's value, or its error's message (cut to 200 characters) to show instead of failing. */
+const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { value: null; error: string }> =>
+  load.then(
+    (value) => ({ value, error: null }),
+    (e: unknown) => ({ value: null, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) }),
+  )
+
 /**
  * Pre & after hours (owner 2026-12-07: "the same list as the spike page but for pre/post market hours ... it should
  * follow the same layout"): twice a trading day the pipeline (advisor/extended) lists the cheap US stocks trading at
@@ -40,19 +50,23 @@ function Notes() {
  * list with a Price now (the server action `refreshExtendedNow`), the record since the first list, the 6 earlier lists
  * folded, and the notes folded. If the tables cannot be read (migration 0026 not applied yet), it says so instead of
  * failing. Moves already happening, not a forecast: nothing is ordered.
+ *
+ * Above the lists, the Pre-market forecast (owner 2026-12-08; components/extended/ForecastCard): after 8 PM on a
+ * trading day, the cheap US stocks a model gives the highest chance to spike in the next pre-market, with its own
+ * Price now (`refreshForecastNow`), record, earlier nights and notes. Until migration 0027 is applied (its tables are
+ * missing) the page is as it was without it; any other error is said in its own banner, and the lists still show.
  */
 export default async function ExtendedPage() {
   const supabase = await ownerClient()
   if (!supabase) return null // the layout is showing the not-the-owner notice
-  let data: ExtendedData | null = null
-  let error: string | null = null
-  try {
-    data = await loadExtended(supabase)
-  } catch (e) {
-    error = (e instanceof Error ? e.message : String(e)).slice(0, 200)
-  }
+  const [extended, forecastLoad] = await Promise.all([settle(loadExtended(supabase)), settle(loadForecast(supabase))])
+  const { value: data, error } = extended
+  // null with no error: the forecast's tables are missing (migration 0027 not applied yet)
+  const { value: forecast, error: forecastError } = forecastLoad
   const lists = data?.lists ?? []
   const [newest, ...earlier] = lists
+  // the forecast first, the lists below it moves already happening; without the forecast's tables, the line as before
+  const line = data && lists.length === 0 ? EMPTY_LINE : forecast ? PAGE_LINE : EXTENDED_LINE
 
   return (
     <main className="page ch-page">
@@ -60,9 +74,16 @@ export default async function ExtendedPage() {
         <div style={{ minWidth: 0 }}>
           <div className="label">Under $20 · moving before the open and after the close</div>
           <h1 style={{ marginTop: 6 }}>Pre &amp; after hours</h1>
-          <p className="sub">{data && lists.length === 0 ? EMPTY_LINE : EXTENDED_LINE}</p>
+          <p className="sub">{line}</p>
         </div>
       </div>
+      {forecastError !== null && (
+        <div className="banner warn enter" role="alert" data-testid="xf-error">
+          <TriangleAlert />
+          <div>{`The pre-market forecast could not load: ${forecastError}`}</div>
+        </div>
+      )}
+      {forecast && <ForecastCard data={forecast} refresh={refreshForecastNow} />}
       {error !== null && (
         <div className="banner warn enter" role="alert" data-testid="ext-error">
           <TriangleAlert />

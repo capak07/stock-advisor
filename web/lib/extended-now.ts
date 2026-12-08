@@ -6,6 +6,9 @@
  * from 4:00 AM when it opened before it.
  * It reuses Spike watch's quote shape and hook (lib/spikes-now.ts, components/useLiveNow). Display only; nothing is
  * stored. Spec: docs/superpowers/specs/2026-12-07-extended-hours-design.md
+ *
+ * The Pre-market forecast's Price now (2026-12-08) is the same fetch for its 10 stocks, from 4:00 AM on the forecast's
+ * result day (`forecastSchedule`); the quote also carries the chart's first pre-market trade, its R until it settles.
  */
 
 import { nyTime } from './daytrade'
@@ -37,6 +40,22 @@ export function extendedSchedule(resultDay: string, now: string): { updates: Upd
   return { updates: 'early', next: (EXTENDED_OPEN - t.minutes) * 60_000 - sinceMinute + AFTER_START }
 }
 
+/** On a day before the forecast's result day, how long the page waits before asking again, in ms: an hour (4:00 AM is
+ * at least 4 hours off, a weekend days; asking again is cheap, as nothing is asked of Yahoo then). */
+const WAIT_DAY_BEFORE = 3_600_000
+
+/**
+ * The Pre-market forecast's Price now, at `now` (ISO), for a forecast settled on `resultDay` (its T+1): before 4:00 AM
+ * New York time on that day 'early' (the action asks nothing of Yahoo; the page shows a dash): on a day before it, it
+ * asks again in an hour, and on the day itself 5 seconds after 4:00 AM; then, as the lists (`extendedSchedule`), every
+ * minute to before 8:00 PM and after that never; after the result day, never (the latest trade is asked once, while
+ * the forecast's stocks are not all settled).
+ */
+export function forecastSchedule(resultDay: string, now: string): { updates: Updates; next: number | null } {
+  if (nyTime(now).day >= resultDay) return extendedSchedule(resultDay, now)
+  return { updates: 'early', next: WAIT_DAY_BEFORE }
+}
+
 /** The Refresh's message, from the quotes of the stocks asked, for a list of `total` shown stocks. */
 export function extendedMessage(quotes: Record<string, NowQuote>, total: number): { ok: boolean; message: string } {
   const got = Object.keys(quotes).length
@@ -57,10 +76,34 @@ interface ChartResult {
   indicators?: { quote?: { close?: unknown }[] }
 }
 
+/** A five-minute bar in seconds; the regular session opens at 9:30 AM New York time (minutes after midnight). */
+const BAR_S = 300
+const SESSION_OPEN = 9 * 60 + 30
+
+/**
+ * The first traded pre-market bar of New York's `day` (4:00 AM to before the 9:30 AM open), as the pipeline's
+ * forecast reads R: a bar on the 5-minute grid (Yahoo's live tick is not one) with a positive close; its close and its
+ * bar's end. Null when there is none.
+ */
+function firstPremarketOf(stamps: unknown[], closes: unknown[], day: string): { price: number; at: string } | null {
+  for (let i = 0; i < Math.min(stamps.length, closes.length); i++) {
+    const stamp = stamps[i]
+    const close = closes[i]
+    if (typeof stamp !== 'number' || !positive(close) || stamp % BAR_S !== 0) continue
+    const t = nyTime(new Date(stamp * 1000).toISOString())
+    if (t.day === day && t.minutes >= EXTENDED_OPEN && t.minutes < SESSION_OPEN) {
+      return { price: close, at: new Date((stamp + BAR_S) * 1000).toISOString() }
+    }
+  }
+  return null
+}
+
 /**
  * The latest trade from Yahoo's answer: the close of the last 5-minute bar that traded (any session), else the regular
  * session's price; null for anything but a positive US$ price. `at` is that bar's start (or Yahoo's regular-market
- * time). The day high and the open are left out: this page measures from the listing price.
+ * time). The day high and the open are left out: this page measures from the listing price. With a traded bar, also
+ * the first traded pre-market bar of that bar's New York day (`firstPremarket`, the Pre-market forecast's R) when the
+ * chart has one.
  */
 export function parseExtendedNow(body: unknown): NowQuote | null {
   const result = (body as { chart?: { result?: ChartResult[] | null } } | null)?.chart?.result?.[0]
@@ -73,7 +116,9 @@ export function parseExtendedNow(body: unknown): NowQuote | null {
       const stamp = stamps[i]
       const close = closes[i]
       if (typeof stamp === 'number' && positive(close)) {
-        return { price: close, dayHigh: null, open: null, at: new Date(stamp * 1000).toISOString() }
+        const at = new Date(stamp * 1000).toISOString()
+        const first = firstPremarketOf(stamps, closes, nyTime(at).day)
+        return { price: close, dayHigh: null, open: null, at, ...(first ? { firstPremarket: first } : {}) }
       }
     }
   }

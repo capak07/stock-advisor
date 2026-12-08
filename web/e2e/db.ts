@@ -3,6 +3,7 @@ import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
 import type { ChancePick } from '../lib/chance'
 import type { ExtendedDay, ExtendedRow } from '../lib/extended'
+import type { ForecastNight, ForecastRow } from '../lib/extended-forecast'
 import type { SpikeDay, SpikeRow } from '../lib/spikes'
 import { weekStart, type Weekly5Pick } from '../lib/weekly5'
 import type { Backtest, BacktestReport, Runner } from '../lib/runners'
@@ -988,6 +989,83 @@ export async function seedExtendedRow(over: Partial<ExtendedRow> = {}) {
     close_change: r.closeChange,
     up30: r.up30,
     up50: r.up50,
+    status: r.status,
+  })}`
+}
+
+/** One `extended_forecast_days` row (a Pre-market forecast night). Defaults: Mon 2026-12-07's night for Tuesday's
+ * pre-market (cutoff 8:00 PM New York), 812 of 5,412 answered stocks scored (830 in the band), not partial, not
+ * settled. */
+export async function seedForecastNight(over: Partial<ForecastNight> = {}) {
+  const n: ForecastNight = {
+    day: '2026-12-07',
+    resultDay: '2026-12-08',
+    cutoff: '2026-12-08T01:00:00Z',
+    universe: 5588,
+    answered: 5412,
+    inBand: 830,
+    scored: 812,
+    partial: false,
+    settledAt: null,
+    ...over,
+  }
+  await sql`insert into extended_forecast_days ${sql({
+    day: n.day,
+    result_day: n.resultDay,
+    cutoff: n.cutoff,
+    universe: n.universe,
+    answered: n.answered,
+    in_band: n.inBand,
+    scored: n.scored,
+    partial: n.partial,
+    model_version: 'l2-test',
+    settled_at: n.settledAt,
+  })}`
+}
+
+/** One `extended_forecast` row. Defaults: ZF1 (a made-up stock), chance rank 1 on Mon 2026-12-07's night at 22.5% (the
+ * model's own 30.1%, never shown): closed at US$2.23 (+31.2%, US$55.4M traded, 4.2x usual), +18.3% after hours on 12
+ * five-minute bars, not settled. */
+export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?: number } = {}) {
+  const r: ForecastRow & { rawChance: number } = {
+    day: '2026-12-07',
+    symbol: 'ZF1',
+    name: 'Zf One Corp',
+    chanceRank: 1,
+    moveRank: null,
+    chance: 0.225,
+    rawChance: 0.301,
+    tClose: 2.23,
+    dayChange: 0.312,
+    dollarVolume: 55_400_000,
+    dollarMultiple: 4.2,
+    ahMove: 0.183,
+    ahBars: 12,
+    rPrice: null,
+    rAt: null,
+    endChange: null,
+    spiked: null,
+    status: 'open',
+    ...over,
+  }
+  await sql`insert into extended_forecast ${sql({
+    day: r.day,
+    symbol: r.symbol,
+    name: r.name,
+    chance_rank: r.chanceRank,
+    move_rank: r.moveRank,
+    chance: r.chance,
+    raw_chance: r.rawChance,
+    t_close: r.tClose,
+    day_change: r.dayChange,
+    dollar_volume: r.dollarVolume,
+    dollar_multiple: r.dollarMultiple,
+    ah_move: r.ahMove,
+    ah_bars: r.ahBars,
+    r_price: r.rPrice,
+    r_at: r.rAt,
+    end_change: r.endChange,
+    spiked: r.spiked,
     status: r.status,
   })}`
 }

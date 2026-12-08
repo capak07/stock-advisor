@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { EMPTY_LINE, EMPTY_LIST_LINE, EXTENDED_LINE, NOTES, PARTIAL_LINE } from '../lib/extended'
+import { PAGE_LINE } from '../lib/extended-forecast'
 import { nyAt, resetData, seedExtendedDay, seedExtendedRow, sql } from './db'
 
 const lists = (page: Page) => page.getByTestId('ext-list')
@@ -43,7 +44,9 @@ test('the menu opens Pre & after hours after Spike watch and the page shows the 
   await expect(page.getByRole('heading', { name: 'Pre & after hours', level: 1 })).toBeVisible()
   await expect(sidebar.getByRole('link', { name: 'Pre & after hours' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByText('Under $20 · moving before the open and after the close')).toBeVisible()
-  await expect(page.getByText(EXTENDED_LINE)).toBeVisible()
+  // with the forecast's tables (migration 0027) the line says the forecast comes first; without them, as before
+  await expect(page.getByText(PAGE_LINE)).toBeVisible()
+  await expect(page.getByText(EXTENDED_LINE)).toHaveCount(0)
 
   await expect(lists(page)).toHaveCount(1)
   const newest = lists(page).first()

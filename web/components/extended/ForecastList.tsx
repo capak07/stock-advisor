@@ -1,0 +1,298 @@
+'use client'
+
+import { ChevronRight, RefreshCw } from 'lucide-react'
+import Link from 'next/link'
+import { K, toneOf } from '@/components/ListCells'
+import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
+import {
+  FORECAST_LINE,
+  NONE_SCORED_LINE,
+  PARTIAL_LINE,
+  RESULT_LABEL,
+  afterHoursLine,
+  chanceText,
+  closeLine,
+  endLine,
+  footLine,
+  forecastNow,
+  forecastTitle,
+  nightTally,
+  resultOf,
+  scoredLabel,
+  shownRows,
+  type ForecastNight,
+  type ForecastRow,
+} from '@/lib/extended-forecast'
+import { fmtPct, fmtPrice } from '@/lib/format'
+import { nowStatus, type NowQuote } from '@/lib/spikes-now'
+import { tickerHref } from '@/lib/ticker'
+
+/** The live prices for the Price now column: the quotes, the symbols asked, whether they wait for 4:00 AM, the day. */
+interface Now {
+  quotes: Record<string, NowQuote>
+  asked: Set<string>
+  waiting: boolean
+  resultDay: string
+}
+
+/** A row's result from the first pre-market trade (R): spiked or not with the 9:25 change, or why it has none. */
+function Result({ row }: { row: ForecastRow }) {
+  const result = resultOf(row)
+  if (result.kind !== 'spiked' && result.kind !== 'no_spike') return <span className="sub">{RESULT_LABEL[result.kind]}</span>
+  return (
+    <>
+      <span className={result.kind === 'spiked' ? 'num gain' : 'num'}>{RESULT_LABEL[result.kind]}</span>
+      {result.end !== null && (
+        <div className={`sub num ${toneOf(result.end)}`.trimEnd()} title="The last pre-market price against the first pre-market trade">
+          {endLine(result.end)}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * The Price now cell (lib/extended-forecast forecastNow): blank until the first prices arrive; a dash before 4:00 AM on
+ * the result day; then the latest trade over its change from the first pre-market trade when that is known, "No
+ * pre-market trade yet", or "No live price" for a stock Yahoo didn't price.
+ */
+function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
+  const cell = forecastNow(row, now.quotes[row.symbol], { asked: now.asked.has(row.symbol), waiting: now.waiting, resultDay: now.resultDay })
+  switch (cell.kind) {
+    case 'blank':
+      return null
+    case 'wait':
+      return (
+        <span className="num sub">
+          <span aria-hidden="true">—</span>
+          <span className="sr-only">From 4:00 AM</span>
+        </span>
+      )
+    case 'none':
+      return <span className="sub">No live price</span>
+    case 'no_trade':
+      return <span className="sub">No pre-market trade yet</span>
+    case 'price':
+      return (
+        <>
+          <span className="num">{fmtPrice(cell.price, 'USD')}</span>
+          {cell.change !== null && (
+            <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the first pre-market trade">
+              {`${fmtPct(cell.change * 100)} since first trade`}
+            </div>
+          )}
+        </>
+      )
+  }
+}
+
+function Row({ row, now }: { row: ForecastRow; now: Now | null }) {
+  return (
+    <tr role="row" data-testid="xf-row">
+      <td role="cell" className="ch-rk num">
+        {row.chanceRank}
+      </td>
+      <td role="rowheader" className="ch-stock">
+        <Link className="sym" href={tickerHref(row.symbol, 'stock')}>
+          {row.symbol}
+        </Link>
+        {row.name && <div className="sub ch-name">{row.name}</div>}
+      </td>
+      <td role="cell" className="sw-why" data-testid="xf-why">
+        <div className="sw-why1">
+          <b>After hours</b>
+          {` · ${afterHoursLine(row)}`}
+        </div>
+        <div className="sub">{closeLine(row)}</div>
+      </td>
+      {/* the chance sits where the lists' move does (ch-pre), beside the stock in the stacked layout */}
+      <td role="cell" className="ch-pre r" data-testid="xf-chance">
+        <K>Chance</K>
+        <span className="num ch-move">{chanceText(row.chance)}</span>
+      </td>
+      {now && (
+        <td role="cell" className="ch-now r" data-testid="xf-now">
+          <K>Price now</K>
+          <PriceNow row={row} now={now} />
+        </td>
+      )}
+      <td role="cell" className="ch-result r" data-testid="xf-result">
+        <K>Result</K>
+        <Result row={row} />
+      </td>
+    </tr>
+  )
+}
+
+/**
+ * A night's table: its 10 highest chances in chance-rank order, with `now` (the newest night, while its stocks are not
+ * all settled) a Price now column before the result. The lists' markup and styles (styles/pages.css
+ * `.ch-table.sw-table`): where it has less room than its columns need, each row becomes a stacked block, each value
+ * under its label (K).
+ */
+function ForecastTable({ shown, labelledBy, now }: { shown: ForecastRow[]; labelledBy: string; now: Now | null }) {
+  return (
+    <div className="dt-scroll ch-scroll">
+      <table role="table" className={`data-table ch-table sw-table${now ? ' ch-live' : ''}`} aria-labelledby={labelledBy}>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader">#</th>
+            <th role="columnheader">Stock</th>
+            <th role="columnheader">Why</th>
+            <th role="columnheader" className="r">
+              Chance
+            </th>
+            {now && (
+              <th role="columnheader" className="r">
+                Price now
+              </th>
+            )}
+            <th role="columnheader" className="r">
+              Result
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {shown.map((row) => (
+            <Row key={row.symbol} row={row} now={now} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** Under a night: that it scored nothing (when so), the quiet foot line and, on a partial night, the partial line. */
+function Foot({ night, shown }: { night: ForecastNight; shown: number }) {
+  return (
+    <>
+      {shown === 0 && (
+        <p className="sub sw-empty" data-testid="xf-none-scored">
+          {NONE_SCORED_LINE}
+        </p>
+      )}
+      <p className="sub sw-foot" data-testid="xf-foot">
+        {footLine(night)}
+      </p>
+      {night.partial && (
+        <p className="sw-partial" data-testid="xf-partial">
+          {PARTIAL_LINE}
+        </p>
+      )}
+    </>
+  )
+}
+
+/**
+ * The newest night, the top of the Pre-market forecast card: the night and the morning it is for, how many it shows of
+ * those scored and its time, the line, the 10 highest chances (each stock's place, symbol and name, why: its
+ * after-hours move and bars traded over T's close, day change and dollar volume with its multiple of the usual; the
+ * chance; the result from the first pre-market trade) and the foot line. While its stocks are not all settled, with
+ * `refresh` (the page passes the server action `refreshForecastNow`), a Price now column: from 4:00 AM New York time on
+ * the result day each stock's latest trade and its change from the first pre-market trade, asked when the page opens,
+ * every minute to 8:00 PM and on Refresh (components/useLiveNow); before 4:00 AM a dash and the time it starts. Display
+ * only: nothing is ordered.
+ */
+export function ForecastNewest({ night, rows, refresh }: { night: ForecastNight; rows: ForecastRow[]; refresh?: RefreshNow }) {
+  const shown = shownRows(rows)
+  const open = shown.some((r) => r.status === 'open')
+  const { live, result, pending, ask, quotes, asked } = useLiveNow(
+    open ? refresh : undefined,
+    shown.map((r) => r.symbol),
+    night.resultDay,
+  )
+  // the action asks nothing of Yahoo before 4:00 AM on the result day; it says so with 'early'
+  const waiting = result?.updates === 'early'
+  return (
+    <>
+      <div className="section-head ch-head">
+        <div className="xf-title">
+          <div className="label" id="xf-kicker">
+            Pre-market forecast
+          </div>
+          <h2 id="xf-h">{forecastTitle(night)}</h2>
+        </div>
+        <div className="ch-head-r">
+          <span className="label" data-testid="xf-scored">
+            {scoredLabel(night, shown.length)}
+          </span>
+          {live && !waiting && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label={pending ? 'Refreshing live prices' : 'Refresh live prices'}
+              disabled={pending}
+              onClick={ask}
+            >
+              <RefreshCw className={pending ? 'sw-spin' : undefined} />
+              Refresh
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="sub ch-order" data-testid="xf-line">
+        {FORECAST_LINE}
+      </p>
+      {result && (
+        <p className="sub ch-now-status" data-testid="xf-now-status" role="status">
+          {waiting ? result.message : nowStatus(result)}
+        </p>
+      )}
+      {shown.length > 0 && (
+        <ForecastTable
+          shown={shown}
+          labelledBy="xf-h"
+          now={live ? { quotes, asked, waiting, resultDay: night.resultDay } : null}
+        />
+      )}
+      <Foot night={night} shown={shown.length} />
+    </>
+  )
+}
+
+/**
+ * An earlier night, folded (closed) to one line: the night and its morning, how many of its 10 highest chances spiked
+ * and how many of its movers did (lib/extended-forecast nightTally: "3 of 10 spiked · movers 2 of 10"); or that it is
+ * not settled yet, had nothing settled, or scored none. Open, the same table without Price now, and its foot line.
+ */
+export function ForecastFold({ night, rows }: { night: ForecastNight; rows: ForecastRow[] }) {
+  const id = `xf-${night.day}-h`
+  const shown = shownRows(rows)
+  const model = nightTally(rows, 'model')
+  const movers = nightTally(rows, 'movers')
+  return (
+    <details className="ch-fold" data-testid="xf-earlier">
+      <summary>
+        <ChevronRight className="chev" aria-hidden />
+        <span className="ch-fold-day" id={id}>
+          {forecastTitle(night)}
+        </span>
+        <span className="ch-fold-top">
+          {shown.length === 0 ? (
+            'None scored'
+          ) : night.settledAt === null ? (
+            'Not settled yet'
+          ) : model.names === 0 ? (
+            'Nothing settled'
+          ) : (
+            <>
+              <b>{model.spiked}</b>
+              {` of ${model.names} spiked`}
+              {movers.names > 0 && (
+                <>
+                  {' · movers '}
+                  <b>{movers.spiked}</b>
+                  {` of ${movers.names}`}
+                </>
+              )}
+            </>
+          )}
+        </span>
+      </summary>
+      <div className="ch-fold-body">
+        {shown.length > 0 && <ForecastTable shown={shown} labelledBy={id} now={null} />}
+        <Foot night={night} shown={shown.length} />
+      </div>
+    </details>
+  )
+}

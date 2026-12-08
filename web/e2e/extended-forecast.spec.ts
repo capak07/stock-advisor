@@ -1,0 +1,253 @@
+import { expect, test, type Page } from '@playwright/test'
+import { E2E_NOW_COOKIE } from '../lib/clock'
+import { EMPTY_LINE as LISTS_EMPTY_LINE } from '../lib/extended'
+import { EMPTY_LINE, FORECAST_LINE, NONE_SCORED_LINE, NOTES, PAGE_LINE, PARTIAL_LINE, RECORD_LINE } from '../lib/extended-forecast'
+import { nyAt, resetData, seedExtendedDay, seedExtendedRow, seedForecastNight, seedForecastRow, sql } from './db'
+
+const card = (page: Page) => page.getByTestId('xf-card')
+const rows = (page: Page) => card(page).getByTestId('xf-row')
+const folds = (page: Page) => card(page).getByTestId('xf-earlier')
+/** A record row's values as shown (the phone labels are hidden at this width). */
+const recordCells = (page: Page, id: string) => card(page).getByTestId('xf-record').getByTestId(id).getByRole('cell').allInnerTexts()
+/** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts): Price now starts at 4:00 AM New
+ * York time on the forecast's result day. */
+const pinServerClock = (page: Page, at: Date) =>
+  page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
+const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
+/** Counts the page's server-action calls from now on (with no list seeded, only the forecast's `refreshForecastNow`). */
+function countAsks(page: Page): () => number {
+  let asks = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.headers()['next-action'] !== undefined) asks += 1
+  })
+  return () => asks
+}
+
+/** The chances of chance ranks 1 to 12 (isotonic steps: several stocks share one). */
+const CHANCES = [0.4, 0.364, 0.319, 0.273, 0.273, 0.225, 0.225, 0.225, 0.2, 0.18, 0.15, 0.12]
+
+/** Mon 2026-12-07's night (the default): 12 stocks by chance and one mover outside the 30. */
+async function seedTwelve() {
+  await seedForecastNight()
+  for (const [i, chance] of CHANCES.entries()) {
+    await seedForecastRow({ symbol: `ZF${String(i + 1).padStart(2, '0')}`, chanceRank: i + 1, chance, rawChance: chance + 0.1, ahBars: 12 - i })
+  }
+  await seedForecastRow({ symbol: 'ZMV', name: 'Zm Mover Inc', chanceRank: null, moveRank: 1, chance: 0.01, ahMove: 0.9 })
+}
+
+test.beforeEach(resetData)
+
+test("the forecast sits above the lists, and the page's line says it comes first", async ({ page }) => {
+  await seedExtendedDay()
+  await seedExtendedRow()
+  await seedForecastNight({ settledAt: '2026-12-09T00:35:00Z' })
+  await seedForecastRow({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006 })
+  await page.goto('/extended')
+  await expect(page.getByText(PAGE_LINE)).toBeVisible()
+  const forecast = (await card(page).boundingBox())!
+  const list = (await page.getByTestId('ext-list').boundingBox())!
+  expect(forecast.y + forecast.height).toBeLessThanOrEqual(list.y)
+  // settled: the result carries the answer, with no Price now
+  await expect(rows(page).first().getByTestId('xf-result')).toContainText('No spike')
+  await expect(rows(page).first().getByTestId('xf-result')).toContainText('9:25 −0.6%')
+  await expect(card(page).getByTestId('xf-now')).toHaveCount(0)
+})
+
+test("the newest night shows its 10 highest chances, and before 4:00 AM on the result day Price now waits", async ({ page }) => {
+  await pinServerClock(page, nyAt('2026-12-07', '21:00'))
+  await page.clock.install()
+  await seedTwelve()
+  const asks = countAsks(page)
+  await page.goto('/extended')
+
+  await expect(card(page).getByText('Pre-market forecast', { exact: true })).toBeVisible()
+  await expect(card(page).getByRole('heading', { name: "Monday, Dec 7 · for Tuesday's pre-market", level: 2 })).toBeVisible()
+  await expect(card(page).getByTestId('xf-scored')).toHaveText('10 of 812 scored · as of 8:00 PM')
+  await expect(card(page).getByTestId('xf-line')).toHaveText(FORECAST_LINE)
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['ZF01', 'ZF02', 'ZF03', 'ZF04', 'ZF05', 'ZF06', 'ZF07', 'ZF08', 'ZF09', 'ZF10'])
+  expect(await rows(page).locator('td.ch-rk').allTextContents()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'])
+  expect(await rows(page).locator('[data-testid="xf-chance"] .num').allTextContents()).toEqual(
+    ['40.0%', '36.4%', '31.9%', '27.3%', '27.3%', '22.5%', '22.5%', '22.5%', '20.0%', '18.0%'],
+  )
+  const why = rows(page).first().getByTestId('xf-why')
+  await expect(why).toContainText('After hours · +18.3% · 12 five-minute bars traded')
+  await expect(why).toContainText('Close US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
+  await expect(rows(page).first().getByTestId('xf-result')).toHaveText(/Not settled yet/)
+  await expect(card(page).getByTestId('xf-foot')).toHaveText('18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.')
+
+  // Price now: nothing live before 4:00 AM on Tuesday, and Yahoo is not asked; the page asks the server again within the hour
+  await expect(card(page).getByTestId('xf-now-status')).toHaveText('Price now starts at 4:00 AM New York time on Tuesday.')
+  await expect(rows(page).first().getByTestId('xf-now')).toContainText('—')
+  await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
+  expect(asks()).toBe(1)
+  await page.clock.runFor(3_601_000)
+  await expect.poll(asks).toBe(2)
+})
+
+test('Price now from 4:00 AM on the result day: the latest trade, and its change from the first pre-market trade once known', async ({ page }) => {
+  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$112 from its 5-minute bars of Mon 2026-11-23, 9:30 to
+  // 10:30 AM New York (no pre-market bar), and fails NOPE; so the night is Friday's, for Monday's pre-market
+  await pinServerClock(page, nyAt('2026-11-23', '08:30'))
+  await page.clock.install()
+  const fri = { day: '2026-11-20' }
+  await seedForecastNight({ ...fri, resultDay: '2026-11-23', cutoff: '2026-11-21T01:00:00Z', scored: 3, inBand: 3 })
+  await seedForecastRow({ ...fri, symbol: 'ZF1' })
+  // settled already (its R stored) while the others wait: its change runs from the stored R
+  await seedForecastRow({ ...fri, symbol: 'ZF2', chanceRank: 2, status: 'settled', spiked: false, rPrice: 100, rAt: '2026-11-23T09:05:00Z', endChange: 0.02 })
+  await seedForecastRow({ ...fri, symbol: 'NOPE', name: null, chanceRank: 3 })
+  const asks = countAsks(page)
+  await page.goto('/extended')
+
+  await expect(card(page).getByRole('heading', { name: "Friday, Nov 20 · for Monday's pre-market" })).toBeVisible()
+  const now = card(page).getByTestId('xf-now')
+  await expect(now.nth(0)).toContainText('US$112.00')
+  await expect(now.nth(0)).not.toContainText('since first trade')
+  await expect(now.nth(1)).toContainText('US$112.00')
+  await expect(now.nth(1)).toContainText('+12.0% since first trade')
+  await expect(now.nth(1).locator('.sub')).toHaveClass(/\bgain\b/)
+  await expect(now.nth(2)).toHaveText(/No live price/)
+  await expect(card(page).getByTestId('xf-now-status')).toHaveText(
+    new RegExp(`^Live prices for 2 of 3, pre- and after-hours included\\. ${STATUS_TIME} Updates every minute\\.$`),
+  )
+  expect(asks()).toBe(1)
+  await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
+  await page.clock.runFor(61_000)
+  await expect.poll(asks).toBe(2)
+})
+
+test('Price now says when a stock has no pre-market trade yet', async ({ page }) => {
+  // the stub's latest trade is Monday morning's; on Tuesday at 5:00 AM that is no pre-market trade yet
+  await pinServerClock(page, nyAt('2026-11-24', '05:00'))
+  await seedForecastNight({ day: '2026-11-23', resultDay: '2026-11-24', cutoff: '2026-11-24T01:00:00Z', scored: 1, inBand: 1 })
+  await seedForecastRow({ day: '2026-11-23' })
+  await page.goto('/extended')
+  await expect(card(page).getByTestId('xf-now')).toHaveText(/No pre-market trade yet/)
+})
+
+test('the record counts settled nights, the movers by move rank, and earlier nights fold to one line', async ({ page }) => {
+  await pinServerClock(page, nyAt('2026-12-07', '21:00'))
+  await seedForecastNight()
+  await seedForecastRow({ moveRank: 1 })
+  const fri = { day: '2026-12-04' }
+  await seedForecastNight({ ...fri, resultDay: '2026-12-07', cutoff: '2026-12-05T01:00:00Z', settledAt: '2026-12-08T00:35:00Z' })
+  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, rPrice: 2, endChange: 0.041 })
+  await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, rPrice: 2, endChange: -0.12 })
+  await seedForecastRow({ ...fri, symbol: 'ZA3', chanceRank: 3, status: 'no_trade', spiked: false })
+  await seedForecastRow({ ...fri, symbol: 'ZA4', chanceRank: 4, status: 'void' })
+  await seedForecastRow({ ...fri, symbol: 'ZA5', chanceRank: 5, status: 'no_price' })
+  // movers outside the shown 10: one not in the 30, one ranked 25th
+  await seedForecastRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, rPrice: 1, endChange: 0.35 })
+  await seedForecastRow({ ...fri, symbol: 'ZM3', chanceRank: 25, moveRank: 3, status: 'settled', spiked: false, rPrice: 1, endChange: 0.06 })
+  const thu = { day: '2026-12-03' }
+  await seedForecastNight({ ...thu, resultDay: '2026-12-04', cutoff: '2026-12-04T01:00:00Z', settledAt: '2026-12-05T00:35:00Z' })
+  await seedForecastRow({ ...thu, symbol: 'ZB1', status: 'settled', spiked: true, rPrice: 3, endChange: 0.2 })
+
+  await page.goto('/extended')
+  // model: ZA1-ZA3 and ZB1 (void and no price out), 2 spiked, median 9:25 over ZA1, ZA2, ZB1
+  expect(await recordCells(page, 'xf-record-model')).toEqual(['2', '4', '2 (50.0%)', '+4.1%'])
+  // movers: ZA1, ZM1 and ZM3, whatever their chance rank; the open night's mover is not counted
+  expect(await recordCells(page, 'xf-record-movers')).toEqual(['2', '3', '2 (66.7%)', '+6.0%'])
+  await expect(card(page).getByTestId('xf-record-line')).toHaveText(RECORD_LINE)
+
+  await expect(folds(page)).toHaveCount(2)
+  await expect(folds(page).nth(0).locator('summary')).toHaveText("Friday, Dec 4 · for Monday's pre-market1 of 3 spiked · movers 2 of 3")
+  await expect(folds(page).nth(1).locator('summary')).toHaveText("Thursday, Dec 3 · for Friday's pre-market1 of 1 spiked")
+  await folds(page).nth(0).locator('summary').click()
+  const results = folds(page).nth(0).getByTestId('xf-result')
+  expect(await folds(page).nth(0).locator('a.sym').allTextContents()).toEqual(['ZA1', 'ZA2', 'ZA3', 'ZA4', 'ZA5'])
+  await expect(results.nth(0)).toContainText('Spiked')
+  await expect(results.nth(0)).toContainText('9:25 +4.1%')
+  await expect(results.nth(1)).toContainText('No spike')
+  await expect(results.nth(1)).toContainText('9:25 −12.0%')
+  await expect(results.nth(2)).toContainText('No pre-market trade')
+  await expect(results.nth(3)).toContainText('Void: split')
+  await expect(results.nth(4)).toContainText('No price')
+  await expect(folds(page).nth(0).getByTestId('xf-now')).toHaveCount(0)
+
+  // the notes, folded
+  const notes = card(page).getByTestId('xf-notes')
+  await expect(notes.locator('summary')).toHaveText(`Notes${NOTES.length} notes`)
+  await expect(notes.getByText(NOTES[0])).toBeHidden()
+  await notes.locator('summary').click()
+  for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()
+})
+
+test('a partial night says so, and a night that scored nothing says that', async ({ page }) => {
+  await seedForecastNight({ partial: true, answered: 3900, scored: 0, inBand: 0 })
+  await page.goto('/extended')
+  await expect(card(page).getByTestId('xf-partial')).toHaveText(PARTIAL_LINE)
+  await expect(card(page).getByTestId('xf-none-scored')).toHaveText(NONE_SCORED_LINE)
+  await expect(card(page).getByTestId('xf-scored')).toHaveText('as of 8:00 PM')
+  await expect(card(page).getByTestId('xf-foot')).toHaveText('Yahoo answered for 3,900 of 5,588 stocks.')
+  await expect(card(page).locator('table.ch-table')).toHaveCount(0)
+  await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
+})
+
+test('before the first forecast the card says when it comes', async ({ page }) => {
+  await page.goto('/extended')
+  await expect(card(page).getByRole('heading', { name: 'Pre-market forecast', level: 2 })).toBeVisible()
+  await expect(card(page).getByTestId('xf-empty')).toHaveText(EMPTY_LINE)
+  await expect(rows(page)).toHaveCount(0)
+  await expect(card(page).getByTestId('xf-notes')).toHaveCount(0)
+  // the lists' own line before their first list, as before
+  await expect(page.getByText(LISTS_EMPTY_LINE)).toBeVisible()
+})
+
+test('when the forecast cannot be read the page says so and still shows the lists', async ({ page }) => {
+  await seedExtendedDay({ settledAt: '2026-12-09T00:30:00Z' })
+  await seedExtendedRow({ status: 'settled', rOpen: 2.4, rLow: 2.2, rHigh: 2.6, rClose: 2.5, highChange: 0.04, closeChange: 0, up30: false, up50: false })
+  await sql`revoke select on extended_forecast_days from authenticated`
+  try {
+    await page.goto('/extended')
+    await expect(page.getByTestId('xf-error')).toHaveText(/^The pre-market forecast could not load: permission denied for table extended_forecast_days/)
+    await expect(card(page)).toHaveCount(0)
+    await expect(page.getByTestId('ext-list')).toHaveCount(1)
+    await expect(page.getByTestId('ext-record')).toBeVisible()
+  } finally {
+    await sql`grant select on extended_forecast_days to authenticated`
+  }
+})
+
+test('nothing scrolls sideways at any width, and on a phone each forecast stock is a block', async ({ page }) => {
+  // live (Price now shown): Friday's night on Monday morning, as in the Price now test
+  await pinServerClock(page, nyAt('2026-11-23', '08:30'))
+  const fri = { day: '2026-11-20' }
+  await seedForecastNight({ ...fri, resultDay: '2026-11-23', cutoff: '2026-11-21T01:00:00Z' })
+  for (let i = 0; i < 10; i += 1) {
+    await seedForecastRow({ ...fri, symbol: `ZW${String(i).padStart(2, '0')}`, name: 'A Rather Long Company Name Holdings Inc', chanceRank: i + 1, chance: CHANCES[i] })
+  }
+  const thu = { day: '2026-11-19' }
+  await seedForecastNight({ ...thu, resultDay: '2026-11-20', cutoff: '2026-11-20T01:00:00Z', settledAt: '2026-11-21T00:35:00Z' })
+  await seedForecastRow({ ...thu, symbol: 'ZE1', status: 'settled', spiked: true, rPrice: 1, endChange: 0.123 })
+  await page.goto('/extended')
+  await folds(page).first().locator('summary').click()
+  await expect(folds(page).first().getByTestId('xf-row').first()).toBeVisible()
+  await expect(rows(page).first().getByTestId('xf-now')).toContainText('US$112.00')
+
+  const overflows = () =>
+    page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await overflows()
+    expect(sideways, `at ${width}px`).toHaveLength(3)
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
+  }
+
+  // on a phone each stock is a block: the stock beside its chance, Price now and the result under them, why across the
+  // bottom; the values are labelled
+  await page.setViewportSize({ width: 390, height: 844 })
+  const first = rows(page).first()
+  const stock = (await first.locator('td.ch-stock').boundingBox())!
+  const chance = (await first.getByTestId('xf-chance').boundingBox())!
+  const now = (await first.getByTestId('xf-now').boundingBox())!
+  const why = (await first.getByTestId('xf-why').boundingBox())!
+  expect(chance.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
+  expect(Math.abs(chance.y - stock.y)).toBeLessThan(2)
+  expect(now.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+  expect(why.y).toBeGreaterThanOrEqual(now.y + now.height - 1)
+  await expect(first.locator('[data-testid="xf-chance"] .ch-k')).toHaveText('Chance')
+  await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
+  await expect(card(page).getByTestId('xf-record').locator('.ch-k').first()).toBeVisible()
+})

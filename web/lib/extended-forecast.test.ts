@@ -1,0 +1,239 @@
+import { describe, expect, it } from 'vitest'
+import {
+  EMPTY_LINE,
+  FORECAST_LINE,
+  NOTES,
+  PAGE_LINE,
+  RESULT_LABEL,
+  afterHoursLine,
+  chanceText,
+  closeLine,
+  endLine,
+  footLine,
+  forecastNow,
+  forecastTitle,
+  isMissingForecast,
+  nightTally,
+  resultOf,
+  scoredLabel,
+  shareOf,
+  shownRows,
+  sincePremarketOpen,
+  tallyOf,
+  waitLine,
+  type ForecastNight,
+  type ForecastRow,
+} from './extended-forecast'
+import type { NowQuote } from './spikes-now'
+
+/** A made-up night: Mon 2026-12-07 for Tuesday's pre-market (cutoff 8:00 PM New York, 01:00 UTC), 812 scored, open. */
+const night = (over: Partial<ForecastNight> = {}): ForecastNight => ({
+  day: '2026-12-07',
+  resultDay: '2026-12-08',
+  cutoff: '2026-12-08T01:00:00Z',
+  universe: 5588,
+  answered: 5412,
+  inBand: 830,
+  scored: 812,
+  partial: false,
+  settledAt: null,
+  ...over,
+})
+
+/** A made-up stock: chance rank 1 at 22.5%, closed at US$2.23 (+31.2%, US$55.4M, 4.2x usual), +18.3% after hours on
+ * 12 bars, not settled. */
+const row = (over: Partial<ForecastRow> = {}): ForecastRow => ({
+  day: '2026-12-07',
+  symbol: 'ZF1',
+  name: 'Zf One Corp',
+  chanceRank: 1,
+  moveRank: null,
+  chance: 0.225,
+  tClose: 2.23,
+  dayChange: 0.312,
+  dollarVolume: 55_400_000,
+  dollarMultiple: 4.2,
+  ahMove: 0.183,
+  ahBars: 12,
+  rPrice: null,
+  rAt: null,
+  endChange: null,
+  spiked: null,
+  status: 'open',
+  ...over,
+})
+
+describe('the title and label', () => {
+  it("names the night and the morning it is for, from New York dates", () => {
+    expect(forecastTitle(night())).toBe("Monday, Dec 7 · for Tuesday's pre-market")
+    // a Friday night is for Monday; a night before a holiday for the session after it
+    expect(forecastTitle(night({ day: '2026-12-04', resultDay: '2026-12-07' }))).toBe("Friday, Dec 4 · for Monday's pre-market")
+    expect(forecastTitle(night({ day: '2026-11-25', resultDay: '2026-11-27' }))).toBe("Wednesday, Nov 25 · for Friday's pre-market")
+  })
+
+  it('says how many of those scored it shows, and its time', () => {
+    expect(scoredLabel(night(), 10)).toBe('10 of 812 scored · as of 8:00 PM')
+    expect(scoredLabel(night({ scored: 1234 }), 10)).toBe('10 of 1,234 scored · as of 8:00 PM')
+    expect(scoredLabel(night({ scored: 4 }), 4)).toBe('4 scored · as of 8:00 PM')
+    expect(scoredLabel(night({ scored: 0 }), 0)).toBe('as of 8:00 PM')
+    // summer time: 8:00 PM EDT is 00:00 UTC
+    expect(scoredLabel(night({ cutoff: '2026-09-16T00:00:00Z' }), 10)).toBe('10 of 812 scored · as of 8:00 PM')
+  })
+
+  it('keeps the copy of the design', () => {
+    expect(FORECAST_LINE).toBe(
+      "Cheap US stocks most likely to spike in the next pre-market, by a model of tonight's after-hours trading: the 10 highest chances, built after 8 PM. A spike: 2 of 3 traded five-minute bars 10% or more above the first pre-market trade. A forecast, not a promise; nothing is ordered.",
+    )
+    expect(EMPTY_LINE).toBe('The first forecast is built after 8 PM New York time on a trading day.')
+    expect(PAGE_LINE).toMatch(/^First, a forecast/)
+    expect(PAGE_LINE).toContain('moves already happening')
+    expect(waitLine('2026-12-08')).toBe('Price now starts at 4:00 AM New York time on Tuesday.')
+  })
+
+  it("has the design's notes and the calibration note, and never promises", () => {
+    expect(NOTES).toHaveLength(7)
+    expect(NOTES[0]).toContain('58 nights (Sep 15 to Dec 4, 2026)')
+    expect(NOTES).toContain(
+      'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
+    )
+    for (const line of [...NOTES, FORECAST_LINE, PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell)\b/i)
+  })
+})
+
+describe('the shown rows', () => {
+  it("shows chance ranks 1 to 10 by chance rank; ranks 11 to 30 and the movers alone only feed the record", () => {
+    const rows = [
+      ...Array.from({ length: 12 }, (_, i) => row({ symbol: `C${12 - i}`, chanceRank: 12 - i })),
+      row({ symbol: 'M1', chanceRank: null, moveRank: 1 }),
+    ]
+    expect(shownRows(rows).map((r) => r.symbol)).toEqual(['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10'])
+  })
+})
+
+describe('the cells', () => {
+  it('shows the calibrated chance with one decimal', () => {
+    expect(chanceText(0.225)).toBe('22.5%')
+    expect(chanceText(0.4)).toBe('40.0%')
+    expect(chanceText(0.000485)).toBe('0.0%')
+  })
+
+  it("says why: the after-hours move and bars, then T's close, day change and dollar volume with its multiple", () => {
+    expect(afterHoursLine(row())).toBe('+18.3% · 12 five-minute bars traded')
+    expect(afterHoursLine(row({ ahMove: -0.02, ahBars: 1 }))).toBe('−2.0% · 1 five-minute bar traded')
+    expect(afterHoursLine(row({ ahMove: null, ahBars: 0 }))).toBe('no trade by 8 PM')
+    expect(closeLine(row())).toBe('Close US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
+    expect(closeLine(row({ dayChange: null, dollarMultiple: null, tClose: 0.4512 }))).toBe('Close US$0.4512 · US$55.4M traded')
+  })
+
+  it('reads each result from the first pre-market trade', () => {
+    const labels = [
+      row({ status: 'settled', spiked: true, endChange: 0.041 }),
+      row({ status: 'settled', spiked: false, endChange: -0.006 }),
+      row({ status: 'no_trade', spiked: false }),
+      row({ status: 'void' }),
+      row({ status: 'no_price' }),
+      row(),
+    ].map((r) => RESULT_LABEL[resultOf(r).kind])
+    expect(labels).toEqual(['Spiked', 'No spike', 'No pre-market trade', 'Void: split', 'No price', 'Not settled yet'])
+    expect(resultOf(row({ status: 'settled', spiked: true, endChange: 0.041 }))).toEqual({ kind: 'spiked', end: 0.041 })
+    expect(endLine(0.041)).toBe('9:25 +4.1%')
+    expect(endLine(-0.006)).toBe('9:25 −0.6%')
+  })
+
+  it('says how many were dropped before scoring and how many Yahoo answered', () => {
+    expect(footLine(night())).toBe('18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.')
+    expect(footLine(night({ inBand: 812 }))).toBe('Yahoo answered for 5,412 of 5,588 stocks.')
+  })
+})
+
+describe('Price now', () => {
+  /** New York's clock (EST, UTC-5) on Tue 2026-12-08 or `date`. */
+  const at = (clock: string, date = '2026-12-08') => new Date(`${date}T${clock}-05:00`).toISOString()
+  const quote = (over: Partial<NowQuote> = {}): NowQuote => ({ price: 2.5, dayHigh: null, open: null, at: at('05:10:00'), ...over })
+  const live = { asked: true, waiting: false, resultDay: '2026-12-08' }
+
+  it('counts a trade from 4:00 AM on the result day', () => {
+    expect(sincePremarketOpen(at('04:00:00'), '2026-12-08')).toBe(true)
+    expect(sincePremarketOpen(at('03:59:00'), '2026-12-08')).toBe(false)
+    expect(sincePremarketOpen(at('19:55:00', '2026-12-07'), '2026-12-08')).toBe(false)
+    expect(sincePremarketOpen(at('09:00:00', '2026-12-09'), '2026-12-08')).toBe(true)
+  })
+
+  it('is blank until asked, and a dash before 4:00 AM on the result day', () => {
+    expect(forecastNow(row(), quote(), { ...live, asked: false })).toEqual({ kind: 'blank' })
+    expect(forecastNow(row(), undefined, { ...live, waiting: true })).toEqual({ kind: 'wait' })
+  })
+
+  it("says when Yahoo didn't price it, or it has no pre-market trade yet", () => {
+    expect(forecastNow(row(), undefined, live)).toEqual({ kind: 'none' })
+    // the latest trade is the evening before: no pre-market trade yet
+    expect(forecastNow(row(), quote({ at: at('19:55:00', '2026-12-07') }), live)).toEqual({ kind: 'no_trade' })
+  })
+
+  it('shows the latest trade and its change from R: the stored one, else the chart\'s first pre-market trade', () => {
+    const first = { price: 2, at: at('04:05:00') }
+    expect(forecastNow(row(), quote({ firstPremarket: first }), live)).toEqual({ kind: 'price', price: 2.5, change: 0.25 })
+    const stored = forecastNow(row({ rPrice: 2.4, status: 'settled' }), quote({ firstPremarket: first }), live)
+    expect(stored.kind === 'price' && stored.change).toBeCloseTo(2.5 / 2.4 - 1, 12)
+    // without either (or a first trade of another day), only the latest trade
+    expect(forecastNow(row(), quote(), live)).toEqual({ kind: 'price', price: 2.5, change: null })
+    expect(forecastNow(row(), quote({ at: at('09:00:00', '2026-12-09'), firstPremarket: { price: 2, at: at('04:05:00', '2026-12-09') } }), live)).toEqual({
+      kind: 'price',
+      price: 2.5,
+      change: null,
+    })
+  })
+})
+
+describe('the record', () => {
+  const settledA = night({ day: '2026-12-04', resultDay: '2026-12-07', settledAt: '2026-12-08T00:35:00Z' })
+  const settledB = night({ day: '2026-12-03', resultDay: '2026-12-04', settledAt: '2026-12-05T00:35:00Z' })
+  const open = night()
+  const a = { day: '2026-12-04' }
+  const rows = [
+    row({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05 }),
+    row({ ...a, symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1 }),
+    row({ ...a, symbol: 'A3', chanceRank: 3, status: 'no_trade', spiked: false }),
+    row({ ...a, symbol: 'A4', chanceRank: 4, status: 'void' }),
+    row({ ...a, symbol: 'A5', chanceRank: 5, status: 'no_price' }),
+    // a mover with a chance rank past 10 counts for the movers only; a mover outside the 30 too
+    row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3 }),
+    row({ ...a, symbol: 'A7', chanceRank: null, moveRank: 3, status: 'settled', spiked: false, endChange: 0.5 }),
+    row({ day: '2026-12-03', symbol: 'B1', chanceRank: 1, status: 'settled', spiked: true, endChange: 0.2 }),
+    // an open night is not counted
+    row({ symbol: 'C1', chanceRank: 1, moveRank: 1 }),
+  ]
+  const nights = [open, settledA, settledB]
+
+  it("tallies the model's top 10 over settled nights: void and no price out, no pre-market trade a non-spike", () => {
+    // names A1, A2, A3, B1; spiked A1, B1; median 9:25 over A1, A2, B1 (A3 had no trade)
+    expect(tallyOf(rows, nights, 'model')).toEqual({ nights: 2, names: 4, spiked: 2, median: 0.05, traded: 3 })
+  })
+
+  it('tallies the movers by move rank, whatever their chance', () => {
+    expect(tallyOf(rows, nights, 'movers')).toEqual({ nights: 2, names: 3, spiked: 2, median: 0.3, traded: 3 })
+  })
+
+  it('takes the middle two for an even count, and is empty before the first settled night', () => {
+    const even = tallyOf(rows.slice(0, 2), [settledA], 'model')
+    expect(even.median).toBeCloseTo(-0.025, 12)
+    expect(tallyOf(rows, [open], 'model')).toEqual({ nights: 0, names: 0, spiked: 0, median: null, traded: 0 })
+    expect(shareOf({ nights: 2, names: 4, spiked: 2, median: null, traded: 0 })).toBe('(50.0%)')
+  })
+
+  it("tallies one night's two lists for its folded line", () => {
+    const nightA = rows.filter((r) => r.day === '2026-12-04')
+    expect(nightTally(nightA, 'model')).toMatchObject({ names: 3, spiked: 1 })
+    expect(nightTally(nightA, 'movers')).toMatchObject({ names: 3, spiked: 2 })
+  })
+})
+
+describe('isMissingForecast', () => {
+  it("knows the missing-table error of the forecast's tables, and nothing else", () => {
+    expect(isMissingForecast({ code: 'PGRST205', message: "Could not find the table 'public.extended_forecast_days' in the schema cache" })).toBe(true)
+    expect(isMissingForecast({ code: '42P01', message: 'relation "public.extended_forecast" does not exist' })).toBe(true)
+    expect(isMissingForecast({ code: '42P01', message: 'relation "public.extended_days" does not exist' })).toBe(false)
+    expect(isMissingForecast({ code: '42501', message: 'permission denied for table extended_forecast_days' })).toBe(false)
+    expect(isMissingForecast(null)).toBe(false)
+  })
+})

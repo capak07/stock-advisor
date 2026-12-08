@@ -2,7 +2,8 @@
 
 import { ownerClient } from '@/lib/auth'
 import { serverNow } from '@/lib/data/clock'
-import { extendedMessage, extendedSchedule, fetchExtendedNow } from '@/lib/extended-now'
+import { waitLine } from '@/lib/extended-forecast'
+import { extendedMessage, extendedSchedule, fetchExtendedNow, forecastSchedule } from '@/lib/extended-now'
 import { askedSymbols, isListDay, type NowResult } from '@/lib/spikes-now'
 
 /** A listed symbol as the pipeline stores it; anything else sent to this action is dropped. */
@@ -24,5 +25,25 @@ export async function refreshExtendedNow(symbols: string[], day: string): Promis
 
   const quotes = await fetchExtendedNow(askedSymbols(wanted))
   const schedule = extendedSchedule(day, await serverNow())
+  return { ...extendedMessage(quotes, wanted.length), quotes, at: Date.now(), ...schedule }
+}
+
+/**
+ * The Pre-market forecast's live prices: the same fetch for the forecast's shown stocks (never more than 60). `day` is
+ * the forecast's result day (its T+1). Before 4:00 AM New York time on that day nothing is asked of Yahoo: the answer
+ * says when Price now starts and when to ask again (`forecastSchedule` at the server's time, which the browser tests
+ * pin). From 4:00 AM, the latest trade, pre-market included, every minute to 8:00 PM. Nothing is stored.
+ */
+export async function refreshForecastNow(symbols: string[], day: string): Promise<NowResult> {
+  const supabase = await ownerClient()
+  const none = { quotes: {}, at: Date.now(), updates: null, next: null }
+  if (!supabase) return { ok: false, message: 'Only the owner can refresh prices.', ...none }
+  if (!isListDay(day)) return { ok: false, message: 'No forecast day to price.', ...none }
+  const wanted = [...new Set((Array.isArray(symbols) ? symbols : []).filter((s) => typeof s === 'string' && SYMBOL.test(s)))]
+  if (wanted.length === 0) return { ok: false, message: 'No forecast stocks to price.', ...none }
+
+  const schedule = forecastSchedule(day, await serverNow())
+  if (schedule.updates === 'early') return { ok: true, message: waitLine(day), quotes: {}, at: Date.now(), ...schedule }
+  const quotes = await fetchExtendedNow(askedSymbols(wanted))
   return { ...extendedMessage(quotes, wanted.length), quotes, at: Date.now(), ...schedule }
 }

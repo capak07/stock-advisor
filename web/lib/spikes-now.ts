@@ -32,6 +32,11 @@ export interface NowQuote {
   open: number | null
   /** When Yahoo last priced it (ISO). */
   at: string
+  /**
+   * Pre & after hours only (lib/extended-now.ts): the first traded pre-market bar (4:00 AM on) of the latest bar's New
+   * York day, its close and its bar's end (ISO), as the forecast's R; absent when the chart has none.
+   */
+  firstPremarket?: { price: number; at: string }
 }
 
 /** What the page's Refresh gets back (the server action `refreshSpikeNow`). */

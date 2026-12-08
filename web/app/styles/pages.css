@@ -583,6 +583,19 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-rec.sw-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 4; }
 }
 
+/* ---------- Pre & after hours: the Pre-market forecast card (owner 2026-12-08) ---------- */
+/* One card above the lists, in their styles (table, record, folds, notes): the card's name a small label over the
+   night's title; the record, the earlier nights and the notes each under a hairline. No new colour. */
+.xf-title { min-width: 0; }
+.xf-title .label { margin-bottom: 6px; }
+.xf-part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.xf-part > .section-head { margin-bottom: 6px; }
+.xf-rec .ch-rec-grp { width: 30%; }
+/* Phone: the record's four values in two rows beside a wider name ("Biggest after-hours movers"). */
+@media (max-width: 767px) {
+  .ch-rec.xf-rec tbody tr { grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); }
+}
+
 /* ---------- today_1.html ---------- */
 .today-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .today-col { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }

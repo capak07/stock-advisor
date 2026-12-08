@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extendedMessage, extendedSchedule, fetchExtendedNow, parseExtendedNow } from './extended-now'
+import { extendedMessage, extendedSchedule, fetchExtendedNow, forecastSchedule, parseExtendedNow } from './extended-now'
 import { AUTO_EVERY, nowStatus, type NowQuote } from './spikes-now'
 
 /** Mon 2026-12-07 on New York's clock (EST, UTC-5). */
@@ -27,6 +27,27 @@ describe('extendedSchedule', () => {
     expect(extendedSchedule('2026-12-08', at('20:00:00'))).toEqual(never)
     expect(extendedSchedule('2026-12-07', at('10:00:00', '2026-12-08'))).toEqual(never)
     expect(extendedSchedule('2026-12-07', at('10:00:00', '2026-12-05'))).toEqual(never) // a Saturday
+  })
+})
+
+describe('forecastSchedule (the Pre-market forecast, result day Tue 2026-12-08)', () => {
+  const minute = { updates: 'minute', next: AUTO_EVERY }
+  const never = { updates: null, next: null }
+
+  it('waits before 4:00 AM on the result day: hourly on a day before it, then 5 seconds after 4:00', () => {
+    expect(forecastSchedule('2026-12-08', at('21:00:00'))).toEqual({ updates: 'early', next: 3_600_000 })
+    expect(forecastSchedule('2026-12-08', at('23:59:00'))).toEqual({ updates: 'early', next: 3_600_000 })
+    expect(forecastSchedule('2026-12-08', at('03:30:00', '2026-12-08'))).toEqual({ updates: 'early', next: 30 * 60_000 + 5_000 })
+    // a Friday night is for Monday: through the weekend it waits too
+    expect(forecastSchedule('2026-12-07', at('21:00:00', '2026-12-04'))).toEqual({ updates: 'early', next: 3_600_000 })
+    expect(forecastSchedule('2026-12-07', at('12:00:00', '2026-12-05'))).toEqual({ updates: 'early', next: 3_600_000 })
+  })
+
+  it('asks every minute from 4:00 AM to before 8:00 PM on the result day, then never', () => {
+    expect(forecastSchedule('2026-12-08', at('04:00:00', '2026-12-08'))).toEqual(minute)
+    expect(forecastSchedule('2026-12-08', at('19:59:00', '2026-12-08'))).toEqual(minute)
+    expect(forecastSchedule('2026-12-08', at('20:00:00', '2026-12-08'))).toEqual(never)
+    expect(forecastSchedule('2026-12-08', at('09:00:00', '2026-12-09'))).toEqual(never)
   })
 })
 
@@ -67,6 +88,28 @@ describe('parseExtendedNow', () => {
     expect(parseExtendedNow(chart([], [], { regularMarketPrice: 0 }))).toBeNull()
     expect(parseExtendedNow({ chart: { result: null } })).toBeNull()
     expect(parseExtendedNow(null)).toBeNull()
+  })
+
+  /** Epoch seconds of New York's clock (EST) on Tue 2026-12-08 or `date`. */
+  const s = (clock: string, date = '2026-12-08') => Date.parse(`${date}T${clock}-05:00`) / 1000
+
+  it("also gives the day's first traded pre-market bar, its close and its bar's end (the forecast's R)", () => {
+    // 3:55 AM is before the pre-market, 4:00 did not trade, 4:12:13 is Yahoo's live tick (off the 5-minute grid)
+    const stamps = [s('03:55:00'), s('04:00:00'), s('04:05:00'), s('04:10:00'), s('04:12:13')]
+    const q = parseExtendedNow(chart(stamps, [1.9, null, 2, 2.1, 2.2]))
+    expect(q?.price).toBe(2.2)
+    expect(q?.firstPremarket).toEqual({ price: 2, at: new Date(`2026-12-08T04:10:00-05:00`).toISOString() })
+  })
+
+  it('gives no first pre-market bar when the day has none: only regular bars, only a live tick, or another day', () => {
+    const regular = parseExtendedNow(chart([s('09:30:00'), s('09:35:00')], [3, 3.1]))
+    expect(regular?.price).toBe(3.1)
+    expect(regular && 'firstPremarket' in regular).toBe(false)
+    expect(parseExtendedNow(chart([s('04:02:13')], [2]))?.firstPremarket).toBeUndefined()
+    // yesterday's pre-market does not count for a latest bar of today
+    expect(parseExtendedNow(chart([s('04:05:00', '2026-12-07'), s('10:00:00')], [2, 3]))?.firstPremarket).toBeUndefined()
+    // nor with no traded bar (the regular session's price)
+    expect(parseExtendedNow(chart([s('04:05:00')], [null]))?.firstPremarket).toBeUndefined()
   })
 })
 

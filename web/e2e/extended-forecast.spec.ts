@@ -124,6 +124,15 @@ test('Price now says when a stock has no pre-market trade yet', async ({ page })
   await expect(card(page).getByTestId('xf-now')).toHaveText(/No pre-market trade yet/)
 })
 
+test('from 9:30 AM on the result day, a stock with no pre-market trade has none', async ({ page }) => {
+  // the stub's latest trade is Monday morning's; on Tuesday at 9:45 AM the pre-market is over without a trade
+  await pinServerClock(page, nyAt('2026-11-24', '09:45'))
+  await seedForecastNight({ day: '2026-11-23', resultDay: '2026-11-24', cutoff: '2026-11-24T01:00:00Z', scored: 1, inBand: 1 })
+  await seedForecastRow({ day: '2026-11-23' })
+  await page.goto('/extended')
+  await expect(card(page).getByTestId('xf-now')).toHaveText(/No pre-market trade$/)
+})
+
 test('the record counts settled nights, the movers by move rank, and earlier nights fold to one line', async ({ page }) => {
   await pinServerClock(page, nyAt('2026-12-07', '21:00'))
   await seedForecastNight()
@@ -170,6 +179,23 @@ test('the record counts settled nights, the movers by move rank, and earlier nig
   await expect(notes.getByText(NOTES[0])).toBeHidden()
   await notes.locator('summary').click()
   for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()
+})
+
+test('a night enters the record once its top 10 and movers are settled, though its 27th still waits', async ({ page }) => {
+  await pinServerClock(page, nyAt('2026-12-07', '21:00'))
+  await seedForecastNight()
+  await seedForecastRow({ moveRank: 1 })
+  // Friday's night is not marked settled: its 27th (not shown, not a mover) waits for a price
+  const fri = { day: '2026-12-04' }
+  await seedForecastNight({ ...fri, resultDay: '2026-12-07', cutoff: '2026-12-05T01:00:00Z' })
+  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 1, status: 'settled', spiked: true, rPrice: 2, endChange: 0.041 })
+  await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'no_trade', spiked: false })
+  await seedForecastRow({ ...fri, symbol: 'Z27', chanceRank: 27 })
+
+  await page.goto('/extended')
+  expect(await recordCells(page, 'xf-record-model')).toEqual(['1', '2', '1 (50.0%)', '+4.1%'])
+  expect(await recordCells(page, 'xf-record-movers')).toEqual(['1', '1', '1 (100.0%)', '+4.1%'])
+  await expect(folds(page).nth(0).locator('summary')).toHaveText("Friday, Dec 4 · for Monday's pre-market1 of 2 spiked · movers 1 of 1")
 })
 
 test('a partial night says so, and a night that scored nothing says that', async ({ page }) => {

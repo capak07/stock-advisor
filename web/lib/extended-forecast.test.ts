@@ -12,6 +12,7 @@ import {
   footLine,
   forecastNow,
   forecastTitle,
+  inRecord,
   isMissingForecast,
   nightTally,
   resultOf,
@@ -150,7 +151,8 @@ describe('Price now', () => {
   /** New York's clock (EST, UTC-5) on Tue 2026-12-08 or `date`. */
   const at = (clock: string, date = '2026-12-08') => new Date(`${date}T${clock}-05:00`).toISOString()
   const quote = (over: Partial<NowQuote> = {}): NowQuote => ({ price: 2.5, dayHigh: null, open: null, at: at('05:10:00'), ...over })
-  const live = { asked: true, waiting: false, resultDay: '2026-12-08' }
+  /** Answered at 5:10 AM on the result day. */
+  const live = { asked: true, waiting: false, resultDay: '2026-12-08', at: at('05:10:00') }
 
   it('counts a trade from 4:00 AM on the result day', () => {
     expect(sincePremarketOpen(at('04:00:00'), '2026-12-08')).toBe(true)
@@ -167,7 +169,14 @@ describe('Price now', () => {
   it("says when Yahoo didn't price it, or it has no pre-market trade yet", () => {
     expect(forecastNow(row(), undefined, live)).toEqual({ kind: 'none' })
     // the latest trade is the evening before: no pre-market trade yet
-    expect(forecastNow(row(), quote({ at: at('19:55:00', '2026-12-07') }), live)).toEqual({ kind: 'no_trade' })
+    expect(forecastNow(row(), quote({ at: at('19:55:00', '2026-12-07') }), live)).toEqual({ kind: 'no_trade_yet' })
+  })
+
+  it('from 9:30 AM on the result day, a stock with no pre-market trade has none', () => {
+    const evening = quote({ at: at('19:55:00', '2026-12-07') })
+    expect(forecastNow(row(), evening, { ...live, at: at('09:29:59') })).toEqual({ kind: 'no_trade_yet' })
+    expect(forecastNow(row(), evening, { ...live, at: at('09:30:00') })).toEqual({ kind: 'no_trade' })
+    expect(forecastNow(row(), evening, { ...live, at: at('08:00:00', '2026-12-09') })).toEqual({ kind: 'no_trade' })
   })
 
   it('shows the latest trade and its change from R: the stored one, else the chart\'s first pre-market trade', () => {
@@ -219,6 +228,27 @@ describe('the record', () => {
     expect(even.median).toBeCloseTo(-0.025, 12)
     expect(tallyOf(rows, [open], 'model')).toEqual({ nights: 0, names: 0, spiked: 0, median: null, traded: 0 })
     expect(shareOf({ nights: 2, names: 4, spiked: 2, median: null, traded: 0 })).toBe('(50.0%)')
+  })
+
+  it('counts a night once none of its top 10 and movers is open: its ranks 11 to 30 do not hold it back', () => {
+    // the night itself is not marked settled: its 27th, halted since, waits for a price
+    const waiting = night({ day: '2026-12-02', resultDay: '2026-12-03' })
+    const w = { day: '2026-12-02' }
+    const more = [
+      row({ ...w, symbol: 'W1', chanceRank: 1, status: 'settled', spiked: true, endChange: 0.15 }),
+      row({ ...w, symbol: 'W2', chanceRank: 27, status: 'open' }),
+      row({ ...w, symbol: 'W3', chanceRank: null, moveRank: 1, status: 'no_trade', spiked: false }),
+    ]
+    const every = [...nights, waiting]
+    expect(tallyOf([...rows, ...more], every, 'model')).toEqual({ nights: 3, names: 5, spiked: 3, median: 0.1, traded: 4 })
+    expect(tallyOf([...rows, ...more], every, 'movers')).toEqual({ nights: 3, names: 4, spiked: 2, median: 0.3, traded: 3 })
+    expect(inRecord(waiting, more)).toBe(true)
+    // one of its movers still open: out of the record, as a night with nothing stored until it is marked settled
+    const moverOpen = [...more.slice(0, 2), row({ ...w, symbol: 'W3', chanceRank: null, moveRank: 1 })]
+    expect(tallyOf([...rows, ...moverOpen], every, 'model').nights).toBe(2)
+    expect(inRecord(waiting, moverOpen)).toBe(false)
+    expect(inRecord(waiting, [])).toBe(false)
+    expect(inRecord(settledA, [])).toBe(true)
   })
 
   it("tallies one night's two lists for its folded line", () => {

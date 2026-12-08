@@ -53,7 +53,7 @@ const row = (over: Partial<ForecastRow> = {}): ForecastRow => ({
 
 const refresh = async (): Promise<NowResult> => ({ ok: true, message: 'Live prices for 0 of 0.', quotes: {}, at: 0, updates: null, next: null })
 
-const data = (over: Partial<ForecastData> = {}): ForecastData => ({ nights: [{ night: night(), rows: [row()] }], history: [], settled: [], ...over })
+const data = (over: Partial<ForecastData> = {}): ForecastData => ({ nights: [{ night: night(), rows: [row()] }], history: [], allNights: [], ...over })
 
 /** The text of markup, tags dropped, entities read. */
 const text = (html: string): string => html.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'").replaceAll('&amp;', '&')
@@ -76,7 +76,7 @@ const summaryOf = (html: string): string => html.split('</summary>')[0]
 
 describe('ForecastCard', () => {
   it('before the first forecast says when it comes, and nothing else', () => {
-    const html = renderToStaticMarkup(<ForecastCard data={{ nights: [], history: [], settled: [] }} refresh={refresh} />)
+    const html = renderToStaticMarkup(<ForecastCard data={{ nights: [], history: [], allNights: [] }} refresh={refresh} />)
     expect(html).toContain('>Pre-market forecast</h2>')
     expect(html).toContain(EMPTY_LINE)
     expect(html).not.toContain('<table')
@@ -163,13 +163,13 @@ describe('ForecastCard', () => {
       row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3 }),
       row({ symbol: 'OPEN', chanceRank: 1, moveRank: 1 }),
     ]
-    const html = renderToStaticMarkup(<ForecastCard data={data({ history, settled: [settledNight] })} />)
+    const html = renderToStaticMarkup(<ForecastCard data={data({ history, allNights: [night(), settledNight] })} />)
     expect(recordText(html, 'xf-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 9:25−2.5%')
     expect(recordText(html, 'xf-record-movers')).toBe('Biggest after-hours moversNights1Names2Spiked2 (100.0%)Median at 9:25+17.5%')
     expect(text(html)).toContain(RECORD_LINE)
     const empty = renderToStaticMarkup(<ForecastCard data={data()} />)
     expect(recordText(empty, 'xf-record-model')).toBe('Model top 10Nothing settled yet')
-    const noNames = renderToStaticMarkup(<ForecastCard data={data({ settled: [settledNight] })} />)
+    const noNames = renderToStaticMarkup(<ForecastCard data={data({ allNights: [settledNight] })} />)
     expect(recordText(noNames, 'xf-record-movers')).toBe('Biggest after-hours moversNo names on 1 night')
   })
 
@@ -202,6 +202,15 @@ describe('ForecastFold', () => {
     // open, the same table without Price now
     expect(symbols(html)).toEqual(['A1', 'A2', 'A3'])
     expect(html).not.toContain('Price now')
+  })
+
+  it('folds a night once its top 10 and movers are settled, before the night itself is marked settled', () => {
+    const rows = [
+      row({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05 }),
+      row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: false, endChange: 0.03 }),
+    ]
+    const html = renderToStaticMarkup(<ForecastFold night={{ ...settledNight, settledAt: null }} rows={rows} />)
+    expect(text(summaryOf(html))).toBe("Friday, Dec 4 · for Monday's pre-market1 of 1 spiked · movers 1 of 2")
   })
 
   it('says when a night is not settled, had nothing settled, or scored none', () => {

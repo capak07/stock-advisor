@@ -89,8 +89,9 @@ const toRow = (r: RowDb): ForecastRow => ({
 
 /**
  * The Pre-market forecast card: the newest 7 nights with their rows, and every night's top 10 and movers with every
- * settled night for the record. Null when the tables are missing (migration 0027 not applied yet): the page then shows
- * the lists as before. Any other error throws, and the page says so.
+ * night for the record (it counts a night once none of those rows is open: lib/extended-forecast inRecord). Null when
+ * the tables are missing (migration 0027 not applied yet): the page then shows the lists as before. Any other error
+ * throws, and the page says so.
  */
 export async function loadForecast(supabase: Supabase): Promise<ForecastData | null> {
   const newest = await supabase.from('extended_forecast_days').select(NIGHT_COLUMNS).order('day', { ascending: false }).limit(NIGHTS)
@@ -99,8 +100,8 @@ export async function loadForecast(supabase: Supabase): Promise<ForecastData | n
     throw new Error(newest.error.message)
   }
   const nights = (newest.data as NightDb[]).map(toNight)
-  if (nights.length === 0) return { nights: [], history: [], settled: [] }
-  const [historyRows, settledNights] = await Promise.all([
+  if (nights.length === 0) return { nights: [], history: [], allNights: [] }
+  const [historyRows, everyNight] = await Promise.all([
     fetchAll((from, to) =>
       supabase
         .from('extended_forecast')
@@ -111,12 +112,7 @@ export async function loadForecast(supabase: Supabase): Promise<ForecastData | n
         .range(from, to),
     ),
     fetchAll((from, to) =>
-      supabase
-        .from('extended_forecast_days')
-        .select(NIGHT_COLUMNS)
-        .not('settled_at', 'is', null)
-        .order('day', { ascending: false })
-        .range(from, to),
+      supabase.from('extended_forecast_days').select(NIGHT_COLUMNS).order('day', { ascending: false }).range(from, to),
     ),
   ])
   const history = (historyRows as RowDb[]).map(toRow)
@@ -125,6 +121,6 @@ export async function loadForecast(supabase: Supabase): Promise<ForecastData | n
   return {
     nights: nights.map((night) => ({ night, rows: byNight.get(night.day) ?? [] })),
     history,
-    settled: (settledNights as NightDb[]).map(toNight),
+    allNights: (everyNight as NightDb[]).map(toNight),
   }
 }

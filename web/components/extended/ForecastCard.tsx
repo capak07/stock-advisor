@@ -69,7 +69,8 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
 
 /**
  * The record since the first forecast, a small table as the lists' (lib/extended-forecast tallyOf): the model's top 10
- * against the 10 biggest after-hours movers of the same nights, over settled nights only: the nights and names, how
+ * against the 10 biggest after-hours movers of the same nights, over settled nights only (a night once none of its top
+ * 10 and movers is open, whatever its ranks 11 to 30: lib/extended-forecast inRecord): the nights and names, how
  * many spiked and their share, and the median 9:25 change from the first pre-market trade over the names that traded
  * before the open (the line under it says what is counted).
  */
@@ -100,7 +101,7 @@ function Record({ data }: { data: ForecastData }) {
         </thead>
         <tbody role="rowgroup">
           {GROUPS.map(({ group, label, testId }) => (
-            <RecordRow key={group} label={label} testId={testId} t={tallyOf(data.history, data.settled, group)} />
+            <RecordRow key={group} label={label} testId={testId} t={tallyOf(data.history, data.allNights, group)} />
           ))}
         </tbody>
       </table>

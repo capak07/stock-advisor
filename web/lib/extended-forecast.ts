@@ -73,8 +73,8 @@ export interface ForecastData {
   nights: ForecastNightRows[]
   /** Every night's 10 highest chances and 10 biggest after-hours movers, of any status: the record counts these. */
   history: ForecastRow[]
-  /** Every settled night, newest first. */
-  settled: ForecastNight[]
+  /** Every night, newest first, marked settled or not: the record counts those `inRecord`. */
+  allNights: ForecastNight[]
 }
 
 /** How many of a night's highest chances the card shows, and how many movers the record compares them with. */
@@ -192,14 +192,21 @@ export function footLine(night: ForecastNight): string {
 
 // ---------- Price now ----------
 
-/** Pre-market opens at 4:00 AM New York time (minutes after midnight). */
+/** Pre-market opens at 4:00 AM and ends at the 9:30 AM open, New York time (minutes after midnight). */
 const PRE_OPEN = 4 * 60
+const SESSION_OPEN = 9 * 60 + 30
+
+/** `at` (ISO) is `minutes` after midnight New York time on `resultDay`, or a later day. */
+const fromMinute = (at: string, resultDay: string, minutes: number): boolean => {
+  const t = nyTime(at)
+  return t.day > resultDay || (t.day === resultDay && t.minutes >= minutes)
+}
 
 /** The trade at `at` (ISO) is from 4:00 AM New York time on `resultDay` or later. */
-export const sincePremarketOpen = (at: string, resultDay: string): boolean => {
-  const t = nyTime(at)
-  return t.day > resultDay || (t.day === resultDay && t.minutes >= PRE_OPEN)
-}
+export const sincePremarketOpen = (at: string, resultDay: string): boolean => fromMinute(at, resultDay, PRE_OPEN)
+
+/** At `at` (ISO) the result day's pre-market is over: from 9:30 AM New York time on `resultDay`, or a later day. */
+export const premarketOver = (at: string, resultDay: string): boolean => fromMinute(at, resultDay, SESSION_OPEN)
 
 /** What a Price now cell shows. */
 export type ForecastNow =
@@ -209,25 +216,28 @@ export type ForecastNow =
   | { kind: 'wait' }
   /** Yahoo didn't price it. */
   | { kind: 'none' }
-  /** Its latest trade is from before 4:00 AM on the result day. */
+  /** Its latest trade is from before 4:00 AM on the result day, and the pre-market is not over: "No pre-market trade yet". */
+  | { kind: 'no_trade_yet' }
+  /** ... and the pre-market is over (from 9:30 AM on the result day): "No pre-market trade". */
   | { kind: 'no_trade' }
   /** The latest trade, and its change from R when R is known (stored, or the chart's first pre-market trade). */
   | { kind: 'price'; price: number; change: number | null }
 
 /**
- * A row's Price now from its live quote: the latest trade from 4:00 AM on `resultDay`, and its change from R: the
- * stored R once settled, else the first pre-market trade of the result day the chart gave (lib/extended-now.ts), else
- * none (only the latest trade is shown).
+ * A row's Price now from its live quote, answered at `at` (ISO, the server's time): the latest trade from 4:00 AM on
+ * `resultDay`, and its change from R: the stored R once settled, else the first pre-market trade of the result day the
+ * chart gave (lib/extended-now.ts), else none (only the latest trade is shown). Without a trade since 4:00 AM, no
+ * pre-market trade yet, or none at all once the pre-market is over (9:30 AM).
  */
 export function forecastNow(
   row: ForecastRow,
   quote: NowQuote | undefined,
-  { asked, waiting, resultDay }: { asked: boolean; waiting: boolean; resultDay: string },
+  { asked, waiting, resultDay, at }: { asked: boolean; waiting: boolean; resultDay: string; at: string },
 ): ForecastNow {
   if (!asked) return { kind: 'blank' }
   if (waiting) return { kind: 'wait' }
   if (!quote) return { kind: 'none' }
-  if (!sincePremarketOpen(quote.at, resultDay)) return { kind: 'no_trade' }
+  if (!sincePremarketOpen(quote.at, resultDay)) return { kind: premarketOver(at, resultDay) ? 'no_trade' : 'no_trade_yet' }
   const first = quote.firstPremarket
   const r = row.rPrice ?? (first && nyTime(first.at).day === resultDay ? first.price : null)
   return { kind: 'price', price: quote.price, change: r !== null && r > 0 ? quote.price / r - 1 : null }
@@ -270,15 +280,32 @@ function tallyRows(rows: ForecastRow[], nights: number): ForecastTally {
 }
 
 /**
+ * A night is in the record once none of the rows the record uses (its chance ranks 1-10 and move ranks 1-10) is open:
+ * a stock ranked 11-30 that waits for a price does not hold it back. A night with none of those rows (it scored
+ * nothing) once the pipeline marks it settled.
+ */
+export function inRecord(night: ForecastNight, rows: ForecastRow[]): boolean {
+  if (night.settledAt !== null) return true
+  const used = rows.filter((r) => r.day === night.day && (inGroup(r, 'model') || inGroup(r, 'movers')))
+  return used.length > 0 && used.every((r) => r.status !== 'open')
+}
+
+/**
  * A record row since the first forecast: the model's top 10 (chance_rank 1-10) or the 10 biggest after-hours movers
- * (move_rank 1-10, whatever their chance), over the rows of settled nights only.
+ * (move_rank 1-10, whatever their chance), over the nights in the record (`inRecord`) only.
  */
 export function tallyOf(rows: ForecastRow[], nights: ForecastNight[], group: RecordGroup): ForecastTally {
-  const settled = nights.filter((n) => n.settledAt !== null)
-  const days = new Set(settled.map((n) => n.day))
+  const byNight = new Map<string, ForecastRow[]>()
+  for (const r of rows) {
+    const same = byNight.get(r.day)
+    if (same) same.push(r)
+    else byNight.set(r.day, [r])
+  }
+  const recorded = nights.filter((n) => inRecord(n, byNight.get(n.day) ?? []))
+  const days = new Set(recorded.map((n) => n.day))
   return tallyRows(
     rows.filter((r) => days.has(r.day) && inGroup(r, group)),
-    settled.length,
+    recorded.length,
   )
 }
 

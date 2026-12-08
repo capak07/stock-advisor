@@ -16,6 +16,7 @@ import {
   footLine,
   forecastNow,
   forecastTitle,
+  inRecord,
   nightTally,
   resultOf,
   scoredLabel,
@@ -27,12 +28,14 @@ import { fmtPct, fmtPrice } from '@/lib/format'
 import { nowStatus, type NowQuote } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
-/** The live prices for the Price now column: the quotes, the symbols asked, whether they wait for 4:00 AM, the day. */
+/** The live prices for the Price now column: the quotes, the symbols asked, whether they wait for 4:00 AM, the day,
+ * and when the server answered (ISO). */
 interface Now {
   quotes: Record<string, NowQuote>
   asked: Set<string>
   waiting: boolean
   resultDay: string
+  at: string
 }
 
 /** A row's result from the first pre-market trade (R): spiked or not with the 9:25 change, or why it has none. */
@@ -54,10 +57,15 @@ function Result({ row }: { row: ForecastRow }) {
 /**
  * The Price now cell (lib/extended-forecast forecastNow): blank until the first prices arrive; a dash before 4:00 AM on
  * the result day; then the latest trade over its change from the first pre-market trade when that is known, "No
- * pre-market trade yet", or "No live price" for a stock Yahoo didn't price.
+ * pre-market trade yet" ("No pre-market trade" from 9:30 AM), or "No live price" for a stock Yahoo didn't price.
  */
 function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
-  const cell = forecastNow(row, now.quotes[row.symbol], { asked: now.asked.has(row.symbol), waiting: now.waiting, resultDay: now.resultDay })
+  const cell = forecastNow(row, now.quotes[row.symbol], {
+    asked: now.asked.has(row.symbol),
+    waiting: now.waiting,
+    resultDay: now.resultDay,
+    at: now.at,
+  })
   switch (cell.kind) {
     case 'blank':
       return null
@@ -70,8 +78,10 @@ function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
       )
     case 'none':
       return <span className="sub">No live price</span>
-    case 'no_trade':
+    case 'no_trade_yet':
       return <span className="sub">No pre-market trade yet</span>
+    case 'no_trade':
+      return <span className="sub">No pre-market trade</span>
     case 'price':
       return (
         <>
@@ -242,7 +252,7 @@ export function ForecastNewest({ night, rows, refresh }: { night: ForecastNight;
         <ForecastTable
           shown={shown}
           labelledBy="xf-h"
-          now={live ? { quotes, asked, waiting, resultDay: night.resultDay } : null}
+          now={live ? { quotes, asked, waiting, resultDay: night.resultDay, at: new Date(result?.at ?? 0).toISOString() } : null}
         />
       )}
       <Foot night={night} shown={shown.length} />
@@ -252,8 +262,9 @@ export function ForecastNewest({ night, rows, refresh }: { night: ForecastNight;
 
 /**
  * An earlier night, folded (closed) to one line: the night and its morning, how many of its 10 highest chances spiked
- * and how many of its movers did (lib/extended-forecast nightTally: "3 of 10 spiked · movers 2 of 10"); or that it is
- * not settled yet, had nothing settled, or scored none. Open, the same table without Price now, and its foot line.
+ * and how many of its movers did (lib/extended-forecast nightTally: "3 of 10 spiked · movers 2 of 10"), once it is in
+ * the record (inRecord: none of those rows open); or that it is not settled yet, had nothing settled, or scored none.
+ * Open, the same table without Price now, and its foot line.
  */
 export function ForecastFold({ night, rows }: { night: ForecastNight; rows: ForecastRow[] }) {
   const id = `xf-${night.day}-h`
@@ -270,7 +281,7 @@ export function ForecastFold({ night, rows }: { night: ForecastNight; rows: Fore
         <span className="ch-fold-top">
           {shown.length === 0 ? (
             'None scored'
-          ) : night.settledAt === null ? (
+          ) : !inRecord(night, rows) ? (
             'Not settled yet'
           ) : model.names === 0 ? (
             'Nothing settled'

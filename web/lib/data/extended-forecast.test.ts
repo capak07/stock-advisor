@@ -83,7 +83,7 @@ describe('loadForecast', () => {
 
   it('is empty before the first forecast, without reading the rows', async () => {
     const { client, calls } = fakeClient({ extended_forecast_days: [{ data: [], error: null }] })
-    await expect(loadForecast(client)).resolves.toEqual({ nights: [], history: [], settled: [] })
+    await expect(loadForecast(client)).resolves.toEqual({ nights: [], history: [], allNights: [] })
     expect(calls.some((c) => c.table === 'extended_forecast')).toBe(false)
   })
 
@@ -92,7 +92,7 @@ describe('loadForecast', () => {
     const { client, calls } = fakeClient({
       extended_forecast_days: [
         { data: [NIGHT, { ...NIGHT, day: '2026-12-04', result_day: '2026-12-07', settled_at: '2026-12-08T00:35:00+00:00' }], error: null },
-        { data: [{ ...NIGHT, day: '2026-12-04', result_day: '2026-12-07', settled_at: '2026-12-08T00:35:00+00:00' }], error: null },
+        { data: [NIGHT, { ...NIGHT, day: '2026-12-04', result_day: '2026-12-07', settled_at: '2026-12-08T00:35:00+00:00' }], error: null },
       ],
       extended_forecast: [{ data: [ROW, other], error: null }],
     })
@@ -103,7 +103,12 @@ describe('loadForecast', () => {
     ])
     expect(forecast?.nights[0].rows[0]).toMatchObject({ chance: 0.225, tClose: 2.23, dollarVolume: 55_400_000, dollarMultiple: null, ahBars: 12 })
     expect(forecast?.history).toHaveLength(2)
-    expect(forecast?.settled.map((n) => n.day)).toEqual(['2026-12-04'])
+    // every night, marked settled or not: the record counts a night once its top 10 and movers are settled
+    expect(forecast?.allNights.map((n) => [n.day, n.settledAt])).toEqual([
+      ['2026-12-07', null],
+      ['2026-12-04', '2026-12-08T00:35:00+00:00'],
+    ])
+    expect(calls.some((c) => c.table === 'extended_forecast_days' && String(c.args[0]) === 'settled_at')).toBe(false)
     const select = calls.find((c) => c.table === 'extended_forecast' && c.method === 'select')
     expect(String(select?.args[0])).not.toContain('raw_chance')
     expect(calls.find((c) => c.table === 'extended_forecast' && c.method === 'or')?.args[0]).toBe('chance_rank.lte.10,move_rank.not.is.null')

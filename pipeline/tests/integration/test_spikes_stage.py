@@ -625,7 +625,7 @@ def test_a_split_on_d_voids_the_row(db):
 def test_a_split_day_by_shape_voids_the_row(db):
     wed = {"SHAPE": wed_hot("SHAPE")}
     listed_thursday(db, wed)
-    fri = {"SHAPE": d_bar(wed["SHAPE"], 6.0, 5.6, open=5.6, volume=500_000.0)}  # opens 2x up on thin volume
+    fri = {"SHAPE": d_bar(wed["SHAPE"], 12.0, 11.0, open=5.6, volume=500_000.0)}  # opens 2x up on thin volume, then doubles from the open
     got = spikes_stage(db, fri, infos(fri), NOW, splits=splits_of(on_a(wed)))
     assert got["void"] == 1
     assert row_of(db, "SHAPE")["status"] == "void"
@@ -636,7 +636,7 @@ def test_a_split_day_by_shape_voids_the_row(db):
 def test_a_failed_split_check_at_settle_time_settles_on_split_days_alone(db):
     wed = {"DBL": wed_hot("DBL"), "SHAPE": wed_hot("SHAPE")}
     listed_thursday(db, wed)
-    fri = {"DBL": d_bar(wed["DBL"], 5.28, 4.0), "SHAPE": d_bar(wed["SHAPE"], 6.0, 5.6, open=5.6, volume=500_000.0)}
+    fri = {"DBL": d_bar(wed["DBL"], 5.28, 4.0), "SHAPE": d_bar(wed["SHAPE"], 12.0, 11.0, open=5.6, volume=500_000.0)}  # a double from the open, voided
 
     def broken(symbols):
         raise RuntimeError("Yahoo said no " + "x" * 300)

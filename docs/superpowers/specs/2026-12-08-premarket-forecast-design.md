@@ -50,30 +50,37 @@ stay as they are (moves already happening, not a forecast).
 - **Stored:** the top 30 by chance (`chance_rank` 1-30) and the 10 biggest after-hours movers (`move_rank` 1-10, the
   study's baseline order: last after-hours close by 7:55 PM vs T's close, no post trade last, ties by symbol), one row
   per stock in either; and one row for the night (counts, cutoff, model version).
-- **Result, settled once T+1's pre-market is over** (the next job run after 9:30 AM on T+1; in practice the 7:35 PM
-  run): R = the close of the first traded pre-market bar on T+1 (4:00 AM on) and its time; spiked = some 3 consecutive
-  traded bars after it, through the 9:25 bar, include at least 2 closes >= 1.10 x R; end = the last pre-market close
-  through 9:25 and its change from R; the highest pre-market close's change from R. No pre-market trade on T+1:
-  `no_trade` (a non-spike). A split event on T+1: `void`. No answer from Yahoo for 5 sessions: `no_price`.
+- **Result, settled once T+1's pre-market is over** (the next job run from 10:00 AM on T+1: 30 minutes after the
+  9:30 open, the grace the lists give the close, so a late print that revises the 9:25 bar is in; in practice the
+  7:35 PM run): R = the close of the first traded pre-market bar on T+1 (4:00 AM on) and its time; spiked = some 3
+  consecutive traded bars after it, through the 9:25 bar, include at least 2 closes >= 1.10 x R; end = the last
+  pre-market close through 9:25 and its change from R; the highest pre-market close's change from R. No pre-market
+  trade on T+1: `no_trade` (a non-spike). A split event on T+1: `void`. No answer from Yahoo for 5 sessions:
+  `no_price`. An answer with fewer closes than timestamps, or one the settle cannot read (logged by stock), is no
+  answer: the row waits. A settle that fails never stops that night's build: it is named in the run's summary and
+  fails the run (exit 1) after the build.
 - **Schedule:** the extended workflow gains backstop crons at 8:10 PM ET (both DST offsets), and
-  `supabase/manual/extended_dispatch_cron.sql` gains an 8:10 PM ET dispatch, as for its other times. The job already
+  `supabase/manual/extended_dispatch_cron.sql` gains an 8:10 PM ET dispatch with an on-time retry at 9:10 PM ET
+  (`'10 0,1,2 * * 2-6'` UTC: 8:10, 9:10 and 10:10 PM EDT; 7:10, nothing due, 8:10 and 9:10 PM EST). The job already
   works out what is due.
 - **Migration 0027:** `extended_forecast_days` and `extended_forecast`, RLS owner_read and pipeline_write as in 0026.
   Until it is applied the job skips the forecast and says so; the movers lists keep working.
 
 ### The card (web)
 
-- Title: the night and the morning it is for ("Monday, Dec 8 · for Tuesday's pre-market"); label "10 of N scored · as
-  of 8:00 PM".
+- Title: the night and the morning it is for ("Tuesday, Dec 8 · for Wednesday's pre-market"); label "10 of N scored ·
+  as of 8:00 PM".
 - Line: "Cheap US stocks most likely to spike in the next pre-market, by a model of tonight's after-hours trading: the
   10 highest chances, built after 8 PM. A spike: 2 of 3 traded five-minute bars 10% or more above the first pre-market
   trade. A forecast, not a promise; nothing is ordered."
 - Columns: #, Stock, Why (after-hours bars traded, after-hours move, T close, day change, dollar volume and its multiple
   of the usual), Chance (calibrated, one decimal), Price now (from 4:00 AM on T+1 while the forecast is live: the latest
-  trade and its change from the first pre-market trade, or "No pre-market trade yet"), Result ("Spiked" with "9:25
-  +x%"; "No spike" with "9:25 x%"; "No pre-market trade"; "Void: split"; "Not settled yet").
+  trade and its change from the first pre-market trade, or "No pre-market trade yet"; from 9:30 AM on T+1 "No
+  pre-market trade"), Result ("Spiked" with "9:25 +x%"; "No spike" with "9:25 x%"; "No pre-market trade"; "Void:
+  split"; "Not settled yet").
 - Record: "Model top 10" and "Biggest after-hours movers" (the stored move_rank 1-10): nights, names, spiked (count and
-  %), median at 9:25 from R. Since the first forecast.
+  %), median at 9:25 from R. Since the first forecast. A night counts once none of its chance ranks 1-10 and move
+  ranks 1-10 is open; a stock ranked 11-30 still waiting does not hold it back (the earlier nights' fold lines alike).
 - Earlier forecasts: the 6 before, folded ("3 of 10 spiked · movers 2 of 10").
 - Notes, folded: tested on 58 nights (Sep 15 to Dec 4, 2026), each half trained on the other: 26 in 100 of the top 10
   spiked, against 19 in 100 of the biggest after-hours movers; in one half only just (65 to 63); its top 3 did no better

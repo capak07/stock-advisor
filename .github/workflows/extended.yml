@@ -8,7 +8,8 @@ name: extended
 # - workflow_run: every completed run workflow. The pre-open run is dispatched on time at 8:15 AM ET by pg_cron, so
 #   the pre-market list is on time without any new setup.
 # - schedule: backstops at 8:25 AM, 7:35 PM and 8:10 PM ET, both DST offsets. GitHub creates this repo's scheduled
-#   runs hours late, so supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time at the same times.
+#   runs hours late, so supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time at the same times,
+#   and again at 9:10 PM ET (the forecast's retry).
 on:
   workflow_run:
     workflows: [run]

@@ -281,5 +281,16 @@ def test_the_pre_market_bars_run_from_4_00_through_the_9_25_bar_on_t_1():
     assert covers({"timestamp": [int(at(T1, 9, 30).timestamp())], "indicators": {"quote": [{"close": [None]}]}}, T1)
 
 
+def test_an_answer_with_times_on_t_1_but_fewer_closes_or_none_does_not_reach_it():
+    # its T+1 bars cannot be read: no answer (the row waits), never "no pre-market trade"
+    short = answer((T, 19, 55, 1.0), (T1, 4, 0, 1.0), (T1, 4, 5, 1.1))
+    short["indicators"]["quote"][0]["close"].pop()
+    assert not covers(short, T1)
+    for indicators in ({"quote": [{"close": None}]}, {"quote": [{}]}, {}):
+        missing = answer((T1, 4, 0, 1.0), (T1, 4, 5, 1.1))
+        missing["indicators"] = indicators
+        assert not covers(missing, T1)
+
+
 def test_spiked_needs_three_bars():
     assert not spiked([1.2, 1.2], 1.0) and spiked([1.2, 1.2, 1.0], 1.0)

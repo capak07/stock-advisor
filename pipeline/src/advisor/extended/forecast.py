@@ -19,17 +19,23 @@ Nothing is written on a failed build: Yahoo answered for fewer than FAILED_BELOW
 held T for fewer than FAILED_BELOW of the stocks asked, or the build ended at or after 4:00 AM on T+1. Fewer than
 PARTIAL_BELOW of either: stored and marked partial.
 
-Settle, once T+1's pre-market is over (any run from 9:30 AM ET on T+1; in practice the 7:35 PM run): one spark pass
-over the open rows' stocks, reaching back to the oldest open T+1, gives each row its T+1 pre-market bars:
-forecast_rule.morning_result (R, spiked, end, high; no pre-market trade is `no_trade`, not a spike). A split event
-dated T+1 (Yahoo's daily split events) voids the row. A row whose answer does not reach T+1, or whose split check did
-not answer, waits; GIVE_UP sessions after T+1 it is `no_price`. A night is marked settled once none of its rows is
-open.
+Settle, once T+1's pre-market is over and SETTLE_FROM has come (10:00 AM ET on T+1: 30 minutes after the 9:30 open,
+the grace the lists give the close, so a late print that revises the 9:25 bar is in; in practice the 7:35 PM run):
+one spark pass over the open rows' stocks, reaching back to the oldest open T+1, gives each row its T+1 pre-market
+bars: forecast_rule.morning_result (R, spiked, end, high; no pre-market trade is `no_trade`, not a spike). A split
+event dated T+1 (Yahoo's daily split events) voids the row. A row whose answer does not reach T+1 (or has fewer
+closes than timestamps), whose answer cannot be read (one log line names the stock; counted under
+`settle_unreadable`), or whose split check did not answer, waits; GIVE_UP sessions after T+1 it is `no_price`. A night
+is marked settled once none of its rows is open.
+
+A settle that fails all the same (a database error, a bug) is named under `settle_failed` and the night due is still
+built: the build is due for hours only, the settle can wait for the next run.
 
 Run as `python -m advisor.extended.forecast` with DATABASE_URL set. It prints one JSON summary line and exits 0 when
 nothing is due, when it built or settled, and while the tables are missing (`{"skipped": "tables missing: apply
-migration 0027"}`; the Pre & after hours lists keep working); 1 on a failed build or an unexpected error. Display
-only: nothing here places an order or sends an alert.
+migration 0027"}`; the Pre & after hours lists keep working); 1 on a failed build, a failed settle (`settle_failed`)
+or an unexpected error. Yahoo failing the settle's fetch (`settle_error`) is not a failure: the rows wait, as the
+lists'. Display only: nothing here places an order or sends an alert.
 
 Spec: docs/superpowers/specs/2026-12-08-premarket-forecast-design.md
 """
@@ -56,7 +62,7 @@ from advisor.collectors.yfinance_bars import (
     SYMBOLS_PER_DOWNLOAD,
     to_yahoo,
 )
-from advisor.daytrade.bars import CLOSE, OPEN, YahooClient
+from advisor.daytrade.bars import CLOSE, YahooClient
 from advisor.daytrade.scan import Listing
 from advisor.extended import forecast_model
 from advisor.extended import forecast_store as store
@@ -86,6 +92,7 @@ log = logging.getLogger(__name__)
 DUE_FROM = dtime(20, 5)
 CUTOFF = dtime(20, 0)  # the bars used end with the 7:55 PM bar
 PRE_OPEN = dtime(4, 0)  # T+1's pre-market begins: no build may end at or after it
+SETTLE_FROM = dtime(10, 0)  # T+1's pre-market settles from here: 30 minutes after the 9:30 open, as the lists' grace
 CHANCE_TOP = 30
 MOVERS_TOP = 10
 DAILY_REACH = timedelta(days=100)  # daily bars asked: about 68 sessions, the inputs need 31
@@ -123,10 +130,11 @@ def due_night(now_utc: datetime) -> Night | None:
 
 
 def settled_through(now_utc: datetime) -> date:
-    """The latest session whose pre-market is over at `now_utc` (from its 9:30 AM ET)."""
+    """The latest session whose pre-market settles at `now_utc`: from its SETTLE_FROM (10:00 AM ET), 30 minutes after
+    the pre-market ends."""
     now = now_utc.astimezone(ET)
     earlier, latest = previous_sessions(now.date(), 2)
-    return latest if datetime.combine(latest, OPEN, tzinfo=ET) <= now else earlier
+    return latest if datetime.combine(latest, SETTLE_FROM, tzinfo=ET) <= now else earlier
 
 
 def _near_band(r: Reading) -> bool:
@@ -280,9 +288,10 @@ def row_result(
 ) -> dict:
     """The settled fields of one open row; {} leaves it open.
 
-    No answer reaching T+1 (`resp` None, or no bar dated T+1 or later) waits, `no_price` once `gave_up`; so does a
-    row whose split check did not answer (`events` None, or without the symbol). A split event dated T+1 is `void`.
-    Otherwise forecast_rule.morning_result of T+1's traded pre-market bars."""
+    No answer reaching T+1 (`resp` None, no bar dated T+1 or later, or fewer closes than timestamps) waits,
+    `no_price` once `gave_up`; so does a row whose split check did not answer (`events` None, or without the symbol).
+    A split event dated T+1 is `void`. Otherwise forecast_rule.morning_result of T+1's traded pre-market bars. An
+    answer of a shape not foreseen raises (the settle then treats it as no answer)."""
     day = row["result_day"]
     if resp is None or not covers(resp, day):
         return {"status": "no_price"} if gave_up else {}
@@ -298,7 +307,9 @@ def settle(conn: psycopg.Connection, now_utc: datetime, spark: Spark, daily: Dai
     """Settle every open row of the nights whose T+1 pre-market is over; mark each such night settled once none of
     its rows is open. One `spark` pass for the open rows' stocks (an error is named under `settle_error` and every
     row waits) and one `daily` call for the split events of the rows answered (an error is named under
-    `settle_split_error`, and those rows wait). Writes in one transaction."""
+    `settle_split_error`, and those rows wait). An answer that cannot be read is no answer for its rows (they wait,
+    and count toward the give-up): one log line names the stock, and `settle_unreadable` counts them. Writes in one
+    transaction."""
     through = settled_through(now_utc)
     nights = store.nights_to_settle(conn, through)
     rows = store.open_rows(conn, through)
@@ -309,17 +320,35 @@ def settle(conn: psycopg.Connection, now_utc: datetime, spark: Spark, daily: Dai
         oldest = min(row["result_day"] for row in rows)
         reach = min(len(sessions_between(oldest, today)) + 1, MAX_RANGE_DAYS)
         symbols = sorted({row["symbol"] for row in rows})
-        answers: Mapping[str, Mapping[str, Any]] = {}
+        answers: dict[str, Mapping[str, Any]] = {}
         try:
             scan = spark(symbols, f"{reach}d")
         except Exception as exc:  # noqa: BLE001 - display only: every row waits for a later run
             counts["settle_error"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
         else:
-            answers = scan.answers
+            answers = dict(scan.answers)
             if scan.failed:
                 counts["settle_failed_requests"] = scan.failed
-        reached = sorted({row["symbol"] for row in rows
-                          if (resp := answers.get(row["symbol"])) is not None and covers(resp, row["result_day"])})
+        unreadable: list[str] = []
+
+        def not_understood(symbol: str, exc: Exception) -> None:
+            """The stock's answer is dropped: its rows wait as with no answer. Logged once, on one line."""
+            answers.pop(symbol, None)
+            unreadable.append(symbol)
+            log.warning("forecast settle: the answer for %s was not understood (%s: %s); its rows wait", symbol,
+                        type(exc).__name__, str(exc)[:ERROR_CHARS])
+
+        def reaches(row: Mapping[str, Any]) -> bool:
+            resp = answers.get(row["symbol"])
+            if resp is None:
+                return False
+            try:
+                return covers(resp, row["result_day"])
+            except Exception as exc:  # noqa: BLE001 - one stock's odd answer must not stop the others
+                not_understood(row["symbol"], exc)
+                return False
+
+        reached = sorted({row["symbol"] for row in rows if reaches(row)})
         events: dict[str, list[tuple[date, float]]] | None = {}
         if reached:
             try:
@@ -334,12 +363,18 @@ def settle(conn: psycopg.Connection, now_utc: datetime, spark: Spark, daily: Dai
                     counts["settle_unchecked"] = missing
         for row in rows:
             gave_up = sessions_after(Market.US, row["result_day"], GIVE_UP) <= through
-            fields = row_result(row, answers.get(row["symbol"]), events, gave_up)
+            try:
+                fields = row_result(row, answers.get(row["symbol"]), events, gave_up)
+            except Exception as exc:  # noqa: BLE001 - one stock's odd answer must not stop the others
+                not_understood(row["symbol"], exc)
+                fields = row_result(row, None, events, gave_up)
             if not fields:
                 counts["open"] += 1
                 continue
             updates.append((row["id"], fields))
             counts[fields["status"]] += 1
+        if unreadable:
+            counts["settle_unreadable"] = len(unreadable)
     with conn.transaction():
         for row_id, fields in updates:
             store.settle_row(conn, row_id, **fields)
@@ -360,10 +395,17 @@ def run_job(
 ) -> dict:
     """Settle, then build the night due if not stored; returns the summary (see the module docstring). `now` is the
     time read after the fetches (the wall clock by default). The first statement reads extended_forecast_days, so
-    missing tables raise psycopg.errors.UndefinedTable before any fetch."""
+    missing tables raise psycopg.errors.UndefinedTable before any fetch. Any other error from the settle is named
+    under `settle_failed` (main then exits 1) and the night due is still built."""
     started = clock()
     daily = daily or yahoo_daily
-    summary = settle(conn, now_utc, spark or _yahoo_spark, daily)
+    try:
+        summary = settle(conn, now_utc, spark or _yahoo_spark, daily)
+    except psycopg.errors.UndefinedTable:
+        raise  # migration 0027 not applied yet: main's skip
+    except Exception as exc:  # noqa: BLE001 - named in the summary and the exit code; tonight's forecast comes first
+        log.exception("forecast settle failed; the night due is still built")
+        summary = {"settle_failed": f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]}
     night = due_night(now_utc)
     if night is not None and not store.night_stored(conn, night.day):
         universe = [listing for listing in repo.daytrade_listings(conn) if listing.market is Market.US]
@@ -483,7 +525,7 @@ def main() -> int:
     except psycopg.errors.UndefinedTable:  # migration 0027 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))
-    return 1 if "failed" in summary else 0
+    return 1 if "failed" in summary or "settle_failed" in summary else 0
 
 
 if __name__ == "__main__":

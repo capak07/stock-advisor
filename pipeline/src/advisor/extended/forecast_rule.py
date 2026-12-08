@@ -30,7 +30,9 @@ tests/fixtures/extended/forecast_parity.json holds its own numbers), for one sto
   symbol A-Z; the forecast is by the model's raw chance, highest first, ties in the movers order.
 - The result (`morning_result`), from T+1's traded pre-market bars (4:00 through the 9:25 bar): R = the first one's
   close; spiked = some 3 consecutive traded bars after it include at least 2 closes at least 1.10 x R; end = the last
-  pre-market close; high = the highest pre-market close. No pre-market trade: `no_trade` (not a spike).
+  pre-market close; high = the highest pre-market close. No pre-market trade: `no_trade` (not a spike). The settle
+  reads only an answer that reaches T+1 with a close (or a null) for every timestamp (`covers`): fewer closes than
+  timestamps, or none, is no answer, so the row waits instead of becoming `no_trade`.
 
 Nothing here orders anything or says what a price will do.
 """
@@ -140,9 +142,11 @@ def traded_bars(resp: Mapping[str, Any], day: date) -> list[tuple[datetime, floa
 
 
 def covers(resp: Mapping[str, Any], day: date) -> bool:
-    """The answer reaches `day`: it holds a bar (traded or not) dated `day` or later in New York."""
+    """The answer reaches `day`: it holds a bar (traded or not) dated `day` or later in New York, and a close (or a
+    null) for every timestamp. An answer with fewer closes than timestamps, or none, does not: its bars on `day`
+    cannot be read, so it is no answer (the row waits), never "no pre-market trade"; as one with more closes."""
     series = _series(resp)
-    if series is None:
+    if series is None or len(series[1]) != len(series[0]):
         return False
     for ts in series[0]:
         start = _number(ts)

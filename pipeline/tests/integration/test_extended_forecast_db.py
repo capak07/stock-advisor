@@ -154,8 +154,8 @@ def test_a_night_is_built_once_and_settled_after_the_next_pre_market(db):
     assert again == {**NOTHING, "skipped": "nothing due", "seconds": 0.0}
     assert len(calls.scans) == 1 and len(rows(db)) == 5
 
-    # Tuesday 9:29 AM: the pre-market is not over
-    assert run(db, et(T1, 9, 29), calls) == {**NOTHING, "skipped": "nothing due", "seconds": 0.0}
+    # Tuesday 9:59 AM: the pre-market is over, but not its 30 minutes' grace
+    assert run(db, et(T1, 9, 59), calls) == {**NOTHING, "skipped": "nothing due", "seconds": 0.0}
     assert calls.sparks == []
 
     # Tuesday 7:35 PM: settled from T+1's first pre-market trade
@@ -177,7 +177,7 @@ def test_a_night_is_built_once_and_settled_after_the_next_pre_market(db):
     assert stored["EEE"]["status"] == "open" and nights(db)[0]["settled_at"] is None
 
     # five sessions after T+1, still no answer for EEE: no price; the night is settled
-    got = run(db, et(GIVE_UP_DAY, 9, 30), calls)
+    got = run(db, et(GIVE_UP_DAY, 10, 0), calls)
     assert {k: got[k] for k in NOTHING} == {**NOTHING, "no_price": 1, "nights_settled": 1}
     assert calls.sparks[-1] == (["EEE"], "7d")
     assert rows(db)["EEE"]["status"] == "no_price" and nights(db)[0]["settled_at"] is not None
@@ -201,7 +201,7 @@ def test_a_build_that_ends_at_4_00_am_writes_nothing_and_a_night_that_scored_not
     db.execute("update symbols set active = false where symbol <> 'FFF'")
     got = run(db, et(T, 20, 30), calls)
     assert (got["built"], got["scored"], got["listed"]) == ("2026-12-07", 0, 0)
-    got = run(db, et(T1, 9, 30), calls)
+    got = run(db, et(T1, 10, 0), calls)
     assert got["nights_settled"] == 1 and calls.sparks == []
 
 

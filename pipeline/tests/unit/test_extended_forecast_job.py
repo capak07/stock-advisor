@@ -4,6 +4,7 @@ row, Yahoo's daily rows and main. The job against a real database: tests/integra
 
 import contextlib
 import json
+import logging
 import math
 from datetime import UTC, date, datetime, time
 
@@ -93,13 +94,14 @@ def test_the_due_window_and_the_cutoff():
 
 
 @pytest.mark.parametrize(("now", "through"), [
-    (et(T1, 9, 29), T),
-    (et(T1, 9, 30), T1),  # T+1's pre-market is over
+    (et(T1, 9, 30), T),  # T+1's pre-market is over, but a late print may still revise its last bar
+    (et(T1, 9, 59, 59), T),
+    (et(T1, 10, 0), T1),  # 30 minutes after it, the grace the lists give the close
     (et(T1, 19, 35), T1),
     (et(date(2026, 12, 5), 12, 0), FRI),
     (et(THANKS, 12, 0), WED),
 ])
-def test_a_nights_result_settles_from_9_30_on_t_1(now, through):
+def test_a_nights_result_settles_from_10_00_on_t_1(now, through):
     assert settled_through(now.astimezone(UTC)) == through
 
 
@@ -306,9 +308,18 @@ def test_no_pre_market_trade_on_t_1_is_no_trade():
     assert row_result(ROW, regular_only, {"AAA": []}, gave_up=False) == {"status": "no_trade", "spiked": False}
 
 
+def without_closes(resp: dict, keep: int) -> dict:
+    """`resp` with only its first `keep` closes (none at all when `keep` is negative)."""
+    closes = resp["indicators"]["quote"][0]["close"]
+    quote = {"close": closes[:keep]} if keep >= 0 else {}
+    return {**resp, "indicators": {"quote": [quote]}}
+
+
 @pytest.mark.parametrize(("resp", "events"), [
     (None, {"AAA": []}),  # Yahoo left it out
     (morning((T, 19, 55, 1.0)), {"AAA": []}),  # its answer does not reach T+1
+    (without_closes(SPIKE, 3), {"AAA": []}),  # times on T+1 but fewer closes: no answer, not "no pre-market trade"
+    (without_closes(SPIKE, -1), {"AAA": []}),  # ... or no closes at all
     (SPIKE, None),  # the split check failed
     (SPIKE, {"BBB": []}),  # ... or left it out
 ])
@@ -324,6 +335,98 @@ def test_a_row_without_an_answer_or_a_split_check_waits_then_is_no_price(resp, e
 ])
 def test_a_split_event_on_t_1_voids_the_row(split_day, status):
     assert row_result(ROW, SPIKE, {"AAA": [(split_day, 0.1)]}, gave_up=False)["status"] == status
+
+
+# --- the settle's run: one unreadable answer, and a failure of any kind ---
+
+
+class SettleDb:
+    """A connection whose only use is a transaction; the settle's statements answered from `rows` and recorded."""
+
+    def __init__(self, monkeypatch, rows: list[dict]) -> None:
+        self.settled: dict[int, dict] = {}
+        monkeypatch.setattr(forecast.store, "nights_to_settle", lambda conn, through: [{"day": T, "result_day": T1}])
+        monkeypatch.setattr(forecast.store, "open_rows", lambda conn, through: rows)
+        monkeypatch.setattr(forecast.store, "settle_row", lambda conn, row_id, **fields: self.settled.update({row_id: fields}))
+        monkeypatch.setattr(forecast.store, "close_night", lambda conn, day: False)
+
+    def transaction(self):
+        return contextlib.nullcontext()
+
+
+UNREADABLE = [
+    {"meta": {}, "timestamp": [int(et(T1, 4, 0).timestamp())], "indicators": {"quote": [None]}},  # "quote": [null]
+    {"meta": {}, "timestamp": [10**15], "indicators": {"quote": [{"close": [1.0]}]}},  # a time out of range
+]
+
+
+def no_splits(symbols, start, end):
+    return {s: [DailyRow(T1, 1.0, 1.0)] for s in symbols}
+
+
+@pytest.mark.parametrize("bad", UNREADABLE)
+def test_an_answer_the_settle_cannot_read_leaves_its_row_open_and_the_others_settle(monkeypatch, caplog, bad):
+    db = SettleDb(monkeypatch, [{**ROW, "id": 1}, {**ROW, "id": 2, "symbol": "BAD"}])
+    asked: list[list[str]] = []
+
+    def daily(symbols, start, end):
+        asked.append(list(symbols))
+        return no_splits(symbols, start, end)
+
+    with caplog.at_level(logging.WARNING, logger=forecast.__name__):
+        got = forecast.settle(db, et(T1, 19, 35).astimezone(UTC), lambda s, r: Scan({"AAA": SPIKE, "BAD": bad}), daily)
+    assert (got["settled"], got["open"], got["settle_unreadable"]) == (1, 1, 1)
+    assert list(db.settled) == [1] and asked == [["AAA"]]
+    [line] = [r.getMessage() for r in caplog.records]  # one line, naming the symbol
+    assert "BAD" in line and "\n" not in line and caplog.records[0].exc_info is None
+
+
+def test_an_unreadable_answer_still_counts_toward_the_5_session_give_up(monkeypatch):
+    db = SettleDb(monkeypatch, [{**ROW, "id": 2, "symbol": "BAD"}])
+    fifth = date(2026, 12, 15)  # the 5th session after T+1
+    got = forecast.settle(db, et(fifth, 19, 35).astimezone(UTC), lambda s, r: Scan({"BAD": UNREADABLE[0]}), no_splits)
+    assert got["no_price"] == 1 and db.settled == {2: {"status": "no_price"}}
+
+
+class Builds:
+    """forecast.build recorded instead of run, with a night never stored and one stock listed."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.nights: list[date] = []
+        monkeypatch.setattr(forecast.store, "night_stored", lambda conn, day: False)
+        monkeypatch.setattr(forecast.repo, "daytrade_listings", lambda conn: listings("AAA"))
+        monkeypatch.setattr(forecast, "build", self.build)
+
+    def build(self, conn, night, universe, scanner, daily, now):
+        self.nights.append(night.day)
+        return {"built": night.day.isoformat(), "listed": 1}
+
+
+def run_at(now: datetime) -> dict:
+    return forecast.run_job(object(), now.astimezone(UTC), scanner=lambda s: Scan({}), spark=lambda s, r: Scan({}),
+                            daily=no_splits, now=lambda: now.astimezone(UTC), clock=lambda: 0.0)
+
+
+def test_a_settle_failure_is_named_and_that_nights_forecast_is_still_built(monkeypatch):
+    def broken(conn, now_utc, spark, daily):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(forecast, "settle", broken)
+    builds = Builds(monkeypatch)
+    assert run_at(et(T, 20, 10)) == {"settle_failed": "RuntimeError: boom", "built": "2026-12-07", "listed": 1,
+                                     "seconds": 0.0}
+    assert builds.nights == [T]
+
+
+def test_missing_tables_still_reach_main_from_the_settle(monkeypatch):
+    def missing(conn, now_utc, spark, daily):
+        raise psycopg.errors.UndefinedTable('relation "extended_forecast_days" does not exist')
+
+    monkeypatch.setattr(forecast, "settle", missing)
+    builds = Builds(monkeypatch)
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        run_at(et(T, 20, 10))
+    assert builds.nights == []
 
 
 # --- Yahoo's daily rows ---
@@ -380,6 +483,8 @@ def test_yahoo_daily_asks_100_a_request_through_the_end_day_and_stops_after_3_em
     ({"settled": 0, "skipped": "nothing due"}, 0),
     ({"settled": 3, "built": "2026-12-07", "listed": 34}, 0),
     ({"failed": "the build ran past 4:00 AM on the result session"}, 1),
+    ({"settle_error": "HTTPError: 429", "built": "2026-12-07", "listed": 34}, 0),  # Yahoo: the rows wait, as the lists
+    ({"settle_failed": "RuntimeError: boom", "built": "2026-12-07", "listed": 34}, 1),  # built, but the settle failed
 ])
 def test_main_prints_one_json_line_and_fails_only_on_a_failed_summary(monkeypatch, capsys, summary, code):
     monkeypatch.setattr(forecast, "connect", lambda url: contextlib.nullcontext(object()))

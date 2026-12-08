@@ -66,7 +66,8 @@ def test_the_sql_schedules_8_25_am_7_35_pm_and_8_10_pm_new_york_in_both_offsets(
     assert f"cron.schedule('extended-dispatch-morning', '25 12,13 * * 1-5', {call})" in SQL
     assert f"cron.schedule('extended-dispatch-evening-edt', '35 23 * * 1-5', {call})" in SQL
     assert f"cron.schedule('extended-dispatch-evening-est', '35 0 * * 2-6', {call})" in SQL
-    assert f"cron.schedule('extended-dispatch-forecast', '10 0,1 * * 2-6', {call})" in SQL
+    # 8:10 PM ET and an hour later in both offsets: 8:10, 9:10 and 10:10 PM EDT; 7:10 (nothing due), 8:10 and 9:10 PM EST
+    assert f"cron.schedule('extended-dispatch-forecast', '10 0,1,2 * * 2-6', {call})" in SQL
     assert SQL.count("cron.schedule(") == 4
 
 

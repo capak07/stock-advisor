@@ -958,6 +958,68 @@ def test_extended_lists_keep_one_row_per_symbol_and_rank_and_go_with_their_day(d
     assert [r["session"] for r in db.execute("select session from extended_watch").fetchall()] == ["pre"]
 
 
+FORECAST_DAY = (
+    "insert into extended_forecast_days (day, result_day, cutoff, universe, answered, in_band, scored, model_version)"
+    " values ('2026-12-07', '2026-12-08', '2026-12-08 01:00+00', 5600, 5400, 1500, 1480, 'l2-2026-12-08')"
+)
+FORECAST_ROW = (
+    "insert into extended_forecast (day, symbol, chance_rank, move_rank, chance, raw_chance, t_close, dollar_volume,"
+    " ah_bars) values ('2026-12-07', %s, %s, %s, 0.31, 0.42, 2.23, 5400000, 18)"
+)
+
+
+def test_forecast_tables_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(FORECAST_DAY)
+        owned_db.execute(FORECAST_ROW, ("AAA", 1, None))  # status defaults to 'open'
+        assert owned_db.execute("update extended_forecast set status = 'settled'").rowcount == 1
+        assert owned_db.execute("update extended_forecast_days set settled_at = now()").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        for table in ("extended_forecast_days", "extended_forecast"):
+            assert owned_db.execute(f"select count(*) as n from {table}").fetchone()["n"] == 1
+        assert owned_db.execute("update extended_forecast set status = 'void'").rowcount == 0
+        assert owned_db.execute("delete from extended_forecast").rowcount == 0
+        assert owned_db.execute("delete from extended_forecast_days").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(FORECAST_DAY.replace("'2026-12-07'", "'2026-12-04'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from extended_forecast_days").fetchall() == []
+        assert owned_db.execute("select * from extended_forecast").fetchall() == []
+    assert owned_db.execute("select status from extended_forecast").fetchone()["status"] == "settled"
+
+
+def test_a_forecast_keeps_one_row_per_symbol_and_rank_and_goes_with_its_night(db):
+    db.execute(FORECAST_DAY)
+    db.execute(FORECAST_ROW, ("AAA", 1, 1))
+    db.execute(FORECAST_ROW, ("BBB", 2, None))  # in the forecast only
+    db.execute(FORECAST_ROW, ("CCC", None, 2))  # a mover only
+    for symbol, chance_rank, move_rank, error in [
+        ("AAA", 3, None, psycopg.errors.UniqueViolation),  # the same symbol twice in one night
+        ("DDD", 1, None, psycopg.errors.UniqueViolation),  # the same chance rank twice
+        ("DDD", None, 1, psycopg.errors.UniqueViolation),  # the same mover rank twice
+        ("DDD", 31, None, psycopg.errors.CheckViolation),
+        ("DDD", 0, None, psycopg.errors.CheckViolation),
+        ("DDD", None, 11, psycopg.errors.CheckViolation),
+        ("DDD", None, None, psycopg.errors.CheckViolation),  # in neither list
+    ]:
+        with pytest.raises(error):
+            db.execute(FORECAST_ROW, (symbol, chance_rank, move_rank))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(FORECAST_ROW.replace("0.31", "1.2"), ("DDD", 3, None))  # a chance is 0-1
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):  # no forecast stored for that night
+        db.execute(FORECAST_ROW.replace("'2026-12-07'", "'2026-12-04'"), ("AAA", 1, 1))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("update extended_forecast set status = 'late'")
+    with pytest.raises(psycopg.errors.UniqueViolation):  # one forecast a night
+        db.execute(FORECAST_DAY)
+    with pytest.raises(psycopg.errors.CheckViolation):  # the result session comes after T
+        db.execute(FORECAST_DAY.replace("'2026-12-07'", "'2026-12-09'"))
+    for status in ("settled", "no_trade", "void", "no_price", "open"):
+        db.execute("update extended_forecast set status = %s where symbol = 'AAA'", (status,))
+    db.execute("delete from extended_forecast_days")
+    assert db.execute("select count(*) as n from extended_forecast").fetchone()["n"] == 0
+
+
 def test_runners_max_loss_defaults_to_50(owned_db):
     assert float(owned_db.execute("select runners_max_loss_cad as v from settings").fetchone()["v"]) == 50
 

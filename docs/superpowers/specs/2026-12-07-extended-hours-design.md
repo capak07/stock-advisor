@@ -90,7 +90,7 @@ Two lists a US trading day (**Call**):
 GitHub creates this repo's scheduled runs hours late (health: 8-13.5 hours late every day of the last four).
 
 - **Pre-market without any new setup:** `workflow_run` on the `run` workflow completing. The pre-open run is dispatched on time at 8:15 ET by the existing pg_cron, so this list is on time.
-- **After hours on time:** needs `supabase/manual/extended_dispatch_cron.sql`, pasted once by the owner. It is the same pattern and the same Vault token as `run_dispatch_cron.sql`. It dispatches `extended.yml` at 8:25 AM ET and at 7:35 PM ET, with both DST offsets.
+- **After hours on time:** needs `supabase/manual/extended_dispatch_cron.sql`, pasted once by the owner. It is the same pattern and the same Vault token as `run_dispatch_cron.sql`. It dispatches `extended.yml` at 8:25 AM ET and at 7:35 PM ET, with both DST offsets (and at 8:10 PM ET for the Pre-market forecast, `2026-12-08-premarket-forecast-design.md`).
 - **Backstop:** GitHub crons at the same times. A late post run still builds the right list before the next open.
 
 ## Tables (migration 0026_extended_hours.sql)
@@ -193,7 +193,7 @@ It reuses Spike watch's markup and the `.ch-*` / `.sw-*` styles.
 ## Not built
 
 - Pre-market volume: Yahoo has none.
-- A forecast.
+- A forecast in these lists. The Pre-market forecast is its own list and job (`2026-12-08-premarket-forecast-design.md`).
 - Alerts.
 - Lists before the first job run: no backfill.
 - Ranking by anything but the move.

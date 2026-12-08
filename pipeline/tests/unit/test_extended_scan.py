@@ -247,6 +247,14 @@ def test_the_scan_asks_twenty_symbols_a_request_for_two_days_with_extended_hours
     assert sorted(got.answers) == symbols and got.failed == 0 and not got.stopped
 
 
+def test_the_forecast_settle_asks_the_same_way_with_its_own_range():
+    yahoo = Yahoo({"ACME": _resp()})
+    got = yahoo_scan(_client(yahoo), ["ACME"], "range=7d&interval=5m&includePrePost=true")
+    q = parse_qs(urlsplit(yahoo.urls[0]).query)
+    assert (q["symbols"], q["range"], q["interval"], q["includePrePost"]) == (["ACME"], ["7d"], ["5m"], ["true"])
+    assert set(got.answers) == {"ACME"}
+
+
 def test_the_scan_maps_share_classes_to_yahoo_and_back_and_leaves_out_what_yahoo_left_out():
     yahoo = Yahoo({"BRK-B": _resp(), "ACME": _resp()})
     got = yahoo_scan(_client(yahoo), ["BRK.B", "ACME", "GONE"])

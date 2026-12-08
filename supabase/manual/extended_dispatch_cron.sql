@@ -1,9 +1,11 @@
 -- On-time triggers for .github/workflows/extended.yml (run by hand in the Supabase SQL editor; not a migration).
 --
 -- Why: GitHub creates this repo's scheduled runs hours late, so pg_cron calls GitHub's workflow_dispatch API at
--- 8:25 AM ET (the pre-market list) and 7:35 PM ET (the after-hours list). The job works out which list is due
--- itself and never rebuilds a stored list, so the dispatch an hour off (the other DST offset) builds nothing new.
--- Apply supabase/migrations/0026_extended_hours.sql first; until then the job exits 0 with "skipped".
+-- 8:25 AM ET (the pre-market list), 7:35 PM ET (the after-hours list) and 8:10 PM ET (the Pre-market forecast). The
+-- jobs work out what is due themselves and never rebuild what is stored, so the dispatch an hour off (the other DST
+-- offset) builds nothing new.
+-- Apply supabase/migrations/0026_extended_hours.sql first; until then the lists' job exits 0 with "skipped". The same
+-- for the forecast and supabase/migrations/0027_extended_forecast.sql.
 --
 -- Same Vault token as run_dispatch_cron.sql; run that file's setup first. The token is stored in Vault, in the
 -- SQL editor, never in the repo:
@@ -28,13 +30,15 @@ $$;
 revoke all on function public.dispatch_extended_workflow() from public, anon, authenticated;
 
 -- Both DST offsets for each time (pg_cron runs in UTC); the job ignores the one an hour off.
--- 12/13 = 08:25 ET on weekdays; 23:35 Mon-Fri = 19:35 EDT; 00:35 Tue-Sat = 19:35 EST the evening before.
+-- 12/13 = 08:25 ET on weekdays; 23:35 Mon-Fri = 19:35 EDT; 00:35 Tue-Sat = 19:35 EST the evening before;
+-- 00:10/01:10 Tue-Sat = 20:10 EDT/EST the evening before.
 select cron.schedule('extended-dispatch-morning', '25 12,13 * * 1-5', 'select public.dispatch_extended_workflow()');
 select cron.schedule('extended-dispatch-evening-edt', '35 23 * * 1-5', 'select public.dispatch_extended_workflow()');
 select cron.schedule('extended-dispatch-evening-est', '35 0 * * 2-6', 'select public.dispatch_extended_workflow()');
+select cron.schedule('extended-dispatch-forecast', '10 0,1 * * 2-6', 'select public.dispatch_extended_workflow()');
 
 -- Check: GitHub answers 204 to a good dispatch.
 --   select status_code, content, created from net._http_response order by created desc limit 5;
 --   select * from cron.job_run_details order by start_time desc limit 5;
 -- Remove: select cron.unschedule('extended-dispatch-morning'); select cron.unschedule('extended-dispatch-evening-edt');
---   select cron.unschedule('extended-dispatch-evening-est');
+--   select cron.unschedule('extended-dispatch-evening-est'); select cron.unschedule('extended-dispatch-forecast');

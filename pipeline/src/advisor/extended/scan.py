@@ -140,9 +140,10 @@ class Scan:
     stopped: bool = False  # STOP_AFTER failures in a row: the rest was not asked
 
 
-def yahoo_scan(client: YahooClient, symbols: Sequence[str]) -> Scan:
-    """Ask Yahoo for every symbol (BRK.B is asked as BRK-B), SPARK_MAX a request; a failed request leaves its symbols
-    out and the next is still asked, until STOP_AFTER fail in a row."""
+def yahoo_scan(client: YahooClient, symbols: Sequence[str], query: str = QUERY) -> Scan:
+    """Ask Yahoo for every symbol (BRK.B is asked as BRK-B), SPARK_MAX a request, with `query` (QUERY by default:
+    the lists' two days); a failed request leaves its symbols out and the next is still asked, until STOP_AFTER fail
+    in a row."""
     by_yahoo = {to_yahoo(s): s for s in dict.fromkeys(symbols)}
     asked = list(by_yahoo)
     answers: dict[str, dict[str, Any]] = {}
@@ -152,7 +153,7 @@ def yahoo_scan(client: YahooClient, symbols: Sequence[str]) -> Scan:
             client.wait()
         batch = asked[k : k + SPARK_MAX]
         try:
-            got = _answers(client.spark_text(f"symbols={','.join(batch)}&{QUERY}"))
+            got = _answers(client.spark_text(f"symbols={','.join(batch)}&{query}"))
         except YahooError as e:
             log.warning("extended-hours batch failed (%s): %s", ",".join(batch), e)
             failed += 1

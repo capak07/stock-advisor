@@ -42,9 +42,11 @@ stay as they are (moves already happening, not a forecast).
   log_price, log_dv, rel_dv, chg_5d, vol_20, rsplit_30. Same transforms (log ratios, log(1 + count)), missing values
   filled with the training medians, standardized with the training means and s.d.s, logistic regression C=1. The
   shipped model is trained on all 58 nights; its out-of-fold check is re-run without `earn` first and must still pass
-  the same bar (else stop and report). The chance shown is calibrated: Platt scaling fitted on the pooled out-of-fold
-  predictions. Constants (feature order, medians, means, s.d.s, weights, intercept, calibration, training window,
-  version) live in the repo as one small module; the training script stays local in `.cache/diag`.
+  the same bar (else stop and report). The chance shown is calibrated: isotonic regression (increasing, clipped at
+  both ends) fitted on the pooled out-of-fold predictions; Platt scaling, tried first, showed the top 3 far above
+  what they did (41% vs 24%), so it was replaced (2026-12-08). Constants (feature order, medians, means, s.d.s,
+  weights, intercept, calibration, training window, version) live in the repo as one small module; the training
+  script stays local in `.cache/diag`.
 - **Stored:** the top 30 by chance (`chance_rank` 1-30) and the 10 biggest after-hours movers (`move_rank` 1-10, the
   study's baseline order: last after-hours close by 7:55 PM vs T's close, no post trade last, ties by symbol), one row
   per stock in either; and one row for the night (counts, cutoff, model version).

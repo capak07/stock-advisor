@@ -1,9 +1,10 @@
 """The Pre-market forecast computes the study's own numbers.
 
 tests/fixtures/extended/forecast_parity.json was written by the local training script from the study's data
-(extended_predict_study.py, list L2): 31 real stock-days, each with Yahoo's 5-minute answer (T-1 from 3:00 PM and
+(extended_predict_study.py, list L2): 30 real stock-days, each with Yahoo's 5-minute answer (T-1 from 3:00 PM and
 all of T, as the build's two-day spark pass holds them) and Yahoo's daily rows (yfinance, auto_adjust=False,
-actions=True), and the study's twelve inputs, display values and the frozen model's chances from scikit-learn. Mixed:
+actions=True), and the study's twelve inputs, display values and the frozen model's chances from scikit-learn (the
+shown chance: its IsotonicRegression.predict of the raw chance). Mixed:
 spikes and not, with and without after-hours trades, no regular trade on T (last_hour missing), a zero 20-session
 median dollar volume (rel_dv missing), an early-close T, no daily bar on T-1 (day_chg missing), a split after T, and
 four stock-days the band or the checks leave out.
@@ -13,6 +14,7 @@ import json
 from datetime import date, datetime, time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from advisor.extended import forecast_model
@@ -85,3 +87,28 @@ def test_each_stock_days_shown_values_match_the_studys_arrays(case):
             assert mine == pytest.approx(expected[theirs], **near), theirs
     want_at = expected["ah_at"]
     assert got.ah_at == (None if want_at is None else datetime.fromisoformat(want_at))
+
+
+def test_the_calibration_is_increasing_within_0_1_and_tops_out_where_it_was_fitted():
+    xs, ys = forecast_model.ISO_X, forecast_model.ISO_Y
+    assert len(xs) == len(ys) >= 2
+    assert all(a < b for a, b in zip(xs, xs[1:], strict=False))
+    assert all(a <= b for a, b in zip(ys, ys[1:], strict=False))
+    assert 0 <= ys[0] and ys[-1] <= 1
+    assert ys[-1] < 0.5  # the shown chance never claims a spike is more likely than not
+
+
+def test_the_calibration_interpolates_exactly_as_numpy_interp_after_clipping():
+    """scikit-learn's IsotonicRegression.predict (out_of_bounds='clip'): numpy.interp of the clipped raw chance."""
+    xs, ys = np.array(forecast_model.ISO_X), np.array(forecast_model.ISO_Y)
+    probe = np.concatenate([xs, (xs[:-1] + xs[1:]) / 2, xs[:-1] + (xs[1:] - xs[:-1]) / 3,
+                            [0.0, xs[0] / 2, (xs[-1] + 1) / 2, 1.0]])
+    want = np.interp(np.clip(probe, xs[0], xs[-1]), xs, ys)
+    assert [forecast_model.calibrated(float(v)) for v in probe] == want.tolist()
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c["expected"]["kept"]][:5],
+                         ids=lambda c: f"{c['t']}-{c['symbol']}")
+def test_the_chance_shown_is_the_raw_chance_calibrated(case):
+    features = _scored(case).features
+    assert forecast_model.chance(features) == forecast_model.calibrated(forecast_model.raw_chance(features))

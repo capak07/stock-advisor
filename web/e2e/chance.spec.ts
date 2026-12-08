@@ -92,6 +92,8 @@ test('the menu opens +5% Chance after Runners and the page shows the list and it
   await expect(earlier).toContainText('Reached it')
 
   const record = page.getByRole('region', { name: 'Record' })
+  await expect(cell(page, 'chance-record-1', 0)).toHaveText('Top stock') // the first row: each morning's #1
+  await expect(cell(page, 'chance-record-1', 1)).toContainText('1 of 1')
   await expect(cell(page, 'chance-record-3', 0)).toHaveText('Top 3')
   await expect(cell(page, 'chance-record-3', 1)).toContainText('1 of 1') // reached +5%
   await expect(cell(page, 'chance-record-3', 2)).toContainText('1 of 1') // reached the likely high

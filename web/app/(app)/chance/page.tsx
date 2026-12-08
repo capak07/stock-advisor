@@ -10,7 +10,8 @@ import { refreshChanceNow } from './actions'
 
 export const metadata: Metadata = { title: '+5% Chance' }
 
-const GROUPS = [3, 5, 10] as const
+/** The record's rows: each morning's top stock (owner 2026-12-08), then the top 3, 5 and 10. */
+const GROUPS = [1, 3, 5, 10] as const
 const COMPARED = [3, 5] as const
 
 /**

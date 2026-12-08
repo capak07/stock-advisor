@@ -133,8 +133,8 @@ function Comparison({ comparisons, order }: { comparisons: ChanceComparison[]; o
 }
 
 /**
- * The record of the settled picks by the rank stored at listing (top 3, 5 and 10, every morning since the first
- * list), as a small table: how many reached +5% and their likely high, and the US$100-a-pick totals before and
+ * The record of the settled picks by the rank stored at listing (the top stock alone, as "Top stock" (owner
+ * 2026-12-08), and the top 3, 5 and 10, every morning since the first list), as a small table: how many reached +5% and their likely high, and the US$100-a-pick totals before and
  * after the estimated spread. Under it, folded, the pre-market order against the model's on the same mornings; then
  * the small print: the day the order changed (`changed`), the newest weekly test's line (the model's order), the
  * fixed study line and the model's age (trained on, data to) when a model exists. With `order` 'model' (the Model top
@@ -163,7 +163,7 @@ export function ChanceRecord({
       </div>
       <Table id="chance-record-table" first="Group" label="Record of the settled picks">
         {records.map((t) => (
-          <Row key={t.top} t={t} label={`Top ${t.top}`} testId={`chance-record-${t.top}`} />
+          <Row key={t.top} t={t} label={t.top === 1 ? 'Top stock' : `Top ${t.top}`} testId={`chance-record-${t.top}`} />
         ))}
       </Table>
       <Comparison comparisons={comparisons} order={order} />

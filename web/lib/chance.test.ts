@@ -83,6 +83,10 @@ describe('recordOf', () => {
     const picks = [pick(1, 'hit', 5, 2), pick(2, 'miss', -10, 1.5), pick(3, 'hit', 5, 2), pick(4, 'hit', 5, 1)]
     expect(recordOf(picks, 3)).toEqual({ top: 3, settled: 3, hits: 2, reachedMid: 1, dollars: 0, dollarsNet: -5.5 })
   })
+  it('counts the top stock alone: rank 1 each morning', () => {
+    const picks = [pick(1, 'hit', 5, 2), pick(2, 'miss', -10, 1.5), pick(3, 'hit', 5, 2)]
+    expect(recordOf(picks, 1)).toMatchObject({ top: 1, settled: 1, hits: 1, dollars: 5, dollarsNet: 3 })
+  })
   it('ignores open and no_price rows', () => {
     expect(recordOf([pick(1, 'open', null, 2), pick(2, 'no_price', null, 2)], 5)).toEqual({
       top: 5,

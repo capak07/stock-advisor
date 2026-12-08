@@ -65,7 +65,8 @@ export interface ChanceModel {
 
 /** A top-N group's settled record; every pick is $100 at the open, so a percent is dollars. */
 export interface ChanceTally {
-  top: 3 | 5 | 10
+  /** The group: 1 is each morning's top stock alone. */
+  top: 1 | 3 | 5 | 10
   settled: number
   hits: number
   /** Settled picks whose high got to the likely high. */
@@ -120,7 +121,7 @@ export function dayHighPct(p: ChancePick): number | null {
 }
 
 /** The settled picks whose `rankOf` is in the top N (hit or miss only), counted and summed at $100 each. */
-function tallyOf(picks: ChancePick[], top: 3 | 5 | 10, rankOf: (p: ChancePick) => number | null): ChanceTally {
+function tallyOf(picks: ChancePick[], top: 1 | 3 | 5 | 10, rankOf: (p: ChancePick) => number | null): ChanceTally {
   const tally: ChanceTally = { top, settled: 0, hits: 0, reachedMid: 0, dollars: 0, dollarsNet: 0 }
   for (const p of picks) {
     const rank = rankOf(p)
@@ -138,7 +139,7 @@ function tallyOf(picks: ChancePick[], top: 3 | 5 | 10, rankOf: (p: ChancePick) =
  * The settled picks ranked in the top N as listed (by `rank`), counted and summed at $100 each: every morning
  * since the first list, whatever its order.
  */
-export const recordOf = (picks: ChancePick[], top: 3 | 5 | 10): ChanceTally => tallyOf(picks, top, (p) => p.rank)
+export const recordOf = (picks: ChancePick[], top: 1 | 3 | 5 | 10): ChanceTally => tallyOf(picks, top, (p) => p.rank)
 
 /**
  * Which order a list follows: 'listed', +5% Chance's (the stored rank: the pre-market move, or the model's order on a
@@ -155,7 +156,7 @@ export const modelOrderOf = (p: ChancePick): number | null => p.modelRank ?? (p.
 
 /** The settled picks in the model's own top N (`modelOrderOf`), counted and summed at $100 each: every morning since
  * the first list. */
-export const modelRecordOf = (picks: ChancePick[], top: 3 | 5 | 10): ChanceTally => tallyOf(picks, top, modelOrderOf)
+export const modelRecordOf = (picks: ChancePick[], top: 1 | 3 | 5 | 10): ChanceTally => tallyOf(picks, top, modelOrderOf)
 
 /** The share of the pool that must answer (`priced` or `no_trades`) for the list to be ranked by the move. */
 const MIN_ANSWERED = 0.8

@@ -115,6 +115,14 @@ describe('ChanceRecord', () => {
     expect(cellsOf(html, 'chance-record-10')).toEqual(['Top 10', 'No settled picks yet'])
   })
 
+  it('names the top-1 group "Top stock"', () => {
+    const html = renderToStaticMarkup(
+      <ChanceRecord comparisons={[]} changed={null} records={[tally({ top: 1, settled: 2, hits: 1, reachedMid: 1, dollars: 3.5, dollarsNet: 1.25 }), tally()]} model={null} />,
+    )
+    expect(cellsOf(html, 'chance-record-1')).toEqual(['Top stock', '1 of 2', '1 of 2', '+US$3.50', '+US$1.25'])
+    expect(html.indexOf('chance-record-1')).toBeLessThan(html.indexOf('chance-record-3')) // first, above the top 3
+  })
+
   it('leaves the test line out without a model or without test numbers', () => {
     expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} />)).not.toContain('in testing')
     expect(renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} />)).not.toContain('Model trained')

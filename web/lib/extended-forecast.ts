@@ -116,7 +116,7 @@ export const forecastTitle = (night: ForecastNight): string =>
   `${weekdayOf(night.day)}, ${shortDay(night.day)} · for ${weekdayOf(night.resultDay)}'s pre-market`
 
 /** The label beside it: "10 of 812 scored · as of 8:00 PM", "4 scored · as of 8:00 PM", or the time alone. */
-export function scoredLabel(night: ForecastNight, shown: number): string {
+export function scoredLabel(night: Pick<ForecastNight, 'cutoff' | 'scored'>, shown: number): string {
   const asOf = `as of ${etClock(night.cutoff)}`
   if (shown === 0) return asOf
   return `${shown < night.scored ? `${shown} of ${night.scored.toLocaleString('en-US')}` : shown} scored · ${asOf}`
@@ -126,9 +126,9 @@ export function scoredLabel(night: ForecastNight, shown: number): string {
 export const waitLine = (resultDay: string): string => `Price now starts at 4:00 AM New York time on ${weekdayOf(resultDay)}.`
 
 /** A night's 10 highest chances in their stored order (chance_rank 1-10; ranks 11-30 and movers feed only the record). */
-export const shownRows = (rows: ForecastRow[]): ForecastRow[] =>
+export const shownRows = <T extends Pick<ForecastRow, 'chanceRank'>>(rows: T[]): T[] =>
   rows
-    .filter((r): r is ForecastRow & { chanceRank: number } => r.chanceRank !== null && r.chanceRank <= TOP)
+    .filter((r): r is T & { chanceRank: number } => r.chanceRank !== null && r.chanceRank <= TOP)
     .sort((a, b) => a.chanceRank - b.chanceRank)
 
 /** The chance as shown: the calibrated chance in percent, one decimal ("22.5%"). */
@@ -180,7 +180,7 @@ export const RESULT_LABEL: Record<ForecastResult['kind'], string> = {
 export const endLine = (end: number): string => `9:25 ${fmtPct(end * 100)}`
 
 /** The quiet line under a night: the stocks in the band dropped before scoring, and how many Yahoo answered. */
-export function footLine(night: ForecastNight): string {
+export function footLine(night: Pick<ForecastNight, 'inBand' | 'scored' | 'answered' | 'universe'>): string {
   const dropped = Math.max(0, night.inBand - night.scored)
   const parts = [
     dropped > 0 ? `${dropped.toLocaleString('en-US')} dropped for a recent split or a close that did not match` : null,
@@ -247,11 +247,16 @@ export function forecastNow(
 
 export type RecordGroup = 'model' | 'movers'
 
-const inGroup = (row: ForecastRow, group: RecordGroup): boolean =>
+/** What the record reads of a row and of a night: the After-hours forecast's rows and nights (lib/afterhours-forecast)
+ * have these too. */
+export type TallyRow = Pick<ForecastRow, 'day' | 'chanceRank' | 'moveRank' | 'status' | 'spiked' | 'endChange'>
+export type TallyNight = Pick<ForecastNight, 'day' | 'settledAt'>
+
+const inGroup = (row: TallyRow, group: RecordGroup): boolean =>
   group === 'model' ? row.chanceRank !== null && row.chanceRank <= TOP : row.moveRank !== null && row.moveRank <= TOP
 
 /** A name the record counts: settled (spiked or not) or with no pre-market trade (not a spike); void and no price are out. */
-const counted = (row: ForecastRow): boolean => row.status === 'settled' || row.status === 'no_trade'
+const counted = (row: TallyRow): boolean => row.status === 'settled' || row.status === 'no_trade'
 
 const median = (values: number[]): number | null => {
   if (values.length === 0) return null
@@ -273,7 +278,7 @@ export interface ForecastTally {
   traded: number
 }
 
-function tallyRows(rows: ForecastRow[], nights: number): ForecastTally {
+function tallyRows(rows: TallyRow[], nights: number): ForecastTally {
   const names = rows.filter(counted)
   const ends = names.filter((r) => r.status === 'settled' && r.endChange !== null).map((r) => r.endChange as number)
   return { nights, names: names.length, spiked: names.filter((r) => r.spiked === true).length, median: median(ends), traded: ends.length }
@@ -284,7 +289,7 @@ function tallyRows(rows: ForecastRow[], nights: number): ForecastTally {
  * a stock ranked 11-30 that waits for a price does not hold it back. A night with none of those rows (it scored
  * nothing) once the pipeline marks it settled.
  */
-export function inRecord(night: ForecastNight, rows: ForecastRow[]): boolean {
+export function inRecord(night: TallyNight, rows: TallyRow[]): boolean {
   if (night.settledAt !== null) return true
   const used = rows.filter((r) => r.day === night.day && (inGroup(r, 'model') || inGroup(r, 'movers')))
   return used.length > 0 && used.every((r) => r.status !== 'open')
@@ -294,8 +299,8 @@ export function inRecord(night: ForecastNight, rows: ForecastRow[]): boolean {
  * A record row since the first forecast: the model's top 10 (chance_rank 1-10) or the 10 biggest after-hours movers
  * (move_rank 1-10, whatever their chance), over the nights in the record (`inRecord`) only.
  */
-export function tallyOf(rows: ForecastRow[], nights: ForecastNight[], group: RecordGroup): ForecastTally {
-  const byNight = new Map<string, ForecastRow[]>()
+export function tallyOf(rows: TallyRow[], nights: TallyNight[], group: RecordGroup): ForecastTally {
+  const byNight = new Map<string, TallyRow[]>()
   for (const r of rows) {
     const same = byNight.get(r.day)
     if (same) same.push(r)
@@ -310,7 +315,7 @@ export function tallyOf(rows: ForecastRow[], nights: ForecastNight[], group: Rec
 }
 
 /** One night's model top 10 and its movers, for its folded line. */
-export const nightTally = (rows: ForecastRow[], group: RecordGroup): ForecastTally =>
+export const nightTally = (rows: TallyRow[], group: RecordGroup): ForecastTally =>
   tallyRows(
     rows.filter((r) => inGroup(r, group)),
     1,

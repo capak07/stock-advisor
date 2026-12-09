@@ -9,6 +9,7 @@
  *
  * The Pre-market forecast's Price now (2026-12-08) is the same fetch for its 10 stocks, from 4:00 AM on the forecast's
  * result day (`forecastSchedule`); the quote also carries the chart's first pre-market trade, its R until it settles.
+ * The After-hours forecast's (2026-12-09) is the same fetch again, from its 4:10 PM build to 8:00 PM (`afterhoursSchedule`).
  */
 
 import { nyTime } from './daytrade'
@@ -54,6 +55,16 @@ const WAIT_DAY_BEFORE = 3_600_000
 export function forecastSchedule(resultDay: string, now: string): { updates: Updates; next: number | null } {
   if (nyTime(now).day >= resultDay) return extendedSchedule(resultDay, now)
   return { updates: 'early', next: WAIT_DAY_BEFORE }
+}
+
+/**
+ * The After-hours forecast's Price now (2026-12-09), at `now` (ISO), for the forecast of New York `day` (built from
+ * 4:10 PM): every minute on that day before 8:00 PM, when after hours ends; otherwise never.
+ */
+export function afterhoursSchedule(day: string, now: string): { updates: Updates; next: number | null } {
+  const t = nyTime(now)
+  if (t.day === day && t.minutes < EXTENDED_CLOSE) return { updates: 'minute', next: AUTO_EVERY }
+  return { updates: null, next: null }
 }
 
 /** The Refresh's message, from the quotes of the stocks asked, for a list of `total` shown stocks. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extendedMessage, extendedSchedule, fetchExtendedNow, forecastSchedule, parseExtendedNow } from './extended-now'
+import { afterhoursSchedule, extendedMessage, extendedSchedule, fetchExtendedNow, forecastSchedule, parseExtendedNow } from './extended-now'
 import { AUTO_EVERY, nowStatus, type NowQuote } from './spikes-now'
 
 /** Mon 2026-12-07 on New York's clock (EST, UTC-5). */
@@ -48,6 +48,21 @@ describe('forecastSchedule (the Pre-market forecast, result day Tue 2026-12-08)'
     expect(forecastSchedule('2026-12-08', at('19:59:00', '2026-12-08'))).toEqual(minute)
     expect(forecastSchedule('2026-12-08', at('20:00:00', '2026-12-08'))).toEqual(never)
     expect(forecastSchedule('2026-12-08', at('09:00:00', '2026-12-09'))).toEqual(never)
+  })
+})
+
+describe('afterhoursSchedule (the After-hours forecast of Mon 2026-12-07)', () => {
+  const minute = { updates: 'minute', next: AUTO_EVERY }
+  const never = { updates: null, next: null }
+
+  it('asks every minute on the day until before 8:00 PM', () => {
+    expect(afterhoursSchedule('2026-12-07', at('16:12:00'))).toEqual(minute)
+    expect(afterhoursSchedule('2026-12-07', at('19:59:00'))).toEqual(minute)
+  })
+
+  it('never from 8:00 PM, nor the next day', () => {
+    expect(afterhoursSchedule('2026-12-07', at('20:00:00'))).toEqual(never)
+    expect(afterhoursSchedule('2026-12-07', at('09:00:00', '2026-12-08'))).toEqual(never)
   })
 })
 

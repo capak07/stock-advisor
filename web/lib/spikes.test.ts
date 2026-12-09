@@ -434,6 +434,14 @@ describe('topOfEachDay', () => {
       ['ZT00', 'ZT01', 'ZT02', 'ZT03', 'ZT04', 'ZT05', 'ZT06', 'ZT07', 'ZT08', 'ZT09'])
     expect(top.filter((r) => r.day === '2026-12-02').map((r) => r.symbol)).toEqual(['ZOTH'])
   })
+
+  it("keeps each morning's top stock alone with 1, a voided one keeping its place (the second is not promoted)", () => {
+    const first = Array.from({ length: 3 }, (_, i) =>
+      settled({ day: '2026-12-01', symbol: `ZT${i}`, premarketStatus: 'priced', premarketMove: (20 - i) / 100 }))
+    first[0] = { ...first[0], status: 'void' }
+    const top = topOfEachDay([...first, settled({ day: '2026-12-02', symbol: 'ZOTH' })], 1)
+    expect(top.map((r) => [r.day, r.symbol, r.status])).toEqual([['2026-12-01', 'ZT0', 'void'], ['2026-12-02', 'ZOTH', 'settled']])
+  })
 })
 
 describe('up50Line', () => {

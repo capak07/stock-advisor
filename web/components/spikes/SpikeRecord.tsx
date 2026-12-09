@@ -80,8 +80,9 @@ function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTall
  * The record since the first list (owner 2026-12-07: a small table, as on +5% Chance), over the top 10 each morning
  * showed (lib/spikes topOfEachDay, ranked from all that morning's `rows`, of any status), from settled rows on settled
  * mornings only (void and no-price rows left out, lib/spikes tallyOf), every result from the listing day's open (owner
- * 2026-12-08): for List A, List F and either list, the names and mornings, how many doubled, rose 50% or more, the
- * median close and how many closed above the open. Under it, how many partial mornings List F leaves out; the listed
+ * 2026-12-08): for each morning's top stock alone ("Top stock", tallied as either list; owner 2026-12-09), List A,
+ * List F and either list, the names and mornings, how many doubled, rose 50% or more, the median close and how many
+ * closed above the open. Under it, how many partial mornings List F leaves out; the listed
  * stocks that rose 50% or more and how many were in the top 10; every cheap stock that doubled and how many of those
  * were listed and in the top 10 (the misses); and the research line. A watch list's record, not a strategy's: nothing
  * is ordered.
@@ -116,6 +117,7 @@ export function SpikeRecord({ rows, days }: { rows: SpikeRow[]; days: SpikeDay[]
           </tr>
         </thead>
         <tbody role="rowgroup">
+          <Row label="Top stock" testId="spike-record-top" t={tallyOf(topOfEachDay(rows, 1), days, 'either')} />
           {LISTS.map(({ list, label, testId }) => (
             <Row key={list} label={label} testId={testId} t={tallyOf(top, days, list)} />
           ))}

@@ -101,7 +101,14 @@ describe('SpikeRecord', () => {
     const heads = [...html.matchAll(/<th role="columnheader"[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''))
     expect(heads).toEqual(['List', 'Names', 'Mornings', 'Doubled', 'Up 50%+', 'Median close', 'Closed up'])
     expect(html).toMatch(/<table role="table" class="ch-rec sw-rec" aria-labelledby="spike-record-h"/)
-    expect([...html.matchAll(/role="rowheader"/g)]).toHaveLength(3)
+    expect([...html.matchAll(/role="rowheader"/g)]).toHaveLength(4)
+  })
+
+  it("starts with each morning's top stock alone, tallied as either list (owner 2026-12-09)", () => {
+    const order = [...html.matchAll(/<tr role="row" data-testid="(spike-record-[a-z]+)"/g)].map((m) => m[1])
+    expect(order).toEqual(['spike-record-top', 'spike-record-a', 'spike-record-f', 'spike-record-either'])
+    // Dec 2's #1 is ZS4 (on both lists first), closed -20%; Dec 1's is ZS2, doubled and closed +50%
+    expect(cells(html, 'spike-record-top')).toEqual(['Top stock', '2', '2', '1 (50.0%)', '1', '+15.0%', '1 of 2'])
   })
 
   it('tallies List A over every settled morning', () => {
@@ -136,6 +143,7 @@ describe('SpikeRecord', () => {
 
   it('before any settled morning, says nothing is settled and leaves out the partial line', () => {
     const empty = renderToStaticMarkup(<SpikeRecord rows={[]} days={[]} />)
+    expect(cells(empty, 'spike-record-top')).toEqual(['Top stock', 'Nothing settled yet'])
     expect(cells(empty, 'spike-record-a')).toEqual(['List A', 'Nothing settled yet'])
     expect(cells(empty, 'spike-record-either')).toEqual(['Either list', 'Nothing settled yet'])
     expect(empty).toMatch(/<td role="cell" colSpan="6"|<td role="cell" colspan="6"/)
@@ -160,6 +168,7 @@ describe('SpikeRecord', () => {
     ]
     const html = renderToStaticMarkup(<SpikeRecord rows={many} days={[day('2026-12-02', { doubled: [doubler('ZLATE', 'A')] })]} />)
     expect(cells(html, 'spike-record-a')).toEqual(['List A', '10', '1', '0 (0.0%)', '0', '+10.0%', '10 of 10'])
+    expect(cells(html, 'spike-record-top')).toEqual(['Top stock', '1', '1', '0 (0.0%)', '0', '+10.0%', '1 of 1'])
     expect(line(html, 'spike-up50')).toBe("Listed stocks that rose 50% or more from the open: 1; in that morning's top 10: 0.")
     expect(line(html, 'spike-misses')).toBe(
       "Across all cheap stocks, 1 doubled from the open on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",

@@ -197,17 +197,17 @@ export function rankRows(rows: SpikeRow[]): SpikeRow[] {
 
 /**
  * Each morning's top 10 as the page showed it: that day's rows, of any status, ranked by `rankRows` and cut to the
- * first `TOP`, so a top stock voided later keeps its place and the 11th is not promoted (Review Focus 4). Days in the
- * order they first appear in `rows`. A new array.
+ * first `n` (`TOP` by default; 1 for the top stock alone), so a top stock voided later keeps its place and the next is
+ * not promoted (Review Focus 4). Days in the order they first appear in `rows`. A new array.
  */
-export function topOfEachDay(rows: SpikeRow[]): SpikeRow[] {
+export function topOfEachDay(rows: SpikeRow[], n: number = TOP): SpikeRow[] {
   const byDay = new Map<string, SpikeRow[]>()
   for (const r of rows) {
     const dayRows = byDay.get(r.day)
     if (dayRows) dayRows.push(r)
     else byDay.set(r.day, [r])
   }
-  return [...byDay.values()].flatMap((dayRows) => rankRows(dayRows).slice(0, TOP))
+  return [...byDay.values()].flatMap((dayRows) => rankRows(dayRows).slice(0, n))
 }
 
 /** A stock on a morning, as a key: "2026-12-04 ZS1". */

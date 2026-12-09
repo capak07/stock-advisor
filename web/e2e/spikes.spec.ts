@@ -198,6 +198,9 @@ test('the record counts a settled double, and the earlier morning folds to one l
   const record = page.getByTestId('spike-record')
   await expect(record.getByRole('table')).toBeVisible()
   expect(await recordCells(page, 'spike-record-a')).toEqual(['2', '1', '1 (50.0%)', '1', '+28.5%', '1 of 2'])
+  // the top stock alone: ZS3, the smallest float, doubled and closed +60% from the open
+  await expect(record.getByTestId('spike-record-top').getByRole('rowheader')).toHaveText('Top stock')
+  expect(await recordCells(page, 'spike-record-top')).toEqual(['1', '1', '1 (100.0%)', '1', '+60.0%', '1 of 1'])
   await expect(record.getByTestId('spike-record-f')).toContainText('No names on 1 morning')
   await expect(record.getByTestId('spike-up50')).toHaveText("Listed stocks that rose 50% or more from the open: 1; in that morning's top 10: 1.")
   await expect(record.getByTestId('spike-misses')).toHaveText(

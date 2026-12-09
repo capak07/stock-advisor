@@ -1,6 +1,7 @@
 import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
+import type { AhNight, AhRow } from '../lib/afterhours-forecast'
 import type { ChancePick } from '../lib/chance'
 import type { ExtendedDay, ExtendedRow } from '../lib/extended'
 import type { ForecastNight, ForecastRow } from '../lib/extended-forecast'
@@ -22,7 +23,8 @@ export async function resetData() {
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
             avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks,
-            spike_watch, spike_days, spike_floats, extended_watch, extended_days, extended_forecast, extended_forecast_days
+            spike_watch, spike_days, spike_floats, extended_watch, extended_days, extended_forecast, extended_forecast_days,
+            afterhours_forecast, afterhours_forecast_days
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -1064,6 +1066,83 @@ export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?:
     ah_bars: r.ahBars,
     r_price: r.rPrice,
     r_at: r.rAt,
+    end_change: r.endChange,
+    spiked: r.spiked,
+    status: r.status,
+  })}`
+}
+
+/** One `afterhours_forecast_days` row (an After-hours forecast night). Defaults: Mon 2026-12-07 (cutoff 4:10 PM New York,
+ * built at 4:19 PM), 812 of 5,412 answered stocks scored (830 in the band), not partial, not settled. `missed`: a marker
+ * for a night not built by 4:45 PM (no stocks), never shown. */
+export async function seedAhNight(over: Partial<AhNight> & { missed?: boolean } = {}) {
+  const n: AhNight & { missed: boolean } = {
+    day: '2026-12-07',
+    cutoff: '2026-12-07T21:10:00Z',
+    builtAt: '2026-12-07T21:19:00Z',
+    universe: 5588,
+    answered: 5412,
+    inBand: 830,
+    scored: 812,
+    partial: false,
+    settledAt: null,
+    missed: false,
+    ...over,
+  }
+  await sql`insert into afterhours_forecast_days ${sql({
+    day: n.day,
+    cutoff: n.cutoff,
+    built_at: n.builtAt,
+    universe: n.universe,
+    answered: n.answered,
+    in_band: n.inBand,
+    scored: n.scored,
+    partial: n.partial,
+    missed: n.missed,
+    model_version: 'm410-test',
+    settled_at: n.settledAt,
+  })}`
+}
+
+/** One `afterhours_forecast` row. Defaults: ZH1 (a made-up stock), chance rank 1 on Mon 2026-12-07's night at 22.5% (the
+ * model's own 30.1%, never shown): US$2.30 by 4:10 PM (closed at US$2.23, +31.2% at 3:30, +3.1% after hours by 4:10),
+ * US$55.4M traded the session before (4.2x usual), not settled. */
+export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = {}) {
+  const r: AhRow & { rawChance: number } = {
+    day: '2026-12-07',
+    symbol: 'ZH1',
+    name: 'Zh One Corp',
+    chanceRank: 1,
+    moveRank: null,
+    chance: 0.225,
+    rawChance: 0.301,
+    p0: 2.3,
+    p0At: '2026-12-07T21:10:00Z',
+    tClose: 2.23,
+    dayChange: 0.312,
+    ahMove: 0.031,
+    dollarVolume: 55_400_000,
+    dollarMultiple: 4.2,
+    endChange: null,
+    spiked: null,
+    status: 'open',
+    ...over,
+  }
+  await sql`insert into afterhours_forecast ${sql({
+    day: r.day,
+    symbol: r.symbol,
+    name: r.name,
+    chance_rank: r.chanceRank,
+    move_rank: r.moveRank,
+    chance: r.chance,
+    raw_chance: r.rawChance,
+    p0: r.p0,
+    p0_at: r.p0At,
+    t_close: r.tClose,
+    day_change: r.dayChange,
+    ah_move: r.ahMove,
+    dollar_volume: r.dollarVolume,
+    dollar_multiple: r.dollarMultiple,
     end_change: r.endChange,
     spiked: r.spiked,
     status: r.status,

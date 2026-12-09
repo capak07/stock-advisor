@@ -1,14 +1,17 @@
 import { ChevronRight, TriangleAlert } from 'lucide-react'
 import type { Metadata } from 'next'
+import { AfterhoursCard } from '@/components/extended/AfterhoursCard'
 import { ExtendedFold, ExtendedList } from '@/components/extended/ExtendedList'
 import { ExtendedRecord } from '@/components/extended/ExtendedRecord'
 import { ForecastCard } from '@/components/extended/ForecastCard'
+import { AH_PAGE_LINE } from '@/lib/afterhours-forecast'
 import { ownerClient } from '@/lib/auth'
+import { loadAfterhours } from '@/lib/data/afterhours-forecast'
 import { loadExtended } from '@/lib/data/extended'
 import { loadForecast } from '@/lib/data/extended-forecast'
 import { EMPTY_LINE, EXTENDED_LINE, NOTES } from '@/lib/extended'
 import { PAGE_LINE } from '@/lib/extended-forecast'
-import { refreshExtendedNow, refreshForecastNow } from './actions'
+import { refreshAfterhoursNow, refreshExtendedNow, refreshForecastNow } from './actions'
 
 export const metadata: Metadata = { title: 'Pre & after hours' }
 
@@ -55,18 +58,30 @@ const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { val
  * trading day, the cheap US stocks a model gives the highest chance to spike in the next pre-market, with its own
  * Price now (`refreshForecastNow`), record, earlier nights and notes. Until migration 0027 is applied (its tables are
  * missing) the page is as it was without it; any other error is said in its own banner, and the lists still show.
+ *
+ * Above it, first on the page, the After-hours forecast (owner 2026-12-09; components/extended/AfterhoursCard): from
+ * 4:10 PM on a trading day, the cheap US stocks a model gives the highest chance to spike in that evening's after
+ * hours, with its own Price now to 8:00 PM (`refreshAfterhoursNow`), record against the movers at 3:30 PM, 20-night
+ * check, earlier nights and notes. Until migration 0028 is applied (its tables are missing) the page is as it was
+ * without it; any other error is said in its own banner where the card would be, and the rest still shows.
  */
 export default async function ExtendedPage() {
   const supabase = await ownerClient()
   if (!supabase) return null // the layout is showing the not-the-owner notice
-  const [extended, forecastLoad] = await Promise.all([settle(loadExtended(supabase)), settle(loadForecast(supabase))])
+  const [extended, forecastLoad, afterhoursLoad] = await Promise.all([
+    settle(loadExtended(supabase)),
+    settle(loadForecast(supabase)),
+    settle(loadAfterhours(supabase)),
+  ])
   const { value: data, error } = extended
   // null with no error: the forecast's tables are missing (migration 0027 not applied yet)
   const { value: forecast, error: forecastError } = forecastLoad
+  // null with no error: the after-hours forecast's tables are missing (migration 0028 not applied yet)
+  const { value: afterhours, error: afterhoursError } = afterhoursLoad
   const lists = data?.lists ?? []
   const [newest, ...earlier] = lists
-  // the forecast first, the lists below it moves already happening; without the forecast's tables, the line as before
-  const line = data && lists.length === 0 ? EMPTY_LINE : forecast ? PAGE_LINE : EXTENDED_LINE
+  // the forecasts first, the lists below them moves already happening; without a forecast's tables, the line without it
+  const line = data && lists.length === 0 ? EMPTY_LINE : afterhours ? AH_PAGE_LINE : forecast ? PAGE_LINE : EXTENDED_LINE
 
   return (
     <main className="page ch-page">
@@ -77,6 +92,13 @@ export default async function ExtendedPage() {
           <p className="sub">{line}</p>
         </div>
       </div>
+      {afterhoursError !== null && (
+        <div className="banner warn enter" role="alert" data-testid="ah-error">
+          <TriangleAlert />
+          <div>{`The after-hours forecast could not load: ${afterhoursError}`}</div>
+        </div>
+      )}
+      {afterhours && <AfterhoursCard data={afterhours} refresh={refreshAfterhoursNow} />}
       {forecastError !== null && (
         <div className="banner warn enter" role="alert" data-testid="xf-error">
           <TriangleAlert />

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { EMPTY_LINE as LISTS_EMPTY_LINE } from '../lib/extended'
-import { EMPTY_LINE, FORECAST_LINE, NONE_SCORED_LINE, NOTES, PAGE_LINE, PARTIAL_LINE, RECORD_LINE } from '../lib/extended-forecast'
+import { EMPTY_LINE, FORECAST_LINE, NONE_SCORED_LINE, NOTES, PARTIAL_LINE, RECORD_LINE } from '../lib/extended-forecast'
 import { nyAt, resetData, seedExtendedDay, seedExtendedRow, seedForecastNight, seedForecastRow, sql } from './db'
 
 const card = (page: Page) => page.getByTestId('xf-card')
@@ -43,7 +44,7 @@ test("the forecast sits above the lists, and the page's line says it comes first
   await seedForecastNight({ settledAt: '2026-12-09T00:35:00Z' })
   await seedForecastRow({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006 })
   await page.goto('/extended')
-  await expect(page.getByText(PAGE_LINE)).toBeVisible()
+  await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
   const forecast = (await card(page).boundingBox())!
   const list = (await page.getByTestId('ext-list').boundingBox())!
   expect(forecast.y + forecast.height).toBeLessThanOrEqual(list.y)

@@ -168,6 +168,52 @@ describe('parseExtendedNow: the close the latest trade is measured from, as a br
     // with no traded bar, the price is Yahoo's regular-market price: no change to show
     expect(parseExtendedNow(chart([s('17:00:00')], [null], { regularMarketTime: closed }))?.fromClose).toBeUndefined()
   })
+
+  it('splits the sessions at 9:30 AM and 4:00 PM to the second', () => {
+    const meta = { regularMarketPrice: 2, regularMarketTime: s('16:00:01', '2026-12-07'), chartPreviousClose: 1.8 }
+    expect(parseExtendedNow(chart([s('09:25:00')], [2.1], meta))?.fromClose).toEqual({ close: 2, session: 'pre' })
+    expect(parseExtendedNow(chart([s('09:29:59')], [2.1], meta))?.fromClose).toEqual({ close: 2, session: 'pre' })
+    expect(parseExtendedNow(chart([s('09:30:00')], [2.1], meta))?.fromClose).toEqual({ close: 1.8, session: 'day' })
+    expect(parseExtendedNow(chart([s('15:59:59')], [2.1], meta))?.fromClose).toEqual({ close: 1.8, session: 'day' })
+  })
+
+  it("reads the 4:00 PM bar at the day's close as the closing print, not an after-hours trade", () => {
+    const meta = { regularMarketPrice: 2.4, regularMarketTime: closed, chartPreviousClose: 2 }
+    expect(parseExtendedNow(chart([s('16:00:00')], [2.4], meta))?.fromClose).toEqual({ close: 2, session: 'day' })
+    expect(parseExtendedNow(chart([s('16:00:00')], [2.5], meta))?.fromClose).toEqual({ close: 2.4, session: 'post' })
+  })
+
+  it("takes the day's hours from the chart's own trading periods first, in either of Yahoo's shapes", () => {
+    const day = '2026-11-27'
+    const meta = { regularMarketPrice: 1.8, regularMarketTime: s('13:00:01', day), chartPreviousClose: 1.5 }
+    const own = { start: s('09:30:00', day), end: s('13:00:00', day) }
+    const later = { regular: { start: s('09:30:00', '2026-11-30'), end: s('16:00:00', '2026-11-30') } }
+    // with the extended sessions Yahoo gives {pre, regular, post}; the current period has already rolled to Monday
+    const withPrePost = { tradingPeriods: { pre: [[]], regular: [[own]], post: [[]] }, currentTradingPeriod: later }
+    expect(parseExtendedNow(chart([s('13:30:00', day)], [2], { ...meta, ...withPrePost }))?.fromClose).toEqual({ close: 1.8, session: 'post' })
+    expect(parseExtendedNow(chart([s('12:55:00', day)], [2], { ...meta, ...withPrePost }))?.fromClose).toEqual({ close: 1.5, session: 'day' })
+    // without them, a list of days
+    expect(parseExtendedNow(chart([s('13:30:00', day)], [2], { ...meta, tradingPeriods: [[own]] }))?.fromClose).toEqual({ close: 1.8, session: 'post' })
+  })
+
+  it('reads New York time in summer (EDT) too', () => {
+    const edt = (clock: string) => Date.parse(`2026-07-08T${clock}-04:00`) / 1000
+    const meta = { regularMarketPrice: 5, regularMarketTime: edt('16:00:01'), chartPreviousClose: 4 }
+    expect(parseExtendedNow(chart([edt('16:30:00')], [6], meta))?.fromClose).toEqual({ close: 5, session: 'post' })
+    expect(parseExtendedNow(chart([edt('15:30:00')], [6], meta))?.fromClose).toEqual({ close: 4, session: 'day' })
+  })
+
+  it("on Monday's pre-market, from Friday's close", () => {
+    const meta = { regularMarketPrice: 3, regularMarketTime: s('16:00:01', '2026-12-04'), chartPreviousClose: 3 }
+    expect(parseExtendedNow(chart([s('08:00:00', '2026-12-07')], [3.3], meta))?.fromClose).toEqual({ close: 3, session: 'pre' })
+  })
+
+  it("during the day, takes Yahoo's previous close when the chart's is missing or not positive", () => {
+    expect(parseExtendedNow(chart([s('10:00:00')], [3], { chartPreviousClose: 0, previousClose: 2.5 }))?.fromClose).toEqual({
+      close: 2.5,
+      session: 'day',
+    })
+  })
 })
 
 describe('extendedMessage', () => {

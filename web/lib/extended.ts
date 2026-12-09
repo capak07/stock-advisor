@@ -6,7 +6,7 @@
  * ordered. Spec: docs/superpowers/specs/2026-12-07-extended-hours-design.md
  */
 
-import { etClock } from './daytrade'
+import { etClock, nyTime } from './daytrade'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import type { NowQuote } from './spikes-now'
 
@@ -131,13 +131,17 @@ const CLOSE_WORDS: Record<CloseSession, { words: string; title: string }> = {
 /**
  * Under a Price now (owner 2026-12-08: "like on wealthsimple I see 39% after hours"): the latest trade's change from
  * the close a broker measures it from (lib/extended-now.ts `fromClose`), in its words: "+39.2% after hours",
- * "+8.0% pre-market", "−3.1% today". Null when Yahoo gave no such close.
+ * "+8.0% pre-market", "−3.1% today"; a regular-session trade from a day before `today` (New York's, when given)
+ * names its day: "+6.1% on Tue". Null when Yahoo gave no such close.
  */
-export function closeLine(quote: NowQuote): { change: number; text: string; title: string } | null {
+export function fromCloseLine(quote: NowQuote, today?: string): { change: number; text: string; title: string } | null {
   const from = quote.fromClose
   if (!from || !(from.close > 0)) return null
   const change = quote.price / from.close - 1
-  const { words, title } = CLOSE_WORDS[from.session]
+  const { title } = CLOSE_WORDS[from.session]
+  const traded = nyTime(quote.at)
+  const words =
+    from.session === 'day' && today !== undefined && traded.day < today ? `on ${traded.weekday}` : CLOSE_WORDS[from.session].words
   return { change, text: `${fmtPct(change * 100)} ${words}`, title }
 }
 

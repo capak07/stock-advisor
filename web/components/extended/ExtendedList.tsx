@@ -30,6 +30,8 @@ import { tickerHref } from '@/lib/ticker'
 interface Now {
   quotes: Record<string, NowQuote>
   asked: Set<string>
+  /** When the prices were answered (ISO). */
+  at: string
 }
 
 /** A list's heading: "Monday, Dec 7 · After hours". */
@@ -76,7 +78,7 @@ function PriceNow({ row, now }: { row: ExtendedRow; now: Now }) {
   return (
     <>
       <span className="num">{fmtPrice(quote.price, 'USD')}</span>
-      <CloseLine quote={quote} testId="ext-now-close" />
+      <CloseLine quote={quote} at={now.at} testId="ext-now-close" />
       {since !== null && (
         <div className={`sub num ${toneOf(since)}`.trimEnd()} title="Since the listing price" data-testid="ext-now-since">
           {`${fmtPct(since * 100)} since listed`}
@@ -231,7 +233,7 @@ export function ExtendedList({ day, rows, refresh }: { day: ExtendedDay; rows: E
           {nowStatus(result)}
         </p>
       )}
-      {shown.length > 0 && <ExtendedTable shown={shown} labelledBy={id} now={live ? { quotes, asked } : null} />}
+      {shown.length > 0 && <ExtendedTable shown={shown} labelledBy={id} now={live ? { quotes, asked, at: new Date(result?.at ?? 0).toISOString() } : null} />}
       <Foot day={day} shown={shown.length} />
     </section>
   )

@@ -29,11 +29,15 @@ $0.5553
 
 - `lib/extended-now.ts` `parseExtendedNow` adds `fromClose: { close, session }` to the quote, from the Yahoo chart
   answer the page already fetches. The session comes from the latest traded bar's New York time against the regular
-  hours: Yahoo's `currentTradingPeriod.regular` when it is that bar's day (so a 1:00 PM early close counts), else
-  9:30 AM to 4:00 PM. The close is Yahoo's `regularMarketPrice` for after hours (its `regularMarketTime` must be the
-  bar's day) and for pre-market (its time must be an earlier day), and `chartPreviousClose` (else `previousClose`)
-  during the day. If Yahoo leaves the close out or its time doesn't fit, there is no line.
-- `lib/extended.ts` `closeLine` turns it into the text, the tone and a title ("From the day's close", "From the last
+  hours: the regular period of that bar's day from Yahoo's `tradingPeriods` (the chart's own days) or
+  `currentTradingPeriod`, so a 1:00 PM early close counts; else 9:30 AM to 4:00 PM. The close is Yahoo's
+  `regularMarketPrice` for after hours (its `regularMarketTime` must be the bar's day) and for pre-market (its time
+  must be an earlier day), and the first positive of `chartPreviousClose` and `previousClose` during the day. The
+  bar starting at the close at the close's own price is the closing print, not an after-hours trade: it reads as the
+  day ("today"), not "0.0% after hours". If Yahoo leaves the close out or its time doesn't fit, there is no line.
+- A regular-session trade from a day before the answer's day names its day ("+6.1% on Tue"), not "today". The
+  list's price answer is stamped with the server's time, as the forecast's (the browser tests pin it).
+- `lib/extended.ts` `fromCloseLine` turns it into the text, the tone and a title ("From the day's close", "From the last
   close", "From the previous close"). `components/extended/CloseLine.tsx` renders it in both cells.
 - One page note now says what Price now's changes are measured from.
 

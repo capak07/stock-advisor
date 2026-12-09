@@ -24,8 +24,10 @@ export async function refreshExtendedNow(symbols: string[], day: string): Promis
   if (wanted.length === 0) return { ok: false, message: 'No listed stocks to price.', ...none }
 
   const quotes = await fetchExtendedNow(askedSymbols(wanted))
-  const schedule = extendedSchedule(day, await serverNow())
-  return { ...extendedMessage(quotes, wanted.length), quotes, at: Date.now(), ...schedule }
+  const answered = await serverNow()
+  const schedule = extendedSchedule(day, answered)
+  // the answer's time is the server's too: a regular-session trade from before its day names that day (CloseLine)
+  return { ...extendedMessage(quotes, wanted.length), quotes, at: Date.parse(answered), ...schedule }
 }
 
 /**

@@ -83,32 +83,53 @@ const SESSION_CLOSE = 16 * 60
 
 const isoOf = (seconds: number): string => new Date(seconds * 1000).toISOString()
 
+interface Period {
+  start: number
+  end: number
+}
+
+const isPeriod = (p: unknown): p is Period => {
+  const { start, end } = (p ?? {}) as { start?: unknown; end?: unknown }
+  return typeof start === 'number' && typeof end === 'number' && end > start
+}
+
 /**
- * The regular session's hours on New York `day`, in minutes after midnight: Yahoo's trading period when it is that
- * day's (a 1:00 PM early close included), else 9:30 AM to 4:00 PM.
+ * The regular-session periods in Yahoo's answer: the chart's own days' first (`tradingPeriods`: `{pre, regular,
+ * post}` with the extended sessions, else a list of days), then the current one (`currentTradingPeriod.regular`,
+ * which can already be the next day's).
+ */
+function periodsOf(meta: Record<string, unknown>): Period[] {
+  const listed = meta.tradingPeriods
+  const regular = Array.isArray(listed) ? listed : (listed as { regular?: unknown } | undefined)?.regular
+  const days = Array.isArray(regular) ? regular.flatMap((d: unknown) => (Array.isArray(d) ? d : [d])) : []
+  const current = (meta.currentTradingPeriod as { regular?: unknown } | undefined)?.regular
+  return [...days, current].filter(isPeriod)
+}
+
+/**
+ * The regular session's hours on New York `day`, in minutes after midnight: Yahoo's period of that day (a 1:00 PM
+ * early close included), else 9:30 AM to 4:00 PM.
  */
 function regularHours(meta: Record<string, unknown>, day: string): { open: number; close: number } {
-  const regular = (meta.currentTradingPeriod as { regular?: { start?: unknown; end?: unknown } } | undefined)?.regular
-  const start = regular?.start
-  const end = regular?.end
-  if (typeof start === 'number' && typeof end === 'number' && end > start && nyTime(isoOf(start)).day === day) {
-    return { open: nyTime(isoOf(start)).minutes, close: nyTime(isoOf(end)).minutes }
-  }
+  const period = periodsOf(meta).find((p) => nyTime(isoOf(p.start)).day === day)
+  if (period) return { open: nyTime(isoOf(period.start)).minutes, close: nyTime(isoOf(period.end)).minutes }
   return { open: SESSION_OPEN, close: SESSION_CLOSE }
 }
 
 /**
- * The close a trade at `stamp` (its bar's start, in seconds) is measured from, as a broker shows it, by its session:
- * after the regular session, Yahoo's regular-market price when its time is that same day (the day's close); before
- * it, the regular-market price when its time is an earlier day (the last close); during it, the previous close.
- * Null when Yahoo leaves that close out or its time does not fit.
+ * The close a trade at `stamp` (its bar's start, in seconds) at `traded` is measured from, as a broker shows it, by
+ * its session: after the regular session, Yahoo's regular-market price when its time is that same day (the day's
+ * close); before it, the regular-market price when its time is an earlier day (the last close); during it, and for
+ * the bar starting at the close at the close's own price (the closing print, no after-hours trade yet), the previous
+ * close. Null when Yahoo leaves that close out or its time does not fit.
  */
-function closeOf(meta: Record<string, unknown>, stamp: number): NowQuote['fromClose'] | null {
+function closeOf(meta: Record<string, unknown>, stamp: number, traded: number): NowQuote['fromClose'] | null {
   const bar = nyTime(isoOf(stamp))
   const hours = regularHours(meta, bar.day)
-  if (bar.minutes >= hours.open && bar.minutes < hours.close) {
-    const previous = meta.chartPreviousClose ?? meta.previousClose
-    return positive(previous) ? { close: previous, session: 'day' } : null
+  const closingPrint = bar.minutes === hours.close && traded === meta.regularMarketPrice
+  if ((bar.minutes >= hours.open && bar.minutes < hours.close) || closingPrint) {
+    const previous = [meta.chartPreviousClose, meta.previousClose].find(positive)
+    return previous !== undefined ? { close: previous, session: 'day' } : null
   }
   const price = meta.regularMarketPrice
   const time = meta.regularMarketTime
@@ -157,7 +178,7 @@ export function parseExtendedNow(body: unknown): NowQuote | null {
       if (typeof stamp === 'number' && positive(close)) {
         const at = isoOf(stamp)
         const first = firstPremarketOf(stamps, closes, nyTime(at).day)
-        const fromClose = closeOf(meta, stamp)
+        const fromClose = closeOf(meta, stamp, close)
         return {
           price: close,
           dayHigh: null,

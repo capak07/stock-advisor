@@ -106,6 +106,20 @@ test('Price now shows the latest trade, its change from the close as a broker sh
   await expect.poll(asks).toBe(2)
 })
 
+test("after the close, Price now's change is from the day's close, as a broker shows it after hours", async ({ page }) => {
+  // the stub trades a symbol starting AH from 4:00 to 5:00 PM on Mon 2026-11-23, up to US$112 from a close of 100
+  await pinServerClock(page, nyAt('2026-11-23', '17:30'))
+  const pre = { sessionDay: '2026-11-23', session: 'pre' as const }
+  await seedExtendedDay({ ...pre, baseDay: '2026-11-20', resultDay: '2026-11-23', cutoff: '2026-11-23T13:20:00Z', matched: 1 })
+  await seedExtendedRow({ ...pre, symbol: 'AHX', baseClose: 80, price: 100, move: 0.25, priceAt: '2026-11-23T13:15:00Z' })
+  await page.goto('/extended')
+  const now = lists(page).first().getByTestId('ext-now')
+  await expect(now).toContainText('US$112.00')
+  await expect(now.getByTestId('ext-now-close')).toHaveText('+12.0% after hours')
+  await expect(now.getByTestId('ext-now-close')).toHaveAttribute('title', "From the day's close")
+  await expect(now.getByTestId('ext-now-since')).toHaveText('+12.0% since listed')
+})
+
 test('after 8:00 PM the Price now column asks once and on Refresh only', async ({ page }) => {
   await pinServerClock(page, nyAt('2026-12-07', '20:30'))
   await page.clock.install()

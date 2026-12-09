@@ -88,7 +88,7 @@ function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
       return (
         <>
           <span className="num">{fmtPrice(cell.price, 'USD')}</span>
-          <CloseLine quote={now.quotes[row.symbol]} testId="xf-now-close" />
+          <CloseLine quote={now.quotes[row.symbol]} at={now.at} testId="xf-now-close" />
           {cell.change !== null && (
             <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the first pre-market trade" data-testid="xf-now-since">
               {`${fmtPct(cell.change * 100)} since first trade`}

@@ -4,7 +4,9 @@
 // Daily bars (`interval=1d`, the runners): the 30 weekdays up to the last one before today in Toronto, each opening at
 // 1.40 (high 1.50, low 1.30, close 1.45), in USD, with the latest price 1.45 and the day's high 1.50 (Spike watch's
 // Now). So a runner signal on the last weekday has no bar after it yet, and
-// one on the weekday before has exactly one, closed. NOPE fails.
+// one on the weekday before has exactly one, closed. NOPE fails. A symbol starting AH (Pre & after hours' Price now)
+// trades after hours instead: the same 13 bars from 4:00 to 5:00 PM that day, after a close of 100 (Yahoo's
+// regular-market price, at 4:00 PM) and a previous close of 90.
 import { createServer } from 'node:http'
 
 const OPEN = 1795444200 // 2026-11-23 9:30 New York time
@@ -49,15 +51,17 @@ createServer((req, res) => {
     res.setHeader('content-type', 'application/json')
     return res.end(JSON.stringify(daily()))
   }
-  const times = Array.from({ length: 13 }, (_, i) => OPEN + i * 300)
+  const after = symbol.startsWith('AH')
+  const times = Array.from({ length: 13 }, (_, i) => (after ? CLOSE : OPEN) + i * 300)
   const body = {
     chart: {
       result: [
         {
           meta: {
             currency: /\.TO$|-CAD$/.test(symbol) ? 'CAD' : 'USD',
-            chartPreviousClose: 100,
+            chartPreviousClose: after ? 90 : 100,
             tradingPeriods: [[{ start: OPEN, end: CLOSE }]],
+            ...(after ? { regularMarketPrice: 100, regularMarketTime: CLOSE } : {}),
           },
           timestamp: times,
           indicators: { quote: [{ close: times.map((_, i) => 100 + i) }] },

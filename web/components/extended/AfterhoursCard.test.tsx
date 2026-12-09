@@ -59,6 +59,9 @@ const cellOf = (rowHtml: string, testId: string): string => rowHtml.match(new Re
 /** The shown symbols in table order. */
 const symbols = (html: string): string[] => [...html.matchAll(/class="sym"[^>]*>([^<]+)</g)].map((m) => m[1])
 
+/** The first table's column heads, in order. */
+const heads = (html: string): string[] => [...html.split('</thead>')[0].matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1])
+
 /** A record row's text by its test id. */
 const recordText = (html: string, testId: string): string =>
   text(html.match(new RegExp(`<tr[^>]*data-testid="${testId}"[^>]*>(.*?)</tr>`))?.[1] ?? '')
@@ -94,7 +97,7 @@ describe('AfterhoursCard', () => {
     expect(html).not.toMatch(/(id|data-testid|aria-labelledby)="[^"]*xf-/)
   })
 
-  it('shows chance ranks 1 to 10 in order, each with both why lines, its chance and its result', () => {
+  it('shows chance ranks 1 to 10 in order, each with both why lines, its chance, its 4:10 PM price and its result', () => {
     const rows = [
       ...Array.from({ length: 30 }, (_, i) => row({ symbol: `C${30 - i}`, chanceRank: 30 - i })),
       row({ symbol: 'MOVER', chanceRank: null, moveRank: 1 }),
@@ -109,13 +112,16 @@ describe('AfterhoursCard', () => {
       'Day +31.2% at 3:30 · after hours +3.1% by 4:10US$2.30 at 4:10 · prior session US$55.4M traded, 4.2× usual',
     )
     expect(text(cellOf(first, 'ah-chance'))).toBe('Chance22.5%')
-    expect(text(cellOf(first, 'ah-result'))).toBe('ResultNot settled yet')
+    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', '4:10 PM price', 'From 4:10 PM'])
+    // the 4:10 PM price is known from the build, so an open row shows it
+    expect(text(cellOf(first, 'ah-p0'))).toBe('4:10 PM priceUS$2.304:10 PM · +3.1% from close')
+    expect(text(cellOf(first, 'ah-result'))).toBe('From 4:10 PMNot settled yet')
     expect(lineOf(html, 'ah-foot')).toBe(
       'Built at 4:19 PM · 18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.',
     )
   })
 
-  it('reads each result from the 4:10 PM price, with that price and the 7:55 change under a spike or no spike', () => {
+  it('reads each result from the 4:10 PM price, with the 7:55 change under a spike or no spike', () => {
     const results = [
       row({ symbol: 'A', status: 'settled', spiked: true, endChange: 0.123 }),
       row({ symbol: 'B', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.006 }),
@@ -126,24 +132,51 @@ describe('AfterhoursCard', () => {
     ]
     const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={results} />)
     expect(rowsOf(html).map((r) => text(cellOf(r, 'ah-result')))).toEqual([
-      'ResultSpikedfrom US$2.30 at 4:10 PM · 7:55 +12.3%',
-      'ResultNo spikefrom US$2.30 at 4:10 PM · 7:55 −0.6%',
-      'ResultNo after-hours trade',
-      'ResultVoid: split',
-      'ResultNo price',
-      'ResultNot settled yet',
+      'From 4:10 PMSpiked7:55 +12.3%',
+      'From 4:10 PMNo spike7:55 −0.6%',
+      'From 4:10 PMNo after-hours trade',
+      'From 4:10 PMVoid: split',
+      'From 4:10 PMNo price',
+      'From 4:10 PMNot settled yet',
     ])
+    // the 4:10 PM price on every row, whatever its result
+    expect(rowsOf(html).map((r) => text(cellOf(r, 'ah-p0')))).toEqual(Array(6).fill('4:10 PM priceUS$2.304:10 PM · +3.1% from close'))
     expect(cellOf(rowsOf(html)[0], 'ah-result')).toContain('num gain')
     expect(cellOf(rowsOf(html)[0], 'ah-result')).toContain('title="The last after-hours price against the 4:10 PM price"')
   })
 
-  it("shows a settled spike's high over the 4:10 PM price, then that price, the 7:55 change and the high over the close", () => {
+  it('shows a settled stock from the 4:10 PM price: that price and its change from the close, then the word, the high and 7:55', () => {
     const spike = row({ status: 'settled', spiked: true, p0: 1.23, tClose: 1.1, endChange: 0.041, highChange: 0.25 })
-    const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[spike]} />)
-    const cell = cellOf(rowsOf(html)[0], 'ah-result')
-    expect(text(cell)).toBe("ResultSpiked · high +25.0%from US$1.23 at 4:10 PM · 7:55 +4.1% · high +39.8% from Dec 7's close")
-    expect(cell).toContain('num gain')
-    expect(cell).toContain('data-testid="ah-result-sub"')
+    // P0 is T's 4:00 PM close when nothing traded by 4:10
+    const atClose = row({
+      symbol: 'ZH2',
+      chanceRank: 2,
+      status: 'settled',
+      spiked: false,
+      p0: 2.23,
+      p0At: '2026-12-07T21:00:00Z',
+      ahMove: null,
+      endChange: -0.02,
+      highChange: 0.008,
+    })
+    const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[spike, atClose]} />)
+    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', '4:10 PM price', 'From 4:10 PM'])
+    const [a, b] = rowsOf(html)
+    expect(text(cellOf(a, 'ah-p0'))).toBe('4:10 PM priceUS$1.234:10 PM · +11.8% from close')
+    // the line under the price breaks only between its time and its change
+    expect(cellOf(a, 'ah-p0')).toContain('<div class="sub num xf-start-sub"><span>4:10 PM ·</span> <span>+11.8% from close</span></div>')
+    expect(text(cellOf(a, 'ah-result'))).toBe('From 4:10 PMSpikedhigh +25.0%7:55 +4.1%')
+    const cell = cellOf(a, 'ah-result')
+    expect(cell).toContain('<span class="num gain">Spiked</span>')
+    // the high over the close as a broker shows it (1.23 x 1.25 / 1.10), in the high's tooltip
+    expect(cell).toContain('<div class="sub num" title="+39.8% from Dec 7&#x27;s close" data-testid="ah-result-high">high +25.0%</div>')
+    expect(text(cellOf(b, 'ah-p0'))).toBe('4:10 PM priceUS$2.234:00 PM · 0.0% from close')
+    expect(text(cellOf(b, 'ah-result'))).toBe('From 4:10 PMNo spikehigh +0.8%7:55 −2.0%')
+    expect(cellOf(b, 'ah-result')).toContain('title="+0.8% from Dec 7&#x27;s close"')
+    expect(cellOf(b, 'ah-result')).toContain('<div class="sub num loss"')
+    // nothing of the old one-line detail
+    expect(html).not.toContain('ah-result-sub')
+    expect(text(html)).not.toContain('from US$')
   })
 
   it('adds Price now and Refresh while a shown stock is open and a refresh action is given; never once all are settled', () => {
@@ -152,6 +185,7 @@ describe('AfterhoursCard', () => {
     expect(plain).not.toContain('ah-now')
     const live = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[row()]} refresh={refresh} />)
     expect(live).toContain('>Price now</th>')
+    expect(heads(live)).toEqual(['#', 'Stock', 'Why', 'Chance', '4:10 PM price', 'Price now', 'From 4:10 PM'])
     expect(live).toContain('data-testid="ah-now"')
     expect(live).toContain('aria-label="Refresh live prices"')
     expect(live).toContain('ch-live')

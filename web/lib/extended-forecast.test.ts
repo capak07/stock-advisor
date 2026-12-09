@@ -9,15 +9,15 @@ import {
   chanceText,
   closeLine,
   endLine,
+  firstTradeCell,
   footLine,
   forecastNow,
   forecastTitle,
   inRecord,
   isMissingForecast,
   nightTally,
-  resultLine,
+  resultCell,
   resultOf,
-  resultSub,
   scoredLabel,
   shareOf,
   shownRows,
@@ -83,6 +83,11 @@ const realSpike = (over: Partial<ForecastRow> = {}): ForecastRow =>
     ...over,
   })
 
+/** A no spike of the same night (a made-up symbol): closed at US$0.871, first pre-market trade US$0.8536 in the bar
+ * ending 4:15 AM, −3.3% at 9:25, high +0.8% over that trade. */
+const realFlat = (over: Partial<ForecastRow> = {}): ForecastRow =>
+  realSpike({ symbol: 'ZFC', tClose: 0.871, rPrice: 0.8536, rAt: '2026-12-09T09:15:00Z', endChange: -0.033, highChange: 0.008, spiked: false, ...over })
+
 describe('the title and label', () => {
   it("names the night and the morning it is for, from New York dates", () => {
     expect(forecastTitle(night())).toBe("Monday, Dec 7 · for Tuesday's pre-market")
@@ -117,10 +122,12 @@ describe('the title and label', () => {
     expect(NOTES).toContain(
       'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
     )
-    // the high: the settle's highest close counts R's own bar (pipeline forecast_rule.morning_result), so "from" it on
+    // the high: the settle's highest close counts R's own bar (pipeline forecast_rule.morning_result), so "from" it on;
+    // the result column shows it from R, its tooltip from the close
     expect(NOTES).toContain(
-      'The high is the highest five-minute close in the pre-market from the first trade on, shown from that trade and from the last regular close, as a broker shows it.',
+      'The high is the highest five-minute close in the pre-market from the first trade on, shown from that trade; its tooltip shows it from the last regular close, as a broker shows it.',
     )
+    expect(NOTES.filter((note) => note.startsWith('The high is'))).toHaveLength(1)
     for (const line of [...NOTES, FORECAST_LINE]) expect(line).not.toMatch(/\b(buy|sell)\b/i)
   })
 })
@@ -165,30 +172,47 @@ describe('the cells', () => {
     expect(endLine(-0.006)).toBe('9:25 −0.6%')
   })
 
-  it("shows a settled stock's high over R, then where it runs from, the 9:25 change and the high over T's close", () => {
-    // the high over T's close as a broker shows it: 0.5421 x 1.2062 = 0.6539, over the 0.399 close
-    expect(resultLine(realSpike())).toBe('Spiked · high +20.6%')
-    expect(resultSub(realSpike())).toBe("from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close")
-    // no spike reads the same way: 2.60 x 1.008 over the 2.23 close
-    const flat = row({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006, highChange: 0.008 })
-    expect(resultLine(flat)).toBe('No spike · high +0.8%')
-    expect(resultSub(flat)).toBe("from US$2.60 at 4:05 AM · 9:25 −0.6% · high +17.5% from Dec 7's close")
+  it('shows the first pre-market trade, its New York time and its change from the close, once settled', () => {
+    // R over T's close: 0.5421 / 0.399 and 0.8536 / 0.871
+    expect(firstTradeCell(realSpike())).toEqual({ price: 'US$0.5421', at: '4:05 AM', change: '+35.9% from close' })
+    expect(firstTradeCell(realFlat())).toEqual({ price: 'US$0.8536', at: '4:15 AM', change: '−2.0% from close' })
+    // no time for R: its change alone
+    expect(firstTradeCell(realSpike({ rAt: null }))).toEqual({ price: 'US$0.5421', at: null, change: '+35.9% from close' })
+    // no R (not settled, no pre-market trade, void, no price): nothing to show
+    for (const status of ['open', 'no_trade', 'void', 'no_price'] as const) {
+      expect(firstTradeCell(realSpike({ status, spiked: status === 'no_trade' ? false : null, rPrice: null, rAt: null }))).toBeNull()
+    }
   })
 
-  it('leaves out each part of a result it has no value for, and adds nothing to the other results', () => {
-    // no high: the label alone, and no high over the close
-    expect(resultLine(realSpike({ highChange: null }))).toBe('Spiked')
-    expect(resultSub(realSpike({ highChange: null }))).toBe('from US$0.5421 at 4:05 AM · 9:25 +0.2%')
-    // no end, and no time for R
-    expect(resultSub(realSpike({ endChange: null }))).toBe("from US$0.5421 at 4:05 AM · high +63.9% from Dec 8's close")
-    expect(resultSub(realSpike({ rAt: null }))).toBe("from US$0.5421 · 9:25 +0.2% · high +63.9% from Dec 8's close")
-    // no R: nothing runs from it, and no high over the close
-    expect(resultSub(realSpike({ rPrice: null, rAt: null }))).toBe('9:25 +0.2%')
-    expect(resultSub(realSpike({ rPrice: null, rAt: null, endChange: null }))).toBeNull()
+  it("reads a settled result down: the word, the high over R (titled with the high over T's close), the 9:25 change", () => {
+    // the high over T's close as a broker shows it: 0.5421 x 1.2062 = 0.6539 over 0.399; 0.8536 x 1.008 over 0.871
+    expect(resultCell(realSpike())).toEqual({
+      word: 'Spiked',
+      spiked: true,
+      high: 'high +20.6%',
+      highTitle: "+63.9% from Dec 8's close",
+      end: '9:25 +0.2%',
+      endChange: 0.00184467810367095,
+    })
+    expect(resultCell(realFlat())).toEqual({
+      word: 'No spike',
+      spiked: false,
+      high: 'high +0.8%',
+      highTitle: "−1.2% from Dec 8's close",
+      end: '9:25 −3.3%',
+      endChange: -0.033,
+    })
+  })
+
+  it('leaves out each line of a result it has no value for, and reads only settled results', () => {
+    // no high: no high line and no title
+    expect(resultCell(realSpike({ highChange: null }))).toMatchObject({ word: 'Spiked', high: null, highTitle: null, end: '9:25 +0.2%' })
+    // no end: no 9:25 line
+    expect(resultCell(realSpike({ endChange: null }))).toMatchObject({ high: 'high +20.6%', end: null, endChange: null })
+    // no R: the high over R stands, but not the high over the close
+    expect(resultCell(realSpike({ rPrice: null, rAt: null }))).toMatchObject({ high: 'high +20.6%', highTitle: null })
     for (const status of ['no_trade', 'void', 'no_price', 'open'] as const) {
-      const other = realSpike({ status, spiked: status === 'no_trade' ? false : null })
-      expect(resultLine(other)).toBe(RESULT_LABEL[status])
-      expect(resultSub(other)).toBeNull()
+      expect(resultCell(realSpike({ status, spiked: status === 'no_trade' ? false : null }))).toBeNull()
     }
   })
 

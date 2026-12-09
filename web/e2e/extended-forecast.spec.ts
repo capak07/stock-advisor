@@ -65,11 +65,12 @@ test("the forecast sits under the after-hours forecast, the page's line names bo
   await expect(card(page).getByTestId('xf-now')).toHaveCount(0)
 })
 
-test('a settled stock shows its high from the first pre-market trade and from the close, and where it runs from', async ({ page }) => {
-  // a real settled row's numbers (the night of Tue 2026-12-08, a made-up symbol)
-  await seedForecastNight({ day: '2026-12-08', resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z', settledAt: '2026-12-09T15:00:00Z' })
+test('a settled stock shows its first trade in its own column, and the result from it as Spike watch does', async ({ page }) => {
+  // real settled rows' numbers (the night of Tue 2026-12-08, made-up symbols)
+  const tue = { day: '2026-12-08' }
+  await seedForecastNight({ ...tue, resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z', settledAt: '2026-12-09T15:00:00Z' })
   await seedForecastRow({
-    day: '2026-12-08',
+    ...tue,
     symbol: 'ZAU',
     tClose: 0.399,
     rPrice: 0.5421,
@@ -79,12 +80,46 @@ test('a settled stock shows its high from the first pre-market trade and from th
     spiked: true,
     status: 'settled',
   })
+  await seedForecastRow({
+    ...tue,
+    symbol: 'ZFC',
+    chanceRank: 2,
+    tClose: 0.871,
+    rPrice: 0.8536,
+    rAt: '2026-12-09T09:15:00Z',
+    endChange: -0.033,
+    highChange: 0.008,
+    spiked: false,
+    status: 'settled',
+  })
   await page.goto('/extended')
-  const result = rows(page).first().getByTestId('xf-result')
-  await expect(result).toContainText('Spiked · high +20.6%')
-  // the high over the 0.399 close as a broker shows it: 0.5421 x 1.2062 = 0.6539
-  await expect(result.getByTestId('xf-result-sub')).toHaveText("from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close")
-  await expect(result.locator('.gain')).toHaveText(['Spiked · high +20.6%', '9:25 +0.2%', "high +63.9% from Dec 8's close"])
+  await expect(card(page).locator('table.ch-table').first().getByRole('columnheader')).toHaveText([
+    '#',
+    'Stock',
+    'Why',
+    'Chance',
+    'First trade',
+    'From the first trade',
+  ])
+
+  // the first trade, its time and its change from the 0.399 close (each cell's text starts with its phone label, hidden
+  // at this width)
+  const first = rows(page).nth(0)
+  await expect(first.getByTestId('xf-first').locator('.ch-k')).toBeHidden()
+  await expect(first.getByTestId('xf-first')).toHaveText('First tradeUS$0.54214:05 AM · +35.9% from close')
+  // the word, the high from the first trade (its tooltip from the close, 0.5421 x 1.2062 / 0.399) and 9:25
+  const result = first.getByTestId('xf-result')
+  await expect(result).toHaveText('From the first tradeSpikedhigh +20.6%9:25 +0.2%')
+  await expect(result.getByTestId('xf-result-high')).toHaveText('high +20.6%')
+  await expect(result.getByTestId('xf-result-high')).toHaveAttribute('title', "+63.9% from Dec 8's close")
+  await expect(result.locator('.gain')).toHaveText(['Spiked', '9:25 +0.2%'])
+
+  const second = rows(page).nth(1)
+  await expect(second.getByTestId('xf-first')).toHaveText('First tradeUS$0.85364:15 AM · −2.0% from close')
+  await expect(second.getByTestId('xf-result')).toHaveText('From the first tradeNo spikehigh +0.8%9:25 −3.3%')
+  await expect(second.getByTestId('xf-result-high')).toHaveAttribute('title', "−1.2% from Dec 8's close")
+  await expect(second.getByTestId('xf-result').locator('.gain')).toHaveCount(0)
+  await expect(second.getByTestId('xf-result').locator('.loss')).toHaveText(['9:25 −3.3%'])
 })
 
 test("the newest night shows its 10 highest chances, and before 4:00 AM on the result day Price now waits", async ({ page }) => {
@@ -106,6 +141,8 @@ test("the newest night shows its 10 highest chances, and before 4:00 AM on the r
   const why = rows(page).first().getByTestId('xf-why')
   await expect(why).toContainText('After hours · +18.3% · 12 five-minute bars traded')
   await expect(why).toContainText('Close US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
+  // no first trade until it is settled: a dash
+  await expect(rows(page).first().getByTestId('xf-first')).toHaveText('First trade–')
   await expect(rows(page).first().getByTestId('xf-result')).toHaveText(/Not settled yet/)
   await expect(card(page).getByTestId('xf-foot')).toHaveText('18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.')
 
@@ -284,7 +321,7 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
   }
   const thu = { day: '2026-11-19' }
   await seedForecastNight({ ...thu, resultDay: '2026-11-20', cutoff: '2026-11-20T01:00:00Z', settledAt: '2026-11-21T00:35:00Z' })
-  // the longest result: its high, where it runs from, the 9:25 change and the high over the close
+  // the longest first trade and result: the trade, its time and change from the close; the word, the high and 9:25
   await seedForecastRow({
     ...thu,
     symbol: 'ZE1',
@@ -312,19 +349,34 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
     expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
   }
 
-  // on a phone each stock is a block: the stock beside its chance, Price now and the result under them, why across the
-  // bottom; the values are labelled
+  // on a phone each stock is a block: the stock beside its chance, the first trade beside the result from it under
+  // them, then Price now, why across the bottom; the values are labelled
   await page.setViewportSize({ width: 390, height: 844 })
   const first = rows(page).first()
   const stock = (await first.locator('td.ch-stock').boundingBox())!
   const chance = (await first.getByTestId('xf-chance').boundingBox())!
+  const start = (await first.getByTestId('xf-first').boundingBox())!
+  const result = (await first.getByTestId('xf-result').boundingBox())!
   const now = (await first.getByTestId('xf-now').boundingBox())!
   const why = (await first.getByTestId('xf-why').boundingBox())!
   expect(chance.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
   expect(Math.abs(chance.y - stock.y)).toBeLessThan(2)
-  expect(now.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+  expect(start.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+  expect(result.x).toBeGreaterThanOrEqual(start.x + start.width - 1)
+  expect(Math.abs(result.y - start.y)).toBeLessThan(2)
+  expect(now.y).toBeGreaterThanOrEqual(start.y + start.height - 1)
   expect(why.y).toBeGreaterThanOrEqual(now.y + now.height - 1)
   await expect(first.locator('[data-testid="xf-chance"] .ch-k')).toHaveText('Chance')
+  await expect(first.locator('[data-testid="xf-first"] .ch-k')).toBeVisible()
+  await expect(first.locator('[data-testid="xf-first"] .ch-k')).toHaveText('First trade')
+  await expect(first.locator('[data-testid="xf-result"] .ch-k')).toHaveText('From the first trade')
   await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
+  // the settled stock in the opened fold: its first trade and its result, each under its label
+  const settled = folds(page).first().getByTestId('xf-row').first()
+  await expect(settled.getByTestId('xf-first')).toHaveText('First tradeUS$0.54214:05 AM · +35.9% from close')
+  await expect(settled.getByTestId('xf-result')).toHaveText('From the first tradeSpikedhigh +20.6%9:25 −12.3%')
+  const settledStart = (await settled.getByTestId('xf-first').boundingBox())!
+  const settledResult = (await settled.getByTestId('xf-result').boundingBox())!
+  expect(Math.abs(settledResult.y - settledStart.y)).toBeLessThan(2)
   await expect(card(page).getByTestId('xf-record').locator('.ch-k').first()).toBeVisible()
 })

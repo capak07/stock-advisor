@@ -100,7 +100,7 @@ export const NOTES: readonly string[] = [
   "Its top 3 did no better than the movers' top 3 (24 against 30 in 100): its edge was in picks 4 to 10.",
   'A spike is not a gain: the typical top-10 stock was 0.6% below its first pre-market trade at 9:25 AM.',
   'Results run from the first pre-market trade, because about 30 in 100 spikes counted from 8 PM had already happened by then.',
-  'The high is the highest five-minute close in the pre-market from the first trade on, shown from that trade and from the last regular close, as a broker shows it.',
+  'The high is the highest five-minute close in the pre-market from the first trade on, shown from that trade; its tooltip shows it from the last regular close, as a broker shows it.',
   "The chance is the model's, adjusted on the test nights.",
   'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
   "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
@@ -185,54 +185,71 @@ export const endLine = (end: number): string => `9:25 ${fmtPct(end * 100)}`
 export const highOverClose = (start: number | null, high: number | null, tClose: number): number | null =>
   start === null || high === null || !(start > 0) || !(tClose > 0) ? null : (start * (1 + high)) / tClose - 1
 
-/** Result line 1: the label, and a settled row's high over its start price when known ("Spiked · high +20.6%"). */
-export const resultHead = (label: string, high: number | null): string => (high === null ? label : `${label} · high ${fmtPct(high * 100)}`)
-
-/** One part of a settled row's Result line 2, and the change it is toned by (none for the start price). */
-export interface ResultPiece {
-  kind: 'from' | 'end' | 'high'
-  text: string
-  change: number | null
+/**
+ * The column of the price a result runs from (First trade here, 4:10 PM price on the After-hours forecast), as Spike
+ * watch's Pre-market: the price, over its New York time and its change from T's close ("4:05 AM · +35.9% from close").
+ */
+export interface StartCell {
+  /** "US$0.5421" */
+  price: string
+  /** "4:05 AM": the end of its bar; null when unknown. */
+  at: string | null
+  /** "+35.9% from close"; null without T's close. */
+  change: string | null
 }
+
+/** The start price's cell: `start` at `at` (ISO, the end of its bar), against T's close. */
+export const startCell = (start: number, at: string | null, tClose: number): StartCell => ({
+  price: fmtPrice(start, 'USD'),
+  at: at === null ? null : etClock(at),
+  change: tClose > 0 ? `${fmtPct((start / tClose - 1) * 100)} from close` : null,
+})
+
+/** A row's First trade cell: R once settled; null without one (not settled, no pre-market trade, void, no price). */
+export const firstTradeCell = (row: ForecastRow): StartCell | null =>
+  row.rPrice === null ? null : startCell(row.rPrice, row.rAt, row.tClose)
 
 /**
- * A settled row's Result line 2, in parts, each left out when its value is unknown: the start price and the end of its
- * bar in New York time ("from US$0.5421 at 4:05 AM"; without a time, the price alone), the end change (`endText`) and
- * the high over T's close as a broker shows it ("high +63.9% from Dec 8's close", T `day`).
+ * A settled result as its column reads it down, the column's head naming the price it runs from (as Spike watch's
+ * "From the open"): the word, then the high over the start price and the end change, each left out when unknown.
  */
-export function resultPieces(
-  s: { start: number | null; startAt: string | null; end: number | null; high: number | null; tClose: number; day: string },
-  endText: (end: number) => string,
-): ResultPiece[] {
-  const close = highOverClose(s.start, s.high, s.tClose)
-  const pieces: (ResultPiece | null)[] = [
-    s.start === null
-      ? null
-      : { kind: 'from', text: `from ${fmtPrice(s.start, 'USD')}${s.startAt === null ? '' : ` at ${etClock(s.startAt)}`}`, change: null },
-    s.end === null ? null : { kind: 'end', text: endText(s.end), change: s.end },
-    close === null ? null : { kind: 'high', text: `high ${fmtPct(close * 100)} from ${shortDay(s.day)}'s close`, change: close },
-  ]
-  return pieces.filter((p): p is ResultPiece => p !== null)
+export interface SettledCell {
+  /** "Spiked" or "No spike" (both cards' words). */
+  word: string
+  spiked: boolean
+  /** "high +20.6%": the highest close over the start price. */
+  high: string | null
+  /** Its tooltip: the high over T's close as a broker shows it ("+63.9% from Dec 8's close"); null without a part. */
+  highTitle: string | null
+  /** "9:25 +0.2%" (`endText`), and the change it is toned by. */
+  end: string | null
+  endChange: number | null
 }
 
-/** The parts as one line, or null with none. */
-export const piecesLine = (pieces: ResultPiece[]): string | null => (pieces.length === 0 ? null : pieces.map((p) => p.text).join(' · '))
+/** A settled row's cell from its start price (R, or P0 on the After-hours forecast), T's close and T (`day`). */
+export function settledCell(
+  s: { spiked: boolean; start: number | null; end: number | null; high: number | null; tClose: number; day: string },
+  endText: (end: number) => string,
+): SettledCell {
+  const close = highOverClose(s.start, s.high, s.tClose)
+  return {
+    word: RESULT_LABEL[s.spiked ? 'spiked' : 'no_spike'],
+    spiked: s.spiked,
+    high: s.high === null ? null : `high ${fmtPct(s.high * 100)}`,
+    highTitle: close === null ? null : `${fmtPct(close * 100)} from ${shortDay(s.day)}'s close`,
+    end: s.end === null ? null : endText(s.end),
+    endChange: s.end,
+  }
+}
 
-/** A row's Result line 1: "Spiked · high +20.6%" (the high over R) once settled, else the label alone. */
-export const resultLine = (row: ForecastRow): string =>
-  resultHead(RESULT_LABEL[resultOf(row).kind], row.status === 'settled' ? row.highChange : null)
-
-/** A row's Result line 2 in parts, from R (none before it is settled). */
-export const resultParts = (row: ForecastRow): ResultPiece[] =>
+/** A row's From the first trade cell once settled; null for the other results, which show their label. */
+export const resultCell = (row: ForecastRow): SettledCell | null =>
   row.status !== 'settled'
-    ? []
-    : resultPieces(
-        { start: row.rPrice, startAt: row.rAt, end: row.endChange, high: row.highChange, tClose: row.tClose, day: row.day },
+    ? null
+    : settledCell(
+        { spiked: row.spiked === true, start: row.rPrice, end: row.endChange, high: row.highChange, tClose: row.tClose, day: row.day },
         endLine,
       )
-
-/** A row's Result line 2: "from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close"; null with no part. */
-export const resultSub = (row: ForecastRow): string | null => piecesLine(resultParts(row))
 
 /** The quiet line under a night: the stocks in the band dropped before scoring, and how many Yahoo answered. */
 export function footLine(night: Pick<ForecastNight, 'inBand' | 'scored' | 'answered' | 'universe'>): string {

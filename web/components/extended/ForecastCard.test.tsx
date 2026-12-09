@@ -68,6 +68,9 @@ const cellOf = (rowHtml: string, testId: string): string => rowHtml.match(new Re
 /** The shown symbols in table order. */
 const symbols = (html: string): string[] => [...html.matchAll(/class="sym"[^>]*>([^<]+)</g)].map((m) => m[1])
 
+/** The first table's column heads, in order. */
+const heads = (html: string): string[] => [...html.split('</thead>')[0].matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1])
+
 /** A record row's text by its test id. */
 const recordText = (html: string, testId: string): string =>
   text(html.match(new RegExp(`<tr[^>]*data-testid="${testId}"[^>]*>(.*?)</tr>`))?.[1] ?? '')
@@ -93,17 +96,20 @@ describe('ForecastCard', () => {
     expect(text(html)).toContain(FORECAST_LINE)
   })
 
-  it('shows chance ranks 1 to 10 in order, each with why, its chance and its result', () => {
+  it('shows chance ranks 1 to 10 in order, each with why, its chance, its first trade and its result', () => {
     const rows = [
       ...Array.from({ length: 12 }, (_, i) => row({ symbol: `C${12 - i}`, chanceRank: 12 - i })),
       row({ symbol: 'MOVER', chanceRank: null, moveRank: 1 }),
     ]
     const html = renderToStaticMarkup(<ForecastCard data={data({ nights: [{ night: night(), rows }] })} />)
     expect(symbols(html)).toEqual(['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10'])
+    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', 'First trade', 'From the first trade'])
     const [first] = rowsOf(html)
     expect(text(cellOf(first, 'xf-why'))).toBe('After hours · +18.3% · 12 five-minute bars tradedClose US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
     expect(text(cellOf(first, 'xf-chance'))).toBe('Chance22.5%')
-    expect(text(cellOf(first, 'xf-result'))).toBe('ResultNot settled yet')
+    // no first trade until it is settled: a muted dash
+    expect(text(cellOf(first, 'xf-first'))).toBe('First trade–')
+    expect(text(cellOf(first, 'xf-result'))).toBe('From the first tradeNot settled yet')
   })
 
   it('reads each result from the first pre-market trade', () => {
@@ -117,18 +123,20 @@ describe('ForecastCard', () => {
     ]
     const html = renderToStaticMarkup(<ForecastNewest night={night()} rows={results} />)
     expect(rowsOf(html).map((r) => text(cellOf(r, 'xf-result')))).toEqual([
-      'ResultSpiked9:25 +4.1%',
-      'ResultNo spike9:25 −0.6%',
-      'ResultNo pre-market trade',
-      'ResultVoid: split',
-      'ResultNo price',
-      'ResultNot settled yet',
+      'From the first tradeSpiked9:25 +4.1%',
+      'From the first tradeNo spike9:25 −0.6%',
+      'From the first tradeNo pre-market trade',
+      'From the first tradeVoid: split',
+      'From the first tradeNo price',
+      'From the first tradeNot settled yet',
     ])
+    // no first trade stored on any of them: a dash
+    expect(rowsOf(html).map((r) => text(cellOf(r, 'xf-first')))).toEqual(Array(6).fill('First trade–'))
     expect(cellOf(rowsOf(html)[0], 'xf-result')).toContain('num gain')
   })
 
-  it("shows a settled spike's high over the first trade, then where it runs from, the 9:25 change and the high over the close", () => {
-    // a real settled row's numbers (the night of Tue 2026-12-08, a made-up symbol)
+  it('shows a settled stock from its first trade: the trade and its change from the close, then the word, the high and 9:25', () => {
+    // real settled rows' numbers (the night of Tue 2026-12-08, made-up symbols)
     const spike = row({
       day: '2026-12-08',
       symbol: 'ZAU',
@@ -140,14 +148,39 @@ describe('ForecastCard', () => {
       spiked: true,
       status: 'settled',
     })
+    const flat = row({
+      day: '2026-12-08',
+      symbol: 'ZFC',
+      chanceRank: 2,
+      tClose: 0.871,
+      rPrice: 0.8536,
+      rAt: '2026-12-09T09:15:00Z',
+      endChange: -0.033,
+      highChange: 0.008,
+      spiked: false,
+      status: 'settled',
+    })
     const html = renderToStaticMarkup(
-      <ForecastNewest night={night({ day: '2026-12-08', resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z' })} rows={[spike]} />,
+      <ForecastNewest night={night({ day: '2026-12-08', resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z' })} rows={[spike, flat]} />,
     )
-    const cell = cellOf(rowsOf(html)[0], 'xf-result')
-    expect(text(cell)).toBe("ResultSpiked · high +20.6%from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close")
-    expect(cell).toContain('num gain')
-    expect(cell).toContain('data-testid="xf-result-sub"')
-    expect(cell).toContain('title="The last pre-market price against the first pre-market trade"')
+    const [a, b] = rowsOf(html)
+    expect(text(cellOf(a, 'xf-first'))).toBe('First tradeUS$0.54214:05 AM · +35.9% from close')
+    // the line under the trade breaks only between its time and its change
+    expect(cellOf(a, 'xf-first')).toContain('<div class="sub num xf-start-sub"><span>4:05 AM ·</span> <span>+35.9% from close</span></div>')
+    expect(text(cellOf(a, 'xf-result'))).toBe('From the first tradeSpikedhigh +20.6%9:25 +0.2%')
+    const cell = cellOf(a, 'xf-result')
+    expect(cell).toContain('<span class="num gain">Spiked</span>')
+    // the high over the close as a broker shows it (0.5421 x 1.2062 / 0.399), in the high's tooltip
+    expect(cell).toContain('<div class="sub num" title="+63.9% from Dec 8&#x27;s close" data-testid="xf-result-high">high +20.6%</div>')
+    expect(cell).toContain('<div class="sub num gain" title="The last pre-market price against the first pre-market trade">9:25 +0.2%</div>')
+    expect(text(cellOf(b, 'xf-first'))).toBe('First tradeUS$0.85364:15 AM · −2.0% from close')
+    expect(text(cellOf(b, 'xf-result'))).toBe('From the first tradeNo spikehigh +0.8%9:25 −3.3%')
+    expect(cellOf(b, 'xf-result')).toContain('<span class="num">No spike</span>')
+    expect(cellOf(b, 'xf-result')).toContain('title="−1.2% from Dec 8&#x27;s close"')
+    expect(cellOf(b, 'xf-result')).toContain('<div class="sub num loss"')
+    // nothing of the old one-line detail
+    expect(html).not.toContain('xf-result-sub')
+    expect(text(html)).not.toContain('from US$')
   })
 
   it('adds Price now and Refresh while a shown stock is open and a refresh action is given; never once all are settled', () => {
@@ -155,6 +188,7 @@ describe('ForecastCard', () => {
     expect(plain).not.toContain('Price now')
     const live = renderToStaticMarkup(<ForecastNewest night={night()} rows={[row()]} refresh={refresh} />)
     expect(live).toContain('>Price now</th>')
+    expect(heads(live)).toEqual(['#', 'Stock', 'Why', 'Chance', 'First trade', 'Price now', 'From the first trade'])
     expect(live).toContain('aria-label="Refresh live prices"')
     expect(live).toContain('ch-live')
     const settled = renderToStaticMarkup(

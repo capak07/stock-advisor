@@ -4,7 +4,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
 import { CloseLine } from '@/components/extended/CloseLine'
-import { ResultDetail } from '@/components/extended/ResultDetail'
+import { StartPrice } from '@/components/extended/StartPrice'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   AH_LINE,
@@ -12,11 +12,11 @@ import {
   afterHoursOver,
   afterhoursNow,
   ahFootLine,
-  ahResultLine,
+  ahResultCell,
   ahResultOf,
-  ahResultParts,
   ahTitle,
   ahWhyLines,
+  p0Cell,
   type AhNight,
   type AhRow,
 } from '@/lib/afterhours-forecast'
@@ -35,24 +35,27 @@ interface Now {
   at: string
 }
 
-/** The tooltips of a settled result's second line. */
-const DETAIL_TITLES = {
-  from: 'The 4:10 PM price',
-  end: 'The last after-hours price against the 4:10 PM price',
-  high: 'The highest close from 4:10 PM on against the 4:00 PM close',
-} as const
-
 /**
- * A row's result from the 4:10 PM price (P0): spiked or not with its high over P0 ("Spiked · high +25.0%"), then P0
- * and its time, the 7:55 change and the high over T's close as a broker shows it; or why it has none.
+ * A row's result from the 4:10 PM price (P0), its column's head naming P0, as Spike watch's: "Spiked" or "No spike",
+ * over the high from P0 (its tooltip the high from T's close, as a broker shows it) and the 7:55 change; or why it has
+ * none.
  */
 function Result({ row }: { row: AhRow }) {
-  const result = ahResultOf(row)
-  if (result.kind !== 'spiked' && result.kind !== 'no_spike') return <span className="sub">{AH_RESULT_LABEL[result.kind]}</span>
+  const cell = ahResultCell(row)
+  if (cell === null) return <span className="sub">{AH_RESULT_LABEL[ahResultOf(row).kind]}</span>
   return (
     <>
-      <span className={`${result.kind === 'spiked' ? 'num gain' : 'num'} xf-res`}>{ahResultLine(row)}</span>
-      <ResultDetail pieces={ahResultParts(row)} titles={DETAIL_TITLES} testId="ah-result-sub" />
+      <span className={cell.spiked ? 'num gain' : 'num'}>{cell.word}</span>
+      {cell.high !== null && (
+        <div className="sub num" title={cell.highTitle ?? undefined} data-testid="ah-result-high">
+          {cell.high}
+        </div>
+      )}
+      {cell.end !== null && cell.endChange !== null && (
+        <div className={`sub num ${toneOf(cell.endChange)}`.trimEnd()} title="The last after-hours price against the 4:10 PM price">
+          {cell.end}
+        </div>
+      )}
     </>
   )
 }
@@ -109,6 +112,12 @@ function Row({ row, now }: { row: AhRow; now: Now | null }) {
         <K>Chance</K>
         <span className="num ch-move">{chanceText(row.chance)}</span>
       </td>
+      {/* P0 over its New York time (4:00, 4:05 or 4:10 PM) and its change from T's close: known from the build, so an
+          open row shows it too */}
+      <td role="cell" className="xf-start r" data-testid="ah-p0">
+        <K>4:10 PM price</K>
+        <StartPrice cell={p0Cell(row)} />
+      </td>
       {now && (
         <td role="cell" className="ch-now r" data-testid="ah-now">
           <K>Price now</K>
@@ -116,7 +125,7 @@ function Row({ row, now }: { row: AhRow; now: Now | null }) {
         </td>
       )}
       <td role="cell" className="ch-result r" data-testid="ah-result">
-        <K>Result</K>
+        <K>From 4:10 PM</K>
         <Result row={row} />
       </td>
     </tr>
@@ -124,15 +133,15 @@ function Row({ row, now }: { row: AhRow; now: Now | null }) {
 }
 
 /**
- * A night's table: its 10 highest chances in chance-rank order, with `now` (the newest night, while its stocks are not
- * all settled) a Price now column before the result. The Pre-market forecast's markup and styles
- * (components/extended/ForecastList): where it has less room than its columns need, each row becomes a stacked block,
- * each value under its label (K).
+ * A night's table: its 10 highest chances in chance-rank order, the 4:10 PM price and the result from it, with `now`
+ * (the newest night, while its stocks are not all settled) a Price now column between them. The Pre-market forecast's
+ * markup and styles (components/extended/ForecastList): where it has less room than its columns need, each row becomes
+ * a stacked block, each value under its label (K).
  */
 function AfterhoursTable({ shown, labelledBy, now }: { shown: AhRow[]; labelledBy: string; now: Now | null }) {
   return (
     <div className="dt-scroll ch-scroll">
-      <table role="table" className={`data-table ch-table sw-table${now ? ' ch-live' : ''}`} aria-labelledby={labelledBy}>
+      <table role="table" className={`data-table ch-table sw-table xf-table${now ? ' ch-live' : ''}`} aria-labelledby={labelledBy}>
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader">#</th>
@@ -141,13 +150,16 @@ function AfterhoursTable({ shown, labelledBy, now }: { shown: AhRow[]; labelledB
             <th role="columnheader" className="r">
               Chance
             </th>
+            <th role="columnheader" className="r">
+              4:10 PM price
+            </th>
             {now && (
               <th role="columnheader" className="r">
                 Price now
               </th>
             )}
             <th role="columnheader" className="r">
-              Result
+              From 4:10 PM
             </th>
           </tr>
         </thead>
@@ -187,11 +199,11 @@ function Foot({ night, shown }: { night: AhNight; shown: number }) {
  * The newest night, the top of the After-hours forecast card: the day and its after-hours session, how many it shows of
  * those scored as of 4:10 PM, the line, the 10 highest chances (each stock's place, symbol and name; why: its day change
  * at 3:30 and after-hours move by 4:10, its 4:10 PM price and the prior session's dollar volume with its multiple of the
- * usual; the chance; the result from the 4:10 PM price) and the foot line. While its stocks are not all settled, with
- * `refresh` (the page passes the server action `refreshAfterhoursNow`), a Price now column: each stock's latest trade
- * and its change from the 4:10 PM price, asked when the page opens, every minute to 8:00 PM New York time and on Refresh
- * (components/useLiveNow); from 8:00 PM "After hours over", with nothing asked of Yahoo and no Refresh. Display only:
- * nothing is ordered.
+ * usual; the chance; the 4:10 PM price and the result from it) and the foot line. While its stocks are not all
+ * settled, with `refresh` (the page passes the server action `refreshAfterhoursNow`), a Price now column: each stock's
+ * latest trade and its change from the 4:10 PM price, asked when the page opens, every minute to 8:00 PM New York time
+ * and on Refresh (components/useLiveNow); from 8:00 PM "After hours over", with nothing asked of Yahoo and no Refresh.
+ * Display only: nothing is ordered.
  */
 export function AfterhoursNewest({ night, rows, refresh }: { night: AhNight; rows: AhRow[]; refresh?: RefreshNow }) {
   const shown = shownRows(rows)

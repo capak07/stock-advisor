@@ -591,9 +591,17 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .xf-part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .xf-part > .section-head { margin-bottom: 6px; }
 .xf-rec .ch-rec-grp { width: 30%; }
-/* A settled result's two lines (the high, then where it runs from, the end and the high over the close) wrap between
-   words, so a narrow Result column never scrolls sideways. */
-.ch-table td .num.xf-res { white-space: normal; }
+/* Both forecasts' tables add the price a result runs from (First trade, 4:10 PM price), as Spike watch's Pre-market.
+   The line under it (its time and its change from the close) breaks only between those two, so a narrow column never
+   scrolls sideways. Where a table has too little room, it sits under the stock beside the result it starts; Price now
+   (while live) under them, why across. */
+.ch-table td .num.xf-start-sub { white-space: normal; }
+.xf-start-sub > span { white-space: nowrap; }
+@container ch-list (max-width: 759.98px) {
+  .ch-table.xf-table tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk why why"; }
+  .ch-table.xf-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk now ." "rk why why"; }
+  .ch-table.xf-table td.xf-start { grid-area: start; text-align: left; }
+}
 /* Phone: the record's five values in three rows beside a wider name ("Biggest after-hours movers"). */
 @media (max-width: 767px) {
   .ch-rec.xf-rec tbody tr { grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); }

@@ -11,22 +11,26 @@ def test_it_runs_after_every_run_workflow():
     assert "types: [completed]" in WORKFLOW
 
 
-def test_its_backstop_crons_are_8_25_am_7_35_pm_and_8_10_pm_new_york_on_weekdays_in_both_offsets():
+def test_its_backstop_crons_are_8_25_am_4_10_pm_4_25_pm_7_35_pm_and_8_10_pm_new_york_on_weekdays_in_both_offsets():
     assert 'cron: "25 12 * * 1-5"' in WORKFLOW  # 8:25 AM EDT
     assert 'cron: "25 13 * * 1-5"' in WORKFLOW  # 8:25 AM EST
     assert 'cron: "35 23 * * 1-5"' in WORKFLOW  # 7:35 PM EDT
     assert 'cron: "35 0 * * 2-6"' in WORKFLOW  # 7:35 PM EST is 00:35 UTC the next day
     assert 'cron: "10 0 * * 2-6"' in WORKFLOW  # 8:10 PM EDT is 00:10 UTC the next day
     assert 'cron: "10 1 * * 2-6"' in WORKFLOW  # 8:10 PM EST is 01:10 UTC the next day
-    assert WORKFLOW.count("cron:") == 6
+    assert 'cron: "10 20 * * 1-5"' in WORKFLOW  # 4:10 PM EDT
+    assert 'cron: "10 21 * * 1-5"' in WORKFLOW  # 4:10 PM EST
+    assert 'cron: "25 20 * * 1-5"' in WORKFLOW  # 4:25 PM EDT, the after-hours forecast's retry
+    assert 'cron: "25 21 * * 1-5"' in WORKFLOW  # 4:25 PM EST, the after-hours forecast's retry
+    assert WORKFLOW.count("cron:") == 10
     assert "workflow_dispatch:" in WORKFLOW
 
 
 def test_it_has_its_own_queue_and_only_the_database_secret():
     assert "group: extended" in WORKFLOW
     assert "cancel-in-progress: false" in WORKFLOW
-    # the two steps that need it, each its own: no other step sees it
-    assert WORKFLOW.count("secrets.") == WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 2
+    # the three steps that need it, each its own: no other step sees it
+    assert WORKFLOW.count("secrets.") == WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 3
 
 
 def test_it_never_touches_an_actions_cache():
@@ -46,6 +50,14 @@ def test_the_forecast_runs_after_the_lists_even_when_they_fail():
     forecast = WORKFLOW.index("run: uv run python -m advisor.extended.forecast")
     assert lists < forecast
     assert "if: ${{ !cancelled() }}" in WORKFLOW[lists:forecast]
+
+
+def test_the_after_hours_forecast_runs_first_and_the_others_run_even_when_it_fails():
+    afterhours = WORKFLOW.index("run: uv run python -m advisor.extended.afterhours")
+    lists = WORKFLOW.index("run: uv run python -m advisor.extended.job")
+    forecast = WORKFLOW.index("run: uv run python -m advisor.extended.forecast")
+    assert afterhours < lists < forecast
+    assert "if: ${{ !cancelled() }}" in WORKFLOW[afterhours:lists]
 
 
 def test_the_sql_dispatches_extended_yml_on_main_with_no_inputs():
@@ -68,12 +80,20 @@ def test_the_sql_schedules_8_25_am_7_35_pm_and_8_10_pm_new_york_in_both_offsets(
     assert f"cron.schedule('extended-dispatch-evening-est', '35 0 * * 2-6', {call})" in SQL
     # 8:10 PM ET and an hour later in both offsets: 8:10, 9:10 and 10:10 PM EDT; 7:10 (nothing due), 8:10 and 9:10 PM EST
     assert f"cron.schedule('extended-dispatch-forecast', '10 0,1,2 * * 2-6', {call})" in SQL
-    assert SQL.count("cron.schedule(") == 4
+    assert SQL.count("cron.schedule(") == 6
+
+
+def test_the_sql_schedules_the_after_hours_forecast_at_4_10_pm_new_york_and_a_4_25_pm_retry_in_both_offsets():
+    call = "'select public.dispatch_extended_workflow()'"
+    # 20:10 UTC = 4:10 PM EDT, 21:10 UTC = 4:10 PM EST; the run an hour off finds nothing due
+    assert f"cron.schedule('extended-dispatch-afterhours', '10 20,21 * * 1-5', {call})" in SQL
+    assert f"cron.schedule('extended-dispatch-afterhours-retry', '25 20,21 * * 1-5', {call})" in SQL
+    assert "0028" in SQL.split("create extension")[0]  # the header names the migration to apply first
 
 
 def test_the_sql_says_how_to_check_and_remove_it():
     assert "net._http_response" in SQL
     assert "cron.job_run_details" in SQL
     for name in ("extended-dispatch-morning", "extended-dispatch-evening-edt", "extended-dispatch-evening-est",
-                 "extended-dispatch-forecast"):
+                 "extended-dispatch-forecast", "extended-dispatch-afterhours", "extended-dispatch-afterhours-retry"):
         assert f"cron.unschedule('{name}')" in SQL

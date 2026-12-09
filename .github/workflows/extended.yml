@@ -1,15 +1,18 @@
 name: extended
 
-# Pre & after hours (display only), two steps. advisor.extended.job settles the earlier lists, then builds the list
-# due, if any: the after-hours list from 7:30 PM ET until the next open, the pre-market list 8:00-9:30 AM ET on a
-# session day. advisor.extended.forecast (the Pre-market forecast) settles the earlier nights, then builds tonight's
-# forecast from 8:05 PM ET until 4:00 AM ET before the next session. Each works out what is due itself and never
-# rebuilds what is stored, so an extra or late start does no harm.
+# Pre & after hours (display only), three steps. advisor.extended.afterhours (the after-hours forecast) runs first:
+# it settles the earlier nights from 8:30 PM ET, then builds tonight's forecast from 4:10 PM ET until before 4:45 PM
+# ET on a full session day (a 35-minute window, so it goes before the slower lists). advisor.extended.job settles the
+# earlier lists, then builds the list due, if any: the after-hours list from 7:30 PM ET until the next open, the
+# pre-market list 8:00-9:30 AM ET on a session day. advisor.extended.forecast (the Pre-market forecast) settles the
+# earlier nights, then builds tonight's forecast from 8:05 PM ET until 4:00 AM ET before the next session. Each works
+# out what is due itself and never rebuilds what is stored, so an extra or late start does no harm, and each runs
+# even when an earlier one fails.
 # - workflow_run: every completed run workflow. The pre-open run is dispatched on time at 8:15 AM ET by pg_cron, so
 #   the pre-market list is on time without any new setup.
-# - schedule: backstops at 8:25 AM, 7:35 PM and 8:10 PM ET, both DST offsets. GitHub creates this repo's scheduled
-#   runs hours late, so supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time at the same times,
-#   and again at 9:10 PM ET (the forecast's retry).
+# - schedule: backstops at 8:25 AM, 4:10 PM, 4:25 PM, 7:35 PM and 8:10 PM ET, both DST offsets. GitHub creates this
+#   repo's scheduled runs hours late, so supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time
+#   at the same times, and again at 9:10 PM ET (the forecast's retry, which also settles the after-hours forecast).
 on:
   workflow_run:
     workflows: [run]
@@ -17,6 +20,10 @@ on:
   schedule:
     - cron: "25 12 * * 1-5"  # 8:25 AM EDT
     - cron: "25 13 * * 1-5"  # 8:25 AM EST
+    - cron: "10 20 * * 1-5"  # 4:10 PM EDT (the after-hours forecast)
+    - cron: "10 21 * * 1-5"  # 4:10 PM EST
+    - cron: "25 20 * * 1-5"  # 4:25 PM EDT (the after-hours forecast's retry)
+    - cron: "25 21 * * 1-5"  # 4:25 PM EST
     - cron: "35 23 * * 1-5"  # 7:35 PM EDT
     - cron: "35 0 * * 2-6"  # 7:35 PM EST (00:35 UTC the next day)
     - cron: "10 0 * * 2-6"  # 8:10 PM EDT (00:10 UTC the next day)
@@ -43,7 +50,12 @@ jobs:
         with:
           enable-cache: false  # this job never restores or saves a cache
       - run: uv sync --locked --no-dev
+      - name: Settle and build the after-hours forecast
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run python -m advisor.extended.afterhours
       - name: Settle and build the pre & after hours lists
+        if: ${{ !cancelled() }}  # the lists do not depend on the after-hours forecast
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.extended.job

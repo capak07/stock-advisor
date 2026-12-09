@@ -1,18 +1,31 @@
-"""The After-hours forecast against a real database: the store (migration 0028).
+"""The After-hours forecast against a real database: the store (migration 0028), then the job: built once from
+4:11 PM, a missed night named once, nothing on an early close, the evening settled from 8:30 PM, a late settle, the
+20-night check and the skip before 0028.
 
 Made-up stocks on Monday 2026-12-07 (T) and the nights around it.
 """
 
-from datetime import date, datetime, timedelta
+import contextlib
+import json
+from datetime import UTC, date, datetime, timedelta
 
+import psycopg
 import pytest
 
+from advisor.extended import afterhours, afterhours_model
 from advisor.extended import afterhours_store as store
 from advisor.extended.afterhours_model import VERSION
-from advisor.models import ET
+from advisor.extended.forecast_rule import DailyRow
+from advisor.extended.scan import Scan
+from advisor.models import ET, Market
+from advisor.schedule import sessions_between
+from advisor.store import repo
+from fakes import info
 
+FRI = date(2026, 12, 4)
 T = date(2026, 12, 7)  # Monday
 T1 = date(2026, 12, 8)
+WED, BLACK_FRI = date(2026, 11, 25), date(2026, 11, 27)
 
 
 def et(day: date, hh: int, mm: int, ss: int = 0) -> datetime:
@@ -150,3 +163,256 @@ def test_the_check_counts_the_first_20_built_nights(db):
     store.settle_row(db, ids(db, days[5])["AAA"], spiked=True, status="settled")
     assert store.check_counts(db) == {"nights": 20, "complete": 20, "model": 29, "movers": 10}
     assert store.check_counts(db, nights=21) == {"nights": 21, "complete": 21, "model": 31, "movers": 11}
+
+
+# --- the job ---
+
+
+def spark(close: float, bars: list[tuple[date, int, int, float | None]], *, base_day: date = T) -> dict:
+    """One symbol's spark response whose close is on `base_day`; bars are (day, hh, mm, close)."""
+    return {
+        "meta": {"regularMarketPrice": close, "regularMarketTime": int(et(base_day, 16, 0).timestamp()),
+                 "previousClose": close, "regularMarketVolume": 1_000_000, "shortName": "Synthetic"},
+        "timestamp": [int(et(d, hh, mm).timestamp()) for d, hh, mm, _ in bars],
+        "indicators": {"quote": [{"close": [c for *_, c in bars]}]},
+    }
+
+
+def session(close: float, after: tuple[tuple[int, int, float], ...] = ()) -> list[tuple[date, int, int, float]]:
+    """T's regular bars at `close` (9:30 AM, 3:00, 3:25 and 3:55 PM), then after-hours bars (hh, mm, close)."""
+    return [(T, 9, 30, close), (T, 15, 0, close), (T, 15, 25, close), (T, 15, 55, close),
+            *((T, hh, mm, c) for hh, mm, c in after)]
+
+
+BUILD = {
+    "AAA": spark(1.0, session(1.0, ((16, 0, 1.0), (16, 5, 1.0), (16, 10, 5.0)))),  # P0 1.0 by 4:10 (4:10 not read)
+    "BBB": spark(2.0, session(2.0)),  # no after-hours trade by 4:10: P0 is T's close
+    "CCC": spark(3.0, session(3.0, ((16, 0, 3.3),))),  # P0 3.3 at 4:05
+    "DDD": spark(25.0, session(25.0)),  # above the band: no daily bars asked
+    "EEE": spark(5.0, session(5.0), base_day=FRI),  # Yahoo's close is Friday's: not answered
+    "FFF": spark(4.0, [(T, 15, 30, 4.0), (T, 15, 55, 4.0)]),  # no regular trade by the 3:25 PM bar
+}
+PREV_CLOSE = {"AAA": 0.8, "BBB": 2.0, "CCC": 2.5, "DDD": 25.0, "EEE": 5.0, "FFF": 4.0}  # T-1's: AAA +25%, CCC +20%
+
+# T's evening from 4:10 PM: AAA closes 1.12 and 1.15 x P0 in three bars; BBB +5% at most; CCC only before 4:10
+SETTLE = {
+    "AAA": spark(1.08, [(T, 16, 5, 1.0), (T, 16, 10, 1.12), (T, 16, 15, 1.0), (T, 16, 20, 1.15), (T, 19, 55, 1.08)]),
+    "BBB": spark(2.0, [(T, 16, 30, 2.1), (T, 19, 55, 2.0)]),
+    "CCC": spark(3.4, [(T, 16, 0, 3.3), (T, 16, 5, 3.4)]),
+}
+
+SESSIONS = sessions_between(date(2026, 8, 20), date(2026, 12, 15))
+
+
+class Calls:
+    """Fakes for the job's three fetches and its sleep; each records what it was asked."""
+
+    def __init__(self) -> None:
+        self.build_answers = BUILD
+        self.settle_answers: dict = {}
+        self.rows = {s: [DailyRow(d, close, 2_000_000 / close) for d in SESSIONS if d <= T]
+                     for s, close in PREV_CLOSE.items()}
+        self.scans: list[list[str]] = []
+        self.sparks: list[tuple[list[str], str]] = []
+        self.daily: list[tuple[list[str], date, date]] = []
+        self.sleeps: list[float] = []
+
+    def scanner(self, symbols):
+        self.scans.append(list(symbols))
+        return Scan({s: r for s, r in self.build_answers.items() if s in symbols})
+
+    def spark(self, symbols, reach):
+        self.sparks.append((list(symbols), reach))
+        return Scan({s: r for s, r in self.settle_answers.items() if s in symbols})
+
+    def fetch(self, symbols, start, end):
+        self.daily.append((list(symbols), start, end))
+        return {s: [r for r in self.rows[s] if start <= r.day <= end] for s in symbols if s in self.rows}
+
+    def asked(self) -> int:
+        return len(self.scans) + len(self.sparks) + len(self.daily)
+
+
+RUN_JOB = afterhours.run_job  # main's runs patch afterhours.run_job; the other runs call it directly
+
+
+def run(db, now: datetime, calls: Calls) -> dict:
+    """The job at `now` with the fakes; the clock stands still."""
+    return RUN_JOB(db, now.astimezone(UTC), scanner=calls.scanner, spark=calls.spark, daily=calls.fetch,
+                   now=lambda: now.astimezone(UTC), sleep=calls.sleeps.append, clock=lambda: 50.0)
+
+
+def run_main(db, now: datetime, calls: Calls, monkeypatch, capsys) -> tuple[int, dict]:
+    """main at `now` on the test database with the fakes: its exit code and its one JSON line."""
+    monkeypatch.setattr(afterhours, "connect", lambda url: contextlib.nullcontext(db))
+    monkeypatch.setattr(afterhours, "run_job", lambda conn, now_utc: run(conn, now, calls))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    code = afterhours.main()
+    out = capsys.readouterr().out
+    assert len(out.splitlines()) == 1
+    return code, json.loads(out)
+
+
+def universe(db, symbols=BUILD) -> None:
+    repo.upsert_symbols(db, Market.US, [info(s) for s in symbols])
+
+
+def stocks(db) -> dict[str, dict]:
+    return {r["symbol"]: r for r in db.execute("select * from afterhours_forecast order by day, symbol").fetchall()}
+
+
+NOTHING = {"settled": 0, "no_trade": 0, "void": 0, "no_price": 0, "open": 0, "nights_settled": 0}
+IDLE = {**NOTHING, "skipped": "nothing due", "seconds": 0.0}
+
+
+def test_the_night_is_built_once_at_4_11_and_never_rebuilt(db):
+    universe(db)
+    store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)  # Friday's night is stored
+    calls = Calls()
+
+    got = run(db, et(T, 16, 11), calls)
+    assert got == {**NOTHING, "universe": 6, "answered": 5, "asked_daily": 3, "daily_on_prev": 3, "in_band": 3,
+                   "dropped": {}, "scored": 3, "partial": False, "built": "2026-12-07", "listed": 3,
+                   "seconds": 0.0}
+    assert calls.scans == [["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]] and calls.sleeps == []
+    assert calls.daily == [(["AAA", "BBB", "CCC"], date(2026, 8, 29), T)] and calls.sparks == []
+    night = nights(db)[1]
+    assert {k: night[k] for k in ("day", "cutoff", "universe", "answered", "in_band", "scored", "partial", "missed",
+                                  "model_version", "settled_at")} == {
+        "day": T, "cutoff": et(T, 16, 10), "universe": 6, "answered": 5, "in_band": 3, "scored": 3,
+        "partial": False, "missed": False, "model_version": VERSION, "settled_at": None}
+    stored = stocks(db)
+    assert set(stored) == {"AAA", "BBB", "CCC"}
+    assert sorted(r["chance_rank"] for r in stored.values()) == [1, 2, 3]
+    assert {s: r["move_rank"] for s, r in stored.items()} == {"AAA": 1, "CCC": 2, "BBB": 3}
+    aaa, bbb, ccc = stored["AAA"], stored["BBB"], stored["CCC"]
+    assert (float(aaa["p0"]), aaa["p0_at"], float(aaa["ah_move"]), float(aaa["t_close"])) == (
+        1.0, et(T, 16, 10), 0.0, 1.0)
+    assert (float(bbb["p0"]), bbb["p0_at"], bbb["ah_move"]) == (2.0, et(T, 16, 0), None)
+    assert (float(ccc["p0"]), ccc["p0_at"], float(ccc["ah_move"])) == (3.3, et(T, 16, 5), pytest.approx(0.1))
+    assert (aaa["name"], aaa["status"], aaa["spiked"]) == ("Synthetic", "open", None)
+    assert float(aaa["day_change"]) == pytest.approx(0.25) and float(aaa["dollar_volume"]) == pytest.approx(2e6)
+    for r in stored.values():  # the calibration's lowest step is 0
+        assert 0 < float(r["raw_chance"]) < 1
+        assert float(r["chance"]) == pytest.approx(afterhours_model.calibrated(float(r["raw_chance"])))
+
+    # 4:25 PM: stored, so nothing is due, nothing is asked and no night is named missed
+    assert run(db, et(T, 16, 25), calls) == IDLE
+    assert len(calls.scans) == 1 and len(stocks(db)) == 3 and len(nights(db)) == 2
+
+
+def test_outside_the_window_nothing_is_built_and_a_missed_night_is_named_once(db, monkeypatch, capsys):
+    universe(db)
+    store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)  # Friday's night is stored
+    calls = Calls()
+
+    # 3:10 PM (the winter dispatch in summer's offset): not due, and today's night is not missed yet
+    assert run(db, et(T, 15, 10), calls) == IDLE
+    assert [n["day"] for n in nights(db)] == [FRI] and calls.asked() == 0
+
+    # 5:10 PM with T not stored: named missed, exit 0
+    code, got = run_main(db, et(T, 17, 10), calls, monkeypatch, capsys)
+    assert (code, got) == (0, {**IDLE, "missed": "2026-12-07"})
+    assert run(db, et(T, 17, 25), calls) == IDLE  # named once
+    marker = nights(db)[1]
+    assert (marker["day"], marker["missed"], marker["cutoff"], marker["settled_at"]) == (
+        T, True, et(T, 16, 10), None)
+    assert count_rows(db) == 0 and calls.asked() == 0
+
+    # with T stored, the 5:10 PM run writes nothing
+    db.execute("delete from afterhours_forecast_days where day = %s", (T,))
+    assert run(db, et(T, 16, 11), calls)["built"] == "2026-12-07"
+    before = (nights(db), stocks(db))
+    assert run(db, et(T, 17, 10), calls) == IDLE
+    assert (nights(db), stocks(db)) == before and len(calls.scans) == 1
+
+
+def test_no_night_and_no_marker_on_an_early_close_day(db):
+    universe(db)
+    store.mark_missed(db, WED, et(WED, 16, 10), VERSION)  # Wednesday's night is stored
+    calls = Calls()
+    for hh in (13, 16, 17):
+        assert run(db, et(BLACK_FRI, hh, 10), calls) == IDLE
+    assert [n["day"] for n in nights(db)] == [WED] and count_rows(db) == 0 and calls.asked() == 0
+
+
+def test_the_evening_settles_from_8_30_pm(db):
+    universe(db)
+    store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)
+    calls = Calls()
+    assert run(db, et(T, 16, 11), calls)["built"] == "2026-12-07"
+    calls.settle_answers = SETTLE
+
+    assert run(db, et(T, 20, 29), calls) == IDLE  # after hours is not over
+    assert calls.sparks == []
+
+    got = run(db, et(T, 20, 30), calls)
+    assert got == {**IDLE, "settled": 2, "no_trade": 1, "nights_settled": 1}
+    assert calls.sparks == [(["AAA", "BBB", "CCC"], "2d")] and len(calls.daily) == 1  # the build's: no split check
+    stored = stocks(db)
+    aaa, bbb, ccc = stored["AAA"], stored["BBB"], stored["CCC"]
+    assert (aaa["status"], aaa["spiked"], float(aaa["end_price"])) == ("settled", True, 1.08)
+    assert float(aaa["end_change"]) == pytest.approx(0.08) and float(aaa["high_change"]) == pytest.approx(0.15)
+    assert (bbb["status"], bbb["spiked"], float(bbb["end_change"])) == ("settled", False, pytest.approx(0.0))
+    assert float(bbb["high_change"]) == pytest.approx(0.05)
+    assert (ccc["status"], ccc["spiked"], ccc["end_price"]) == ("no_trade", False, None)
+    assert nights(db)[1]["settled_at"] is not None
+
+
+def test_a_late_settle_voids_a_split_and_gives_up_after_5_sessions(db):
+    store.insert_night(db, night(), [row("AAA", 1, p0=1.0), row("BBB", 2, p0=2.0)])
+    calls = Calls()
+    calls.rows["AAA"] = [DailyRow(T, 1.0, 1e6), DailyRow(T1, 10.0, 1e5, 0.1)]  # a 1-for-10 dated T+1
+    calls.settle_answers = {
+        "AAA": spark(10.0, [(T, 16, 10, 12.0), (T, 16, 15, 12.0), (T1, 9, 30, 10.0)], base_day=T1),
+        "BBB": spark(2.0, [(T1, 16, 10, 2.5)], base_day=T1),  # no longer holds T's bars
+    }
+
+    got = run(db, et(T1, 21, 0), calls)
+    assert {k: got[k] for k in NOTHING} == {**NOTHING, "void": 1, "open": 1}
+    assert calls.sparks == [(["AAA", "BBB"], "3d")]
+    assert calls.daily == [(["AAA"], date(2026, 11, 27), T1)]  # only the late rows that reach T
+    stored = stocks(db)
+    assert (stored["AAA"]["status"], stored["AAA"]["spiked"]) == ("void", None)
+    assert stored["BBB"]["status"] == "open"
+
+    fifth = date(2026, 12, 14)  # the 5th session after T
+    got = run(db, et(fifth, 12, 0), calls)
+    assert (got["open"], got["no_price"]) == (1, 0)
+    got = run(db, et(fifth, 20, 30), calls)
+    assert (got["open"], got["no_price"], got["nights_settled"]) == (0, 1, 1)
+    assert stocks(db)["BBB"]["status"] == "no_price" and nights(db)[0]["settled_at"] is not None
+
+
+def test_the_20_night_check_is_stated_once(db):
+    universe(db)
+    before_t = [d for d in SESSIONS if d < T][-19:]  # 19 complete nights, Friday the last
+    for day in before_t:
+        db.execute("insert into afterhours_forecast_days (day, cutoff, model_version, settled_at)"
+                   " values (%s, %s, %s, now())", (day, et(day, 16, 10), VERSION))
+        db.execute(
+            "insert into afterhours_forecast (day, symbol, chance_rank, move_rank, chance, raw_chance, p0, p0_at,"
+            " t_close, dollar_volume, spiked, status) values"
+            " (%(d)s, 'XXX', 1, null, 0.3, 0.3, 1, %(at)s, 1, 1000000, true, 'settled'),"
+            " (%(d)s, 'YYY', null, 1, 0.1, 0.1, 1, %(at)s, 1, 1000000, true, 'settled')",
+            {"d": day, "at": et(day, 16, 10)})
+    calls = Calls()
+    assert "check_20" not in run(db, et(T, 16, 11), calls)  # the 20th night, built: not complete yet
+    assert store.check_counts(db) == {"nights": 20, "complete": 19, "model": 19, "movers": 19}
+
+    calls.settle_answers = SETTLE
+    got = run(db, et(T, 20, 30), calls)
+    # AAA, in both top 10s, spiked: 20 and 20, a tie, which fails
+    assert got["check_20"] == {"model": 20, "movers": 20, "passed": False}
+    assert "check_20" not in run(db, et(T, 21, 10), calls)
+
+
+def test_the_job_skips_while_migration_0028_is_missing(db, monkeypatch, capsys):
+    universe(db)
+    db.execute("drop table afterhours_forecast, afterhours_forecast_days")
+    calls = Calls()
+    assert run_main(db, et(T, 16, 11), calls, monkeypatch, capsys) == (0, {"skipped": afterhours.MISSING})
+    assert calls.asked() == 0 and calls.sleeps == []
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        run(db, et(T, 17, 10), calls)  # the missed-night check raises it first too
+    assert calls.asked() == 0

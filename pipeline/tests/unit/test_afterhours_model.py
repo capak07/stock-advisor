@@ -61,6 +61,11 @@ def test_the_calibration_is_increasing_within_0_1():
     assert 0 <= ys[0] and ys[-1] <= 1
 
 
+def test_the_top_calibration_step_is_never_certain():
+    """The top step was merged down until it held at least 20 out-of-fold stock-days: no shown 100%."""
+    assert max(m.ISO_Y) < 1.0
+
+
 def test_the_calibration_interpolates_exactly_as_numpy_interp_after_clipping():
     """scikit-learn's IsotonicRegression.predict (out_of_bounds='clip'): numpy.interp of the clipped raw chance."""
     xs, ys = np.array(m.ISO_X), np.array(m.ISO_Y)

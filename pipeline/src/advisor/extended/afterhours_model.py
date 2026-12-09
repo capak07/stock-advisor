@@ -11,9 +11,12 @@ deviation (population, as StandardScaler).
 
 `raw_chance` is the model's chance; `chance` is the chance shown: the raw chance calibrated by isotonic regression
 (scikit-learn 1.9.1 IsotonicRegression, increasing, out_of_bounds="clip"), fitted on the pooled out-of-fold raw
-chances of the study's two time-half folds. Its 63 thresholds are frozen in ISO_X and ISO_Y;
-`chance` clips the raw chance to [ISO_X[0], ISO_X[-1]] and interpolates linearly between them as scikit-learn's
-predict does (numpy.interp). Pure Python: no scikit-learn at runtime. Display only: nothing here orders anything.
+chances of the study's two time-half folds, then its top steps merged (pool-adjacent from the top down, each step
+weighted by its out-of-fold stock-days, the merged value their spike rate) until the top step holds at least
+20 out-of-fold stock-days (here 3 steps, 20 stock-days, 11 spikes: 55.0%), so no
+chance rests on a handful of stock-days. Its 63 thresholds are frozen in ISO_X and ISO_Y; `chance` clips the raw
+chance to [ISO_X[0], ISO_X[-1]] and interpolates linearly between them as scikit-learn's predict does
+(numpy.interp). Pure Python: no scikit-learn at runtime. Display only: nothing here orders anything.
 """
 
 import math
@@ -145,7 +148,7 @@ ISO_Y = (
     0.07416267942583732, 0.07416267942583732, 0.07894736842105263, 0.07894736842105263, 0.11447811447811448,
     0.11447811447811448, 0.12418300653594772, 0.12418300653594772, 0.14285714285714285, 0.14285714285714285,
     0.2537313432835821, 0.2537313432835821, 0.2835820895522388, 0.2835820895522388, 0.36, 0.36, 0.36363636363636365,
-    0.36363636363636365, 0.5, 0.5, 0.6666666666666666, 0.6666666666666666, 1.0,
+    0.36363636363636365, 0.55, 0.55, 0.55, 0.55, 0.55,
 )
 
 

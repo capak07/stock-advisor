@@ -3,9 +3,11 @@ from decimal import Decimal
 
 import pytest
 
+from advisor.spikes import floats
 from advisor.spikes.floats import (
     FLOAT_BUDGET,
     PARTIAL_BELOW,
+    PROBE_CHARS,
     REFUSALS,
     SAVED_DAYS,
     FloatPass,
@@ -114,6 +116,97 @@ def test_the_stop_after_ten_refusals_says_why_the_first_and_last_were_refused(ca
         "spike floats: Yahoo refused 10 stocks in a row; stopped after 10 of 12; "
         "first S0: RuntimeError: 401 Client Error: Unauthorized: Invalid Crumb; "
         "last S9: an answer with no usable floatShares or sharesOutstanding (1 key: trailingPegRatio)"]
+
+
+def _refuse_all(symbol: str):
+    return {"trailingPegRatio": None}
+
+
+LAST_OF_TEN = (
+    "spike floats: Yahoo refused 10 stocks in a row; stopped after 10 of 12; "
+    "first S0: an answer with no usable floatShares or sharesOutstanding (1 key: trailingPegRatio); "
+    "last S9: an answer with no usable floatShares or sharesOutstanding (1 key: trailingPegRatio)"
+)
+
+
+def test_a_stop_on_refusals_names_yahoos_own_answer_for_the_last_refused_stock(caplog):
+    # 2026-12-09: the evening job was refused twice on GitHub, and yfinance hides Yahoo's HTTP error
+    probed = []
+
+    def probe(symbol: str) -> str:
+        probed.append(symbol)
+        return 'HTTP 401 {"finance":{"error":{"code":"Unauthorized","description":"Invalid Crumb"}}}'
+
+    with caplog.at_level("WARNING"):
+        got = yahoo_float_pass(info=_refuse_all, today=_today, sleep=_no_sleep, probe=probe)([f"S{i}" for i in range(12)])
+
+    assert got.stopped == "refusals" and probed == ["S9"]
+    assert _warnings(caplog) == [
+        LAST_OF_TEN
+        + '; Yahoo\'s answer for S9: HTTP 401 {"finance":{"error":{"code":"Unauthorized","description":"Invalid Crumb"}}}'
+    ]
+
+
+def test_a_probe_that_fails_is_named_and_the_pass_still_stops(caplog):
+    def probe(symbol: str) -> str:
+        raise RuntimeError("connection reset")
+
+    with caplog.at_level("WARNING"):
+        got = yahoo_float_pass(info=_refuse_all, today=_today, sleep=_no_sleep, probe=probe)([f"S{i}" for i in range(12)])
+
+    assert got.stopped == "refusals" and got.asked == 10
+    assert _warnings(caplog) == [LAST_OF_TEN + "; Yahoo's answer for S9 could not be read: RuntimeError: connection reset"]
+
+
+def test_yahoos_answer_is_cut_to_three_hundred_characters(caplog):
+    with caplog.at_level("WARNING"):
+        yahoo_float_pass(info=_refuse_all, today=_today, sleep=_no_sleep, probe=lambda s: "x" * 1000)(
+            [f"S{i}" for i in range(12)]
+        )
+
+    [message] = _warnings(caplog)
+    assert PROBE_CHARS == 300
+    assert message == LAST_OF_TEN + "; Yahoo's answer for S9: " + "x" * PROBE_CHARS
+
+
+def test_no_probe_without_a_stop_on_refusals(caplog):
+    probed = []
+    answers = {"S1": {"trailingPegRatio": None}}
+
+    def info(symbol: str):
+        return answers.get(symbol, {"floatShares": 5e6})
+
+    with caplog.at_level("WARNING"):
+        yahoo_float_pass(info=info, today=_today, sleep=_no_sleep, probe=lambda s: probed.append(s) or "")(["S0", "S1", "S2"])
+    assert probed == []
+
+
+def test_the_real_pass_probes_yahoo_and_an_injected_reader_does_not(monkeypatch, caplog):
+    probed = []
+    monkeypatch.setattr(floats, "_yahoo_info", _refuse_all)
+    monkeypatch.setattr(floats, "_yahoo_probe", lambda symbol: probed.append(symbol) or "HTTP 403")
+    with caplog.at_level("WARNING"):
+        yahoo_float_pass(today=_today, sleep=_no_sleep)([f"S{i}" for i in range(12)])
+        yahoo_float_pass(info=_refuse_all, today=_today, sleep=_no_sleep)([f"S{i}" for i in range(12)])
+    assert probed == ["S9"]
+    assert _warnings(caplog) == [LAST_OF_TEN + "; Yahoo's answer for S9: HTTP 403", LAST_OF_TEN]
+
+
+def test_the_yahoo_probe_reads_quote_summary_and_names_the_status_and_body():
+    asked = []
+
+    class Response:
+        status_code = 401
+        text = '{"finance":\n  {"error": "Invalid Crumb"}}'
+
+    def get(url, params):
+        asked.append((url, params))
+        return Response()
+
+    assert floats._yahoo_probe("BRK.B", get=get) == 'HTTP 401 {"finance": {"error": "Invalid Crumb"}}'
+    [(url, params)] = asked
+    assert url.endswith("/v10/finance/quoteSummary/BRK-B")
+    assert params["modules"] == "defaultKeyStatistics" and params["symbol"] == "BRK-B"
 
 
 def test_a_pass_with_scattered_refusals_logs_how_many_and_the_first_reason(caplog):

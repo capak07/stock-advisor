@@ -5,7 +5,8 @@ counts when it was read in the last SAVED_DAYS days and the stock's latest split
 Yahoo is no longer asked once it refuses REFUSALS stocks in a row (an exception, a malformed answer, or neither
 `floatShares` nor `sharesOutstanding`: a rate-limited Yahoo answers `.info` with a nearly empty dict rather than
 raising), or once the pass has spent its time budget (per pass; FLOAT_BUDGET seconds unless the caller gives another).
-A `floatShares` of 0 or less is no float.
+After a stop on refusals the real pass asks Yahoo's quoteSummary once more for the last refused stock and logs Yahoo's
+own answer (the HTTP status and the start of the body), which yfinance hides. A `floatShares` of 0 or less is no float.
 
 Sources: `yahoo`, `saved`, `none` (answered without a float) and `unknown`. Coverage is (yahoo + saved) over the
 stocks with heat; under PARTIAL_BELOW the day is `float_partial`. Display only: nothing here places an order.
@@ -27,6 +28,8 @@ REFUSALS = 10
 FLOAT_BUDGET = 120.0  # default seconds for a whole float pass; the stocks not reached by then are not asked
 PARTIAL_BELOW = 0.80
 REASON_CHARS = 200  # a logged refusal note (symbol and reason) is cut to this many characters
+PROBE_CHARS = 300  # Yahoo's own answer, logged after a stop on refusals, is cut to this many characters
+QUOTE_SUMMARY_URL = "https://query2.finance.yahoo.com/v10/finance/quoteSummary"  # the read behind yfinance's `.info`
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +96,32 @@ def _yahoo_info(symbol: str) -> Mapping[str, Any]:
     return yf.Ticker(to_yahoo(symbol)).info
 
 
+def _yahoo_probe(symbol: str, get: Callable[[str, dict[str, str]], Any] | None = None) -> str:
+    """Yahoo's own answer to one quoteSummary read for `symbol` (the read behind yfinance's `.info`, whose HTTP errors
+    yfinance hides): the HTTP status and the body, its whitespace collapsed. `get` (url, params) answers with an
+    object carrying `status_code` and `text`; by default yfinance's own session, with its cookie and crumb."""
+    yahoo = to_yahoo(symbol)
+    if get is None:
+        # imported lazily (a slow import); yfinance's one shared session, as `.info` uses it
+        from yfinance.data import YfData
+
+        def get(url: str, params: dict[str, str]) -> Any:
+            return YfData().get(url, params=params)
+
+    params = {"modules": "defaultKeyStatistics", "formatted": "false", "symbol": yahoo}
+    response = get(f"{QUOTE_SUMMARY_URL}/{yahoo}", params)
+    return f"HTTP {response.status_code} {' '.join(str(response.text).split())}".strip()
+
+
+def _yahoo_said(probe: Callable[[str], str], symbol: str) -> str:
+    """The note logged after a stop on refusals: Yahoo's own answer for `symbol`, or why it could not be read; each cut
+    to PROBE_CHARS."""
+    try:
+        return f"; Yahoo's answer for {symbol}: {probe(symbol)[:PROBE_CHARS]}"
+    except Exception as exc:  # noqa: BLE001 - a diagnostic: it must never stop the pass
+        return f"; Yahoo's answer for {symbol} could not be read: {f'{type(exc).__name__}: {exc}'[:PROBE_CHARS]}"
+
+
 def _today_et() -> date:
     return datetime.now(ET).date()
 
@@ -118,14 +147,17 @@ def yahoo_float_pass(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     budget: float = FLOAT_BUDGET,
+    probe: Callable[[str], str] | None = None,
 ) -> Callable[[Sequence[str]], FloatPass]:
     """A pass that reads each symbol's float from Yahoo and says how far it got. It pauses `pause` seconds between
     reads and stops asking after REFUSALS refusals in a row (`stopped` is `refusals`) or once `budget` seconds are
     spent (`stopped` is `budget`; the budget is per pass and defaults to FLOAT_BUDGET), logging one warning; the
     stocks not asked are left out of `found`, which holds answered symbols only. A stop on refusals names why the
     first and the last of the run of refusals were refused; a pass that refused some stocks without stopping logs how
-    many and why the first was refused."""
+    many and why the first was refused. After a stop on refusals `probe` is asked for Yahoo's own answer for the last
+    refused stock, added to the warning (by default `_yahoo_probe` when reading the real Yahoo, none with `info`)."""
     read = info if info is not None else _yahoo_info
+    look = probe if probe is not None else (_yahoo_probe if info is None else None)
     day = today if today is not None else _today_et
 
     def run(symbols: Sequence[str]) -> FloatPass:
@@ -168,12 +200,13 @@ def yahoo_float_pass(
                 refusals.append(_note(symbol, reason if reason is not None else _without_a_float(answer)))
                 if refused >= REFUSALS:
                     log.warning(
-                        "spike floats: Yahoo refused %d stocks in a row; stopped after %d of %d; first %s; last %s",
+                        "spike floats: Yahoo refused %d stocks in a row; stopped after %d of %d; first %s; last %s%s",
                         refused,
                         i + 1,
                         len(symbols),
                         refusals[-refused],
                         refusals[-1],
+                        _yahoo_said(look, symbol) if look is not None else "",
                     )
                     return FloatPass(found=found, asked=asked, stopped="refusals")
                 continue

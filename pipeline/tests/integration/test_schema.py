@@ -1020,6 +1020,68 @@ def test_a_forecast_keeps_one_row_per_symbol_and_rank_and_goes_with_its_night(db
     assert db.execute("select count(*) as n from extended_forecast").fetchone()["n"] == 0
 
 
+AFTERHOURS_DAY = (
+    "insert into afterhours_forecast_days (day, cutoff, universe, answered, in_band, scored, model_version)"
+    " values ('2026-12-07', '2026-12-07 21:10+00', 5600, 5400, 1500, 1480, 'm410-2026-12-09')"
+)
+AFTERHOURS_ROW = (
+    "insert into afterhours_forecast (day, symbol, chance_rank, move_rank, chance, raw_chance, p0, p0_at, t_close,"
+    " dollar_volume) values ('2026-12-07', %s, %s, %s, 0.31, 0.42, 2.31, '2026-12-07 21:10+00', 2.23, 5400000)"
+)
+
+
+def test_afterhours_tables_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(AFTERHOURS_DAY)
+        owned_db.execute(AFTERHOURS_ROW, ("AAA", 1, None))  # status defaults to 'open'
+        assert owned_db.execute("update afterhours_forecast set status = 'settled'").rowcount == 1
+        assert owned_db.execute("update afterhours_forecast_days set settled_at = now()").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        for table in ("afterhours_forecast_days", "afterhours_forecast"):
+            assert owned_db.execute(f"select count(*) as n from {table}").fetchone()["n"] == 1
+        assert owned_db.execute("update afterhours_forecast set status = 'void'").rowcount == 0
+        assert owned_db.execute("delete from afterhours_forecast").rowcount == 0
+        assert owned_db.execute("delete from afterhours_forecast_days").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(AFTERHOURS_DAY.replace("'2026-12-07'", "'2026-12-04'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from afterhours_forecast_days").fetchall() == []
+        assert owned_db.execute("select * from afterhours_forecast").fetchall() == []
+    assert owned_db.execute("select status from afterhours_forecast").fetchone()["status"] == "settled"
+
+
+def test_an_afterhours_night_keeps_one_row_per_symbol_and_rank_and_goes_with_its_night(db):
+    db.execute(AFTERHOURS_DAY)
+    db.execute(AFTERHOURS_ROW, ("AAA", 1, 1))
+    db.execute(AFTERHOURS_ROW, ("BBB", 2, None))  # in the model's list only
+    db.execute(AFTERHOURS_ROW, ("CCC", None, 2))  # a mover only
+    for symbol, chance_rank, move_rank, error in [
+        ("AAA", 3, None, psycopg.errors.UniqueViolation),  # the same symbol twice in one night
+        ("DDD", 1, None, psycopg.errors.UniqueViolation),  # the same chance rank twice
+        ("DDD", None, 1, psycopg.errors.UniqueViolation),  # the same mover rank twice
+        ("DDD", 31, None, psycopg.errors.CheckViolation),
+        ("DDD", 0, None, psycopg.errors.CheckViolation),
+        ("DDD", None, 11, psycopg.errors.CheckViolation),
+        ("DDD", None, None, psycopg.errors.CheckViolation),  # in neither list
+    ]:
+        with pytest.raises(error):
+            db.execute(AFTERHOURS_ROW, (symbol, chance_rank, move_rank))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(AFTERHOURS_ROW.replace("0.31", "1.2"), ("DDD", 3, None))  # a chance is 0-1
+    with pytest.raises(psycopg.errors.CheckViolation):  # a price by 4:10 is above 0
+        db.execute(AFTERHOURS_ROW.replace("2.31", "0"), ("DDD", 3, None))
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):  # no forecast stored for that night
+        db.execute(AFTERHOURS_ROW.replace("'2026-12-07'", "'2026-12-04'"), ("AAA", 1, 1))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("update afterhours_forecast set status = 'late'")
+    with pytest.raises(psycopg.errors.UniqueViolation):  # one forecast a night
+        db.execute(AFTERHOURS_DAY)
+    for status in ("settled", "no_trade", "void", "no_price", "open"):
+        db.execute("update afterhours_forecast set status = %s where symbol = 'AAA'", (status,))
+    db.execute("delete from afterhours_forecast_days")
+    assert db.execute("select count(*) as n from afterhours_forecast").fetchone()["n"] == 0
+
+
 def test_runners_max_loss_defaults_to_50(owned_db):
     assert float(owned_db.execute("select runners_max_loss_cad as v from settings").fetchone()["v"]) == 50
 

@@ -142,7 +142,7 @@ test("the newest night shows its 10 highest chances, and before 4:00 AM on the r
   await expect(why).toContainText('After hours · +18.3% · 12 five-minute bars traded')
   await expect(why).toContainText('Close US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
   // no first trade until it is settled: a dash
-  await expect(rows(page).first().getByTestId('xf-first')).toHaveText('First trade–')
+  await expect(rows(page).first().getByTestId('xf-first')).toHaveText('First trade—')
   await expect(rows(page).first().getByTestId('xf-result')).toHaveText(/Not settled yet/)
   await expect(card(page).getByTestId('xf-foot')).toHaveText('18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.')
 

@@ -108,7 +108,7 @@ describe('ForecastCard', () => {
     expect(text(cellOf(first, 'xf-why'))).toBe('After hours · +18.3% · 12 five-minute bars tradedClose US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
     expect(text(cellOf(first, 'xf-chance'))).toBe('Chance22.5%')
     // no first trade until it is settled: a muted dash
-    expect(text(cellOf(first, 'xf-first'))).toBe('First trade–')
+    expect(text(cellOf(first, 'xf-first'))).toBe('First trade—')
     expect(text(cellOf(first, 'xf-result'))).toBe('From the first tradeNot settled yet')
   })
 
@@ -131,7 +131,7 @@ describe('ForecastCard', () => {
       'From the first tradeNot settled yet',
     ])
     // no first trade stored on any of them: a dash
-    expect(rowsOf(html).map((r) => text(cellOf(r, 'xf-first')))).toEqual(Array(6).fill('First trade–'))
+    expect(rowsOf(html).map((r) => text(cellOf(r, 'xf-first')))).toEqual(Array(6).fill('First trade—'))
     expect(cellOf(rowsOf(html)[0], 'xf-result')).toContain('num gain')
   })
 

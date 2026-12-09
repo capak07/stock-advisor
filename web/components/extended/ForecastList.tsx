@@ -47,7 +47,7 @@ interface Now {
  */
 function FirstTrade({ row }: { row: ForecastRow }) {
   const cell = firstTradeCell(row)
-  return cell === null ? <span className="num sub">–</span> : <StartPrice cell={cell} />
+  return cell === null ? <span className="num sub">—</span> : <StartPrice cell={cell} />
 }
 
 /**

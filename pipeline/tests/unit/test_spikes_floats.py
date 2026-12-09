@@ -12,6 +12,7 @@ from advisor.spikes.floats import (
     SAVED_DAYS,
     FloatPass,
     FloatReading,
+    YahooSummary,
     coverage,
     reading_of,
     resolve,
@@ -407,3 +408,73 @@ def test_resolve_counts_a_float_that_is_not_positive_as_no_float():
 def test_reading_of_counts_a_zero_float_as_none():
     row = {"float_shares": Decimal("0"), "shares_out": Decimal("2"), "read_on": date(2026, 12, 1)}
     assert reading_of(row).float_shares is None
+
+
+class _Answer:
+    def __init__(self, status_code: int, text: str) -> None:
+        self.status_code, self.text = status_code, text
+
+
+SUMMARY = (
+    '{"quoteSummary": {"result": [{"defaultKeyStatistics": {"floatShares": 1500000, "sharesOutstanding": 2000000,'
+    ' "shortPercentOfFloat": 0.12, "impliedSharesOutstanding": {}},'
+    ' "summaryDetail": {"marketCap": {"raw": 30000000, "fmt": "30M"}}}], "error": null}}'
+)
+
+
+def _own_yahoo(summary: _Answer, crumb: _Answer | None = None, asked: list | None = None):
+    """A `get` for YahooSummary: the cookie page (a 404, as fc.yahoo.com answers), the crumb, then `summary`."""
+    answers = {
+        floats.COOKIE_URL: _Answer(404, "no page"),
+        floats.CRUMB_URL: crumb or _Answer(200, "c.egF7qV8fo"),
+        floats.QUOTE_SUMMARY_URL: summary,
+    }
+
+    def get(url, params):
+        if asked is not None:
+            asked.append((url, dict(params)))
+        return next(answer for prefix, answer in answers.items() if url.startswith(prefix))
+
+    return get
+
+
+def test_an_own_session_fetches_a_cookie_then_a_crumb_and_reads_quote_summary_with_it():
+    asked = []
+    reader = YahooSummary.open(get=_own_yahoo(_Answer(200, SUMMARY), asked=asked))
+    assert reader.info("BRK.B") == {"floatShares": 1500000, "sharesOutstanding": 2000000, "shortPercentOfFloat": 0.12,
+                                    "impliedSharesOutstanding": None, "marketCap": 30000000}
+    assert [url for url, _ in asked] == [floats.COOKIE_URL, floats.CRUMB_URL, f"{floats.QUOTE_SUMMARY_URL}/BRK-B"]
+    assert asked[2][1] == {"modules": "defaultKeyStatistics,summaryDetail", "formatted": "false", "symbol": "BRK-B",
+                           "crumb": "c.egF7qV8fo"}
+
+
+def test_a_pass_through_an_own_session_reads_the_float_its_shares_its_cap_and_its_short_share():
+    reader = YahooSummary.open(get=_own_yahoo(_Answer(200, SUMMARY)))
+    found = yahoo_float_pass(info=reader.info, today=_today, sleep=_no_sleep)(["AAA"]).found
+    assert found == {"AAA": FloatReading(1500000.0, 2000000.0, 30000000.0, 0.12, TODAY)}
+
+
+@pytest.mark.parametrize(("status", "body", "said"), [
+    (429, "Too Many Requests\r\n", "HTTP 429 Too Many Requests"),
+    (200, "", "HTTP 200"),
+    (200, "<html><body>consent</body></html>", "HTTP 200 <html><body>consent</body></html>"),
+])
+def test_no_crumb_fails_the_open_and_names_yahoos_answer(status, body, said):
+    with pytest.raises(RuntimeError) as refused:
+        YahooSummary.open(get=_own_yahoo(_Answer(200, SUMMARY), crumb=_Answer(status, body)))
+    assert str(refused.value) == f"no crumb: {said}"
+
+
+def test_a_read_yahoo_refuses_raises_with_its_answer_and_the_probe_names_it():
+    body = '{"finance":\n {"error": "Invalid Crumb"}}' + " more" * 100
+    reader = YahooSummary.open(get=_own_yahoo(_Answer(401, body)))
+    with pytest.raises(RuntimeError) as refused:
+        reader.info("AAA")
+    assert str(refused.value).startswith('HTTP 401 {"finance": {"error": "Invalid Crumb"}} more')
+    assert len(str(refused.value)) == PROBE_CHARS
+    assert reader.probe("AAA").startswith('HTTP 401 {"finance": {"error": "Invalid Crumb"}} more')
+
+
+def test_a_summary_with_no_result_is_an_empty_answer():
+    reader = YahooSummary.open(get=_own_yahoo(_Answer(200, '{"quoteSummary": {"result": null, "error": null}}')))
+    assert reader.info("AAA") == {}

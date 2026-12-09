@@ -57,24 +57,57 @@ class _Conn:
         return contextlib.nullcontext()
 
 
-def test_the_defaults_are_the_yahoo_bars_and_a_600_second_float_pass_dated_in_new_york(monkeypatch):
-    fetched, passes, asked = [], [], []
+class _Reader:  # stands in for YahooSummary: an own session whose crumb comes
+    def info(self, symbol):
+        return {}
+
+    def probe(self, symbol):
+        return "HTTP 200"
+
+
+def _defaults(monkeypatch, open_reader):
+    """The job with its defaults faked: (its summary, each event in order, each pass's arguments, each list asked)."""
+    events, passes, asked = [], [], []
 
     class Bars:  # stands in for YFinanceBars
         def fetch(self, symbols, as_of):
-            fetched.append((list(symbols), as_of))
+            events.append(("bars", list(symbols), as_of))
             return _hot_bars("HOT")
+
+    class Summary:  # stands in for YahooSummary
+        @staticmethod
+        def open():
+            events.append("crumb")
+            return open_reader()
 
     def float_pass(**kwargs):  # stands in for yahoo_float_pass
         passes.append(kwargs)
         return lambda symbols: asked.append(list(symbols)) or FloatPass({}, len(symbols), None)
 
     monkeypatch.setattr(evening, "YFinanceBars", Bars)
+    monkeypatch.setattr(evening, "YahooSummary", Summary)
     monkeypatch.setattr(evening, "yahoo_float_pass", float_pass)
     monkeypatch.setattr(evening.repo, "daytrade_listings", lambda conn: [Listing("HOT", Market.US)])
     monkeypatch.setattr(evening.repo, "saved_floats", lambda conn, symbols: {})
     monkeypatch.setattr(evening.repo, "save_floats", lambda conn, rows: None)
-    got = evening_floats(_Conn(), EVENING)
-    assert fetched == [(["HOT"], EVENING)]
-    assert passes == [{"budget": EVENING_BUDGET}] and EVENING_BUDGET == 600.0  # no `today`: the New York date
+    return evening_floats(_Conn(), EVENING), events, passes, asked
+
+
+def test_the_defaults_fetch_an_own_crumb_before_the_yahoo_bars_and_read_with_it_for_600_seconds(monkeypatch):
+    reader = _Reader()
+    got, events, passes, asked = _defaults(monkeypatch, lambda: reader)
+    assert events == ["crumb", ("bars", ["HOT"], EVENING)]  # before the bar download, whose 404s churn yfinance's
+    assert passes == [{"info": reader.info, "probe": reader.probe, "budget": EVENING_BUDGET}]
+    assert EVENING_BUDGET == 600.0  # no `today`: the New York date
+    assert asked == [["HOT"]] and got["heat"] == 1 and "crumb_error" not in got
+
+
+def test_without_an_own_crumb_the_pass_reads_through_yfinance_and_the_summary_says_why(monkeypatch):
+    def refused():
+        raise RuntimeError("no crumb: HTTP 429 Too Many Requests")
+
+    got, events, passes, asked = _defaults(monkeypatch, refused)
+    assert events == ["crumb", ("bars", ["HOT"], EVENING)]
+    assert passes == [{"budget": EVENING_BUDGET}]
+    assert got["crumb_error"] == "RuntimeError: no crumb: HTTP 429 Too Many Requests"
     assert asked == [["HOT"]] and got["heat"] == 1

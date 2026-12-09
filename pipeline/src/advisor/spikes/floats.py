@@ -7,11 +7,13 @@ Yahoo is no longer asked once it refuses REFUSALS stocks in a row (an exception,
 raising), or once the pass has spent its time budget (per pass; FLOAT_BUDGET seconds unless the caller gives another).
 After a stop on refusals the real pass asks Yahoo's quoteSummary once more for the last refused stock and logs Yahoo's
 own answer (the HTTP status and the start of the body), which yfinance hides. A `floatShares` of 0 or less is no float.
+YahooSummary reads the same answer on a session of its own, its crumb fetched once (see the class).
 
 Sources: `yahoo`, `saved`, `none` (answered without a float) and `unknown`. Coverage is (yahoo + saved) over the
 stocks with heat; under PARTIAL_BELOW the day is `float_partial`. Display only: nothing here places an order.
 """
 
+import json
 import logging
 import math
 import time
@@ -30,6 +32,9 @@ PARTIAL_BELOW = 0.80
 REASON_CHARS = 200  # a logged refusal note (symbol and reason) is cut to this many characters
 PROBE_CHARS = 300  # Yahoo's own answer, logged after a stop on refusals, is cut to this many characters
 QUOTE_SUMMARY_URL = "https://query2.finance.yahoo.com/v10/finance/quoteSummary"  # the read behind yfinance's `.info`
+COOKIE_URL = "https://fc.yahoo.com"  # sets Yahoo's cookie (the page itself answers 404), as yfinance's does
+CRUMB_URL = "https://query1.finance.yahoo.com/v1/test/getcrumb"
+SUMMARY_MODULES = "defaultKeyStatistics,summaryDetail"  # floatShares, sharesOutstanding, shortPercentOfFloat; marketCap
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +49,7 @@ class FloatReading:
 
 
 FloatLookup = Callable[[Sequence[str]], dict[str, FloatReading]]
+Get = Callable[[str, Mapping[str, str]], Any]  # (url, params) -> an answer carrying `status_code` and `text`
 
 
 @dataclass(frozen=True)
@@ -109,8 +115,68 @@ def _yahoo_probe(symbol: str, get: Callable[[str, dict[str, str]], Any] | None =
             return YfData().get(url, params=params)
 
     params = {"modules": "defaultKeyStatistics", "formatted": "false", "symbol": yahoo}
-    response = get(f"{QUOTE_SUMMARY_URL}/{yahoo}", params)
+    return _said(get(f"{QUOTE_SUMMARY_URL}/{yahoo}", params))
+
+
+def _said(response: Any) -> str:
+    """An HTTP answer on one line: its status and its body, the whitespace collapsed."""
     return f"HTTP {response.status_code} {' '.join(str(response.text).split())}".strip()
+
+
+def _own_session() -> Get:
+    # imported lazily (tests inject a fake); the kind of session yfinance makes
+    from curl_cffi import requests as curl
+
+    session = curl.Session(impersonate="chrome")
+
+    def get(url: str, params: Mapping[str, str]) -> Any:
+        return session.get(url, params=dict(params), timeout=30, allow_redirects=True)
+
+    return get
+
+
+class YahooSummary:
+    """Yahoo's quoteSummary reads (the read behind yfinance's `.info`) on a session of their own, with one cookie and
+    crumb fetched by `open`. yfinance's one shared session drops its crumb after any HTTP error, so each unknown
+    symbol in a bar download makes it fetch new ones until Yahoo throttles the crumb (HTTP 429) and every `.info`
+    comes back nearly empty; a crumb fetched here before the bar download is never dropped."""
+
+    def __init__(self, get: Get, crumb: str) -> None:
+        self._get = get
+        self._crumb = crumb
+
+    @classmethod
+    def open(cls, get: Get | None = None) -> "YahooSummary":
+        """A reader holding its cookie and crumb; RuntimeError naming Yahoo's answer when no crumb comes."""
+        get = get if get is not None else _own_session()
+        get(COOKIE_URL, {})
+        response = get(CRUMB_URL, {})
+        crumb = str(response.text).strip()
+        if response.status_code != 200 or not crumb or "<" in crumb or any(c.isspace() for c in crumb):
+            raise RuntimeError(f"no crumb: {_said(response)}"[:PROBE_CHARS])
+        return cls(get, crumb)
+
+    def _read(self, symbol: str) -> Any:
+        yahoo = to_yahoo(symbol)
+        params = {"modules": SUMMARY_MODULES, "formatted": "false", "symbol": yahoo, "crumb": self._crumb}
+        return self._get(f"{QUOTE_SUMMARY_URL}/{yahoo}", params)
+
+    def info(self, symbol: str) -> dict[str, Any]:
+        """The modules' fields for `symbol` in one mapping, as `.info` has them ({"raw": n} as n, {} as None); {} when
+        Yahoo has no result. An HTTP error raises RuntimeError naming Yahoo's answer, cut to PROBE_CHARS."""
+        response = self._read(symbol)
+        if response.status_code != 200:
+            raise RuntimeError(_said(response)[:PROBE_CHARS])
+        results = (json.loads(response.text).get("quoteSummary") or {}).get("result") or []
+        info: dict[str, Any] = {}
+        for module in results[0].values() if results else []:
+            if isinstance(module, Mapping):
+                info.update({k: v.get("raw") if isinstance(v, Mapping) else v for k, v in module.items()})
+        return info
+
+    def probe(self, symbol: str) -> str:
+        """Yahoo's own answer to one read for `symbol`: the HTTP status and the body."""
+        return _said(self._read(symbol))
 
 
 def _yahoo_said(probe: Callable[[str], str], symbol: str) -> str:

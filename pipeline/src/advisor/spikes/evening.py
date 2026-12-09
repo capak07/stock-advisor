@@ -3,7 +3,10 @@
 J is the latest US session closed at least SETTLED_AFTER ago, so its daily bar is final. The job reads the active
 US stocks in `symbols` and their daily bars (the bars collector itself, outside any run, so no source-health rows;
 bars dated after J are cut), picks the stocks with heat on J as the morning's first pass does, and asks Yahoo for
-their floats with an EVENING_BUDGET-second budget. After an early stop it waits RETRY_WAIT seconds and asks once
+their floats with an EVENING_BUDGET-second budget, on a session of its own whose cookie and crumb are fetched before
+the bar download (yfinance's shared one fetches a new crumb after each unknown symbol there, until Yahoo throttles
+the crumb and every read fails); with no crumb of its own it reads through yfinance's `.info` and names why under
+`crumb_error`. After an early stop it waits RETRY_WAIT seconds and asks once
 more for the stocks with no answer, the ones never asked first (so a run of refusals cannot shut them out); never a
 third time. The answers are saved to `spike_floats` by the morning's rule (a fresh answer without a float never
 replaces a saved float), in one transaction after all reading, before any failing exit. It writes nothing else:
@@ -37,6 +40,7 @@ from advisor.spikes.floats import (
     REASON_CHARS,
     FloatPass,
     FloatReading,
+    YahooSummary,
     answered,
     reading_of,
     yahoo_float_pass,
@@ -83,6 +87,15 @@ def evening_floats(
         summary["failed"] = "no active US stocks in symbols"
         return summary
 
+    read = lookup
+    if read is None:  # the crumb before the bar download, whose unknown symbols churn yfinance's shared one
+        try:
+            reader = YahooSummary.open()
+            read = yahoo_float_pass(info=reader.info, probe=reader.probe, budget=EVENING_BUDGET)
+        except Exception as exc:  # noqa: BLE001 - no crumb of its own: the pass reads through `.info`, as before
+            summary["crumb_error"] = f"{type(exc).__name__}: {exc}"[:REASON_CHARS]
+            read = yahoo_float_pass(budget=EVENING_BUDGET)
+
     fetch = fetch_bars if fetch_bars is not None else YFinanceBars().fetch
     bars_error: str | None = None
     try:
@@ -101,7 +114,6 @@ def evening_floats(
         return summary
 
     hot = list(hot_stocks(series, universe, j_day))
-    read = lookup if lookup is not None else yahoo_float_pass(budget=EVENING_BUDGET)
     found: dict[str, FloatReading] = {}
     asked: set[str] = set()
     retried = False

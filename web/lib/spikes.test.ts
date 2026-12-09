@@ -324,6 +324,19 @@ describe('tallyOf', () => {
     day({ day: '2026-12-03', floatPartial: false }),
   ]
 
+  it('counts the names whose high reached +15% above the open, and the +15% plan: +15% when reached, else the close (owner 2026-12-09)', () => {
+    const rows = [
+      settled({ day: '2026-12-01', symbol: 'ZH1', highChange: 0.4, closeChange: -0.3 }), // reached: +15%, not its close
+      settled({ day: '2026-12-01', symbol: 'ZH2', highChange: 2.3 / 2 - 1, closeChange: 0.02 }), // 2.00 to 2.30: reached
+      settled({ day: '2026-12-01', symbol: 'ZH3', highChange: 0.149, closeChange: -0.2 }), // just short: its close
+      settled({ day: '2026-12-01', symbol: 'ZH4', highChange: null, closeChange: null }), // no result: out of the plan
+    ]
+    const t = tallyOf(rows, days, 'A')
+    expect(t.names).toBe(4)
+    expect(t.up15).toBe(2)
+    expect(t.plan15).toBeCloseTo((0.15 + 0.15 - 0.2) / 3)
+  })
+
   it('counts settled rows only: open, void and no_price are left out (Review Focus 3)', () => {
     const rows = [
       settled({ day: '2026-12-01', symbol: 'ZS1', closeChange: -0.1 }),
@@ -331,7 +344,7 @@ describe('tallyOf', () => {
       row({ day: '2026-12-01', symbol: 'ZVD', status: 'void', doubled: true, closeChange: 1.2 }),
       row({ day: '2026-12-01', symbol: 'ZNP', status: 'no_price' }),
     ]
-    expect(tallyOf(rows, days, 'A')).toEqual({ names: 1, mornings: 3, doubled: 0, up50: 0, medianClose: -0.1, closedUp: 0 })
+    expect(tallyOf(rows, days, 'A')).toEqual({ names: 1, mornings: 3, doubled: 0, up50: 0, medianClose: -0.1, closedUp: 0, up15: 0, plan15: -0.1 })
   })
 
   it("leaves a partial day's F rows out of F but keeps its A rows in either", () => {
@@ -342,8 +355,8 @@ describe('tallyOf', () => {
       settled({ day: '2026-12-02', symbol: 'ZB2', onA: true, onF: true, closeChange: -0.1 }),
       settled({ day: '2026-12-03', symbol: 'ZA3', onA: true, onF: false, closeChange: 0.1 }),
     ]
-    expect(tallyOf(rows, days, 'F')).toEqual({ names: 1, mornings: 2, doubled: 1, up50: 1, medianClose: 0.3, closedUp: 1 })
-    expect(tallyOf(rows, days, 'A')).toEqual({ names: 3, mornings: 3, doubled: 0, up50: 1, medianClose: 0, closedUp: 1 })
+    expect(tallyOf(rows, days, 'F')).toEqual({ names: 1, mornings: 2, doubled: 1, up50: 1, medianClose: 0.3, closedUp: 1, up15: 0, plan15: 0.3 })
+    expect(tallyOf(rows, days, 'A')).toEqual({ names: 3, mornings: 3, doubled: 0, up50: 1, medianClose: 0, closedUp: 1, up15: 0, plan15: 0 })
     const either = tallyOf(rows, days, 'either')
     expect(either.names).toBe(4)
     expect(either.mornings).toBe(3)
@@ -360,7 +373,7 @@ describe('tallyOf', () => {
   })
 
   it('reads nothing as no median and counts the mornings alone', () => {
-    expect(tallyOf([], days, 'either')).toEqual({ names: 0, mornings: 3, doubled: 0, up50: 0, medianClose: null, closedUp: 0 })
+    expect(tallyOf([], days, 'either')).toEqual({ names: 0, mornings: 3, doubled: 0, up50: 0, medianClose: null, closedUp: 0, up15: 0, plan15: null })
   })
 
   it('counts only settled days, and only rows of those days', () => {

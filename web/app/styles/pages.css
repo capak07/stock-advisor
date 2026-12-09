@@ -578,9 +578,9 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-table.sw-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk now result" "rk why why"; }
   .ch-table.sw-table td.sw-why { grid-area: why; min-width: 0; max-width: none; }
 }
-/* Phone: the record's six values sit in three rows beside the list's name. */
+/* Phone: the record's eight values sit in four rows beside the list's name. */
 @media (max-width: 767px) {
-  .ch-rec.sw-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 4; }
+  .ch-rec.sw-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 5; }
 }
 
 /* ---------- Pre & after hours: the Pre-market forecast card (owner 2026-12-08) ---------- */

@@ -1,6 +1,7 @@
 import { K, toneOf } from '@/components/ListCells'
-import { fmtPct } from '@/lib/format'
+import { fmtMoney, fmtPct } from '@/lib/format'
 import {
+  PLAN15_LINE,
   RESEARCH_LINE,
   missesLine,
   partialMornings,
@@ -21,12 +22,18 @@ const LISTS = [
 ] as const
 
 /** The data columns after the list's name. */
-const COLS = 6
+const COLS = 8
+
+/** A share of `names`, as "(66.7%)". */
+const shareOf = (n: number, names: number): string => `(${((n / names) * 100).toFixed(1)}%)`
+
+/** US$100 at the plan's mean result, signed: "+US$3.33". */
+const usd = (fraction: number): string => fmtMoney(fraction * 100, { prefix: 'US$', digits: 2, signed: true })
 
 /**
  * One list's row: its names and mornings, how many doubled from the open (and the share), rose 50% or more from it, the
- * median close from the open and how many closed above it; or that nothing is settled yet, or that its mornings had no
- * names.
+ * median close from the open, how many closed above it, how many reached +15% above it (and the share) and the +15%
+ * plan on US$100 (owner 2026-12-09); or that nothing is settled yet, or that its mornings had no names.
  */
 function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTally }) {
   const empty = t.mornings === 0 ? 'Nothing settled yet' : t.names === 0 ? `No names on ${plural(t.mornings, 'morning')}` : null
@@ -54,7 +61,7 @@ function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTall
       <td role="cell">
         <K>Doubled</K>
         <span className="num">{t.doubled}</span>{' '}
-        <span className="ch-of">{`(${((t.doubled / t.names) * 100).toFixed(1)}%)`}</span>
+        <span className="ch-of">{shareOf(t.doubled, t.names)}</span>
       </td>
       <td role="cell">
         <K>Up 50%+</K>
@@ -72,6 +79,18 @@ function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTall
         <K>Closed up</K>
         <span className="num">{t.closedUp}</span> <span className="ch-of">{`of ${t.names}`}</span>
       </td>
+      <td role="cell">
+        <K>Reached +15%</K>
+        <span className="num">{t.up15}</span> <span className="ch-of">{shareOf(t.up15, t.names)}</span>
+      </td>
+      <td role="cell">
+        <K>+15% plan per US$100</K>
+        {t.plan15 === null ? (
+          <span className="num sub">—</span>
+        ) : (
+          <span className={`num ${toneOf(t.plan15)}`.trimEnd()}>{usd(t.plan15)}</span>
+        )}
+      </td>
     </tr>
   )
 }
@@ -81,8 +100,9 @@ function Row({ label, testId, t }: { label: string; testId: string; t: SpikeTall
  * showed (lib/spikes topOfEachDay, ranked from all that morning's `rows`, of any status), from settled rows on settled
  * mornings only (void and no-price rows left out, lib/spikes tallyOf), every result from the listing day's open (owner
  * 2026-12-08): for each morning's top stock alone ("Top stock", tallied as either list; owner 2026-12-09), List A,
- * List F and either list, the names and mornings, how many doubled, rose 50% or more, the median close and how many
- * closed above the open. Under it, how many partial mornings List F leaves out; the listed
+ * List F and either list, the names and mornings, how many doubled, rose 50% or more, the median close, how many
+ * closed above the open, how many reached +15% above it and the +15% plan on US$100. Under it, the plan's line; how many
+ * partial mornings List F leaves out; the listed
  * stocks that rose 50% or more and how many were in the top 10; every cheap stock that doubled and how many of those
  * were listed and in the top 10 (the misses); and the research line. A watch list's record, not a strategy's: nothing
  * is ordered.
@@ -114,6 +134,8 @@ export function SpikeRecord({ rows, days }: { rows: SpikeRow[]; days: SpikeDay[]
             <th role="columnheader">Up 50%+</th>
             <th role="columnheader">Median close</th>
             <th role="columnheader">Closed up</th>
+            <th role="columnheader">Reached +15%</th>
+            <th role="columnheader">+15% plan per US$100</th>
           </tr>
         </thead>
         <tbody role="rowgroup">
@@ -129,6 +151,9 @@ export function SpikeRecord({ rows, days }: { rows: SpikeRow[]; days: SpikeDay[]
             {`List F leaves out ${plural(partial, 'partial morning')} (too few floats).`}
           </p>
         )}
+        <p className="sub ch-fine" data-testid="spike-plan15">
+          {PLAN15_LINE}
+        </p>
         <p className="sub ch-fine" data-testid="spike-up50">
           {up50Line(days, rows)}
         </p>

@@ -119,7 +119,18 @@ export interface SpikeTally {
   medianClose: number | null
   /** Names whose close on D was above D's open. */
   closedUp: number
+  /** Names whose high on D reached PLAN_TARGET (+15%) above D's open (owner 2026-12-09). */
+  up15: number
+  /** The +15% plan's mean result per name, a fraction: PLAN_TARGET when the high reached it, else D's close from D's
+   * open; names with no result left out; null with none to count. */
+  plan15: number | null
 }
+
+/** The +15% plan's sell target above the open (owner 2026-12-09). */
+export const PLAN_TARGET = 0.15
+
+export const PLAN15_LINE =
+  '+15% plan: US$100 bought at each name’s open and sold at +15% above it, or at the close when the high never got there; the average per name, before costs (the spread at the open on these cheap stocks can be 2% or more). A paper plan: nothing is ordered.'
 
 export const SPIKES_LINE =
   'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Results count the regular session only, from the open; moves before the open belong on Pre & after hours. A watch list, not picks: nothing is ordered.'
@@ -333,6 +344,11 @@ export function tallyOf(rows: SpikeRow[], days: SpikeDay[], list: 'A' | 'F' | 'e
   const inList = (r: SpikeRow): boolean => (list === 'A' ? r.onA : list === 'F' ? fCounts(r) : r.onA || fCounts(r))
   const names = rows.filter((r) => r.status === 'settled' && partial.has(r.day) && inList(r))
   const closes = names.map((r) => r.closeChange).filter((c): c is number => c !== null)
+  // a high of exactly +15% counts: 2.30 / 2.00 - 1 is 0.1499... in floating point
+  const reached = (r: SpikeRow): boolean => r.highChange !== null && r.highChange >= PLAN_TARGET - 1e-9
+  const plan = names
+    .map((r) => (reached(r) ? PLAN_TARGET : r.closeChange))
+    .filter((p): p is number => p !== null)
   return {
     names: names.length,
     mornings: list === 'F' ? counted.filter((d) => !d.floatPartial).length : counted.length,
@@ -340,6 +356,8 @@ export function tallyOf(rows: SpikeRow[], days: SpikeDay[], list: 'A' | 'F' | 'e
     up50: names.filter((r) => r.up50 === true).length,
     medianClose: median(closes),
     closedUp: closes.filter((c) => c > 0).length,
+    up15: names.filter(reached).length,
+    plan15: plan.length ? plan.reduce((a, b) => a + b, 0) / plan.length : null,
   }
 }
 

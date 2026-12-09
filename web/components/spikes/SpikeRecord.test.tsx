@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { SpikeRecord } from './SpikeRecord'
-import { RESEARCH_LINE, type SpikeDay, type SpikeDoubler, type SpikeRow } from '@/lib/spikes'
+import { PLAN15_LINE, RESEARCH_LINE, type SpikeDay, type SpikeDoubler, type SpikeRow } from '@/lib/spikes'
 
 const day = (d: string, over: Partial<SpikeDay> = {}): SpikeDay => ({
   day: d,
@@ -97,9 +97,9 @@ const cells = (html: string, id: string): string[] => {
 describe('SpikeRecord', () => {
   const html = renderToStaticMarkup(<SpikeRecord rows={rows} days={days} />)
 
-  it('is a table: names, mornings, doubled, up 50%+, median close and closed up, with explicit roles', () => {
+  it('is a table: names, mornings, doubled, up 50%+, median close, closed up, reached +15% and the +15% plan, with explicit roles', () => {
     const heads = [...html.matchAll(/<th role="columnheader"[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''))
-    expect(heads).toEqual(['List', 'Names', 'Mornings', 'Doubled', 'Up 50%+', 'Median close', 'Closed up'])
+    expect(heads).toEqual(['List', 'Names', 'Mornings', 'Doubled', 'Up 50%+', 'Median close', 'Closed up', 'Reached +15%', '+15% plan per US$100'])
     expect(html).toMatch(/<table role="table" class="ch-rec sw-rec" aria-labelledby="spike-record-h"/)
     expect([...html.matchAll(/role="rowheader"/g)]).toHaveLength(4)
   })
@@ -108,25 +108,31 @@ describe('SpikeRecord', () => {
     const order = [...html.matchAll(/<tr role="row" data-testid="(spike-record-[a-z]+)"/g)].map((m) => m[1])
     expect(order).toEqual(['spike-record-top', 'spike-record-a', 'spike-record-f', 'spike-record-either'])
     // Dec 2's #1 is ZS4 (on both lists first), closed -20%; Dec 1's is ZS2, doubled and closed +50%
-    expect(cells(html, 'spike-record-top')).toEqual(['Top stock', '2', '2', '1 (50.0%)', '1', '+15.0%', '1 of 2'])
+    expect(cells(html, 'spike-record-top')).toEqual(['Top stock', '2', '2', '1 (50.0%)', '1', '+15.0%', '1 of 2', '1 (50.0%)', '−US$2.50'])
   })
 
   it('tallies List A over every settled morning', () => {
-    expect(cells(html, 'spike-record-a')).toEqual(['List A', '3', '2', '2 (66.7%)', '2', '+50.0%', '2 of 3'])
+    expect(cells(html, 'spike-record-a')).toEqual(['List A', '3', '2', '2 (66.7%)', '2', '+50.0%', '2 of 3', '2 (66.7%)', '+US$3.33'])
   })
 
   it('tallies List F without the partial morning', () => {
-    expect(cells(html, 'spike-record-f')).toEqual(['List F', '2', '1', '0 (0.0%)', '1', '−5.0%', '1 of 2'])
+    expect(cells(html, 'spike-record-f')).toEqual(['List F', '2', '1', '0 (0.0%)', '1', '−5.0%', '1 of 2', '0 (0.0%)', '−US$5.00'])
     expect(line(html, 'spike-partial')).toBe('List F leaves out 1 partial morning (too few floats).')
   })
 
   it('tallies either list, a stock on both counting through List A on a partial morning', () => {
-    expect(cells(html, 'spike-record-either')).toEqual(['Either list', '4', '2', '2 (50.0%)', '3', '+30.0%', '3 of 4'])
+    expect(cells(html, 'spike-record-either')).toEqual(['Either list', '4', '2', '2 (50.0%)', '3', '+30.0%', '3 of 4', '2 (50.0%)', '+US$5.00'])
   })
 
   it('colours the median close by its sign', () => {
     expect(html).toMatch(/data-testid="spike-record-a".*?<span class="num gain">\+50\.0%</)
     expect(html).toMatch(/data-testid="spike-record-f".*?<span class="num loss">−5\.0%</)
+  })
+
+  it('colours the +15% plan by its sign and says how it is counted', () => {
+    expect(html).toMatch(/data-testid="spike-record-a".*?<span class="num gain">\+US\$3\.33</)
+    expect(html).toMatch(/data-testid="spike-record-top".*?<span class="num loss">−US\$2\.50</)
+    expect(line(html, 'spike-plan15')).toBe(PLAN15_LINE)
   })
 
   it('labels the record as the top 10 each morning', () => {
@@ -146,7 +152,7 @@ describe('SpikeRecord', () => {
     expect(cells(empty, 'spike-record-top')).toEqual(['Top stock', 'Nothing settled yet'])
     expect(cells(empty, 'spike-record-a')).toEqual(['List A', 'Nothing settled yet'])
     expect(cells(empty, 'spike-record-either')).toEqual(['Either list', 'Nothing settled yet'])
-    expect(empty).toMatch(/<td role="cell" colSpan="6"|<td role="cell" colspan="6"/)
+    expect(empty).toMatch(/<td role="cell" colSpan="8"|<td role="cell" colspan="8"/)
     expect(empty).not.toContain('data-testid="spike-partial"')
     expect(line(empty, 'spike-up50')).toBe("Listed stocks that rose 50% or more from the open: 0; in that morning's top 10: 0.")
     expect(line(empty, 'spike-misses')).toBe(
@@ -167,8 +173,8 @@ describe('SpikeRecord', () => {
       settled('2026-12-02', 'ZLATE', 'A', 0.6, true),
     ]
     const html = renderToStaticMarkup(<SpikeRecord rows={many} days={[day('2026-12-02', { doubled: [doubler('ZLATE', 'A')] })]} />)
-    expect(cells(html, 'spike-record-a')).toEqual(['List A', '10', '1', '0 (0.0%)', '0', '+10.0%', '10 of 10'])
-    expect(cells(html, 'spike-record-top')).toEqual(['Top stock', '1', '1', '0 (0.0%)', '0', '+10.0%', '1 of 1'])
+    expect(cells(html, 'spike-record-a')).toEqual(['List A', '10', '1', '0 (0.0%)', '0', '+10.0%', '10 of 10', '0 (0.0%)', '+US$10.00'])
+    expect(cells(html, 'spike-record-top')).toEqual(['Top stock', '1', '1', '0 (0.0%)', '0', '+10.0%', '1 of 1', '0 (0.0%)', '+US$10.00'])
     expect(line(html, 'spike-up50')).toBe("Listed stocks that rose 50% or more from the open: 1; in that morning's top 10: 0.")
     expect(line(html, 'spike-misses')).toBe(
       "Across all cheap stocks, 1 doubled from the open on 1 morning; on a list the night before: 1; in that morning's top 10: 0.",

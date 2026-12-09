@@ -72,10 +72,13 @@ Then "yes write the design" once the 4:10 model passed its confirmation test.
   missing values filled with the training medians, standardized, logistic regression C=1. Trained on all 58 days.
   Before shipping, the out-of-fold check is re-run without `earn` and must still pass the confirmation bar (beats both
   plain lists in both folds, Brier skill > 0, above random's 95th percentile), else stop and report. The chance shown
-  is calibrated by isotonic regression on the pooled out-of-fold predictions (as the Pre-market forecast). Constants
-  (feature order, medians, means, s.d.s, weights, intercept, calibration, training window, version) live in the repo
-  as one small module; the training script stays local in `.cache/diag`. Parity checks before shipping: the module
-  reproduces the training script's chances, and the live feature code reproduces the study's features for cached days.
+  is calibrated by isotonic regression on the pooled out-of-fold predictions (as the Pre-market forecast). The
+  calibration's top steps are merged until the top step holds at least 20 out-of-fold stock-days, so no shown chance
+  rests on one sample; here the top step is 55.0% on 20 stock-days with 11 spikes (controller ruling, 2026-12-09).
+  Constants (feature order, medians, means, s.d.s, weights, intercept, calibration, training window, version) live
+  in the repo as one small module; the training script stays local in `.cache/diag`. Parity checks before shipping:
+  the module reproduces the training script's chances, and the live feature code reproduces the study's features for
+  cached days.
 - **Training data** (cannot be fetched again: Yahoo keeps about 60 days of 5-minute bars and the 58 days start
   2026-09-15): the study's cache was copied on 2026-12-09 to a folder outside the repo (the plan's `DATA`; the
   dispatch prompt gives it; 450 MB, outside any synced folder and the temporary folders; the canonical copy), with

@@ -3,6 +3,7 @@ import {
   EMPTY_LINE,
   FORECAST_LINE,
   NOTES,
+  RECORD_LINE,
   RESULT_LABEL,
   afterHoursLine,
   chanceText,
@@ -14,7 +15,9 @@ import {
   inRecord,
   isMissingForecast,
   nightTally,
+  resultLine,
   resultOf,
+  resultSub,
   scoredLabel,
   shareOf,
   shownRows,
@@ -58,10 +61,27 @@ const row = (over: Partial<ForecastRow> = {}): ForecastRow => ({
   rPrice: null,
   rAt: null,
   endChange: null,
+  highChange: null,
   spiked: null,
   status: 'open',
   ...over,
 })
+
+/** A real settled row's numbers (the night of Tue 2026-12-08, a made-up symbol): closed at US$0.399, first pre-market
+ * trade US$0.5421 in the bar ending 4:05 AM New York time, +0.2% at 9:25, high +20.6% over that trade. */
+const realSpike = (over: Partial<ForecastRow> = {}): ForecastRow =>
+  row({
+    day: '2026-12-08',
+    symbol: 'ZAU',
+    tClose: 0.399,
+    rPrice: 0.5421,
+    rAt: '2026-12-09T09:05:00Z',
+    endChange: 0.00184467810367095,
+    highChange: 0.206235011990408,
+    spiked: true,
+    status: 'settled',
+    ...over,
+  })
 
 describe('the title and label', () => {
   it("names the night and the morning it is for, from New York dates", () => {
@@ -86,13 +106,20 @@ describe('the title and label', () => {
     )
     expect(EMPTY_LINE).toBe('The first forecast is built after 8 PM New York time on a trading day.')
     expect(waitLine('2026-12-08')).toBe('Price now starts at 4:00 AM New York time on Tuesday.')
+    expect(RECORD_LINE).toContain(
+      'Median at 9:25: the last pre-market price against the first pre-market trade, over the names that traded before the open. Median high: the highest pre-market close against the first pre-market trade, over the same names.',
+    )
   })
 
   it("has the design's notes and the calibration note, and never promises", () => {
-    expect(NOTES).toHaveLength(7)
+    expect(NOTES).toHaveLength(8)
     expect(NOTES[0]).toContain('58 nights (Sep 15 to Dec 4, 2026)')
     expect(NOTES).toContain(
       'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
+    )
+    // the high: the settle's highest close counts R's own bar (pipeline forecast_rule.morning_result), so "from" it on
+    expect(NOTES).toContain(
+      'The high is the highest five-minute close in the pre-market from the first trade on, shown from that trade and from the last regular close, as a broker shows it.',
     )
     for (const line of [...NOTES, FORECAST_LINE]) expect(line).not.toMatch(/\b(buy|sell)\b/i)
   })
@@ -136,6 +163,33 @@ describe('the cells', () => {
     expect(resultOf(row({ status: 'settled', spiked: true, endChange: 0.041 }))).toEqual({ kind: 'spiked', end: 0.041 })
     expect(endLine(0.041)).toBe('9:25 +4.1%')
     expect(endLine(-0.006)).toBe('9:25 −0.6%')
+  })
+
+  it("shows a settled stock's high over R, then where it runs from, the 9:25 change and the high over T's close", () => {
+    // the high over T's close as a broker shows it: 0.5421 x 1.2062 = 0.6539, over the 0.399 close
+    expect(resultLine(realSpike())).toBe('Spiked · high +20.6%')
+    expect(resultSub(realSpike())).toBe("from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close")
+    // no spike reads the same way: 2.60 x 1.008 over the 2.23 close
+    const flat = row({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006, highChange: 0.008 })
+    expect(resultLine(flat)).toBe('No spike · high +0.8%')
+    expect(resultSub(flat)).toBe("from US$2.60 at 4:05 AM · 9:25 −0.6% · high +17.5% from Dec 7's close")
+  })
+
+  it('leaves out each part of a result it has no value for, and adds nothing to the other results', () => {
+    // no high: the label alone, and no high over the close
+    expect(resultLine(realSpike({ highChange: null }))).toBe('Spiked')
+    expect(resultSub(realSpike({ highChange: null }))).toBe('from US$0.5421 at 4:05 AM · 9:25 +0.2%')
+    // no end, and no time for R
+    expect(resultSub(realSpike({ endChange: null }))).toBe("from US$0.5421 at 4:05 AM · high +63.9% from Dec 8's close")
+    expect(resultSub(realSpike({ rAt: null }))).toBe("from US$0.5421 · 9:25 +0.2% · high +63.9% from Dec 8's close")
+    // no R: nothing runs from it, and no high over the close
+    expect(resultSub(realSpike({ rPrice: null, rAt: null }))).toBe('9:25 +0.2%')
+    expect(resultSub(realSpike({ rPrice: null, rAt: null, endChange: null }))).toBeNull()
+    for (const status of ['no_trade', 'void', 'no_price', 'open'] as const) {
+      const other = realSpike({ status, spiked: status === 'no_trade' ? false : null })
+      expect(resultLine(other)).toBe(RESULT_LABEL[status])
+      expect(resultSub(other)).toBeNull()
+    }
   })
 
   it('says how many were dropped before scoring and how many Yahoo answered', () => {
@@ -213,18 +267,45 @@ describe('the record', () => {
 
   it("tallies the model's top 10 over settled nights: void and no price out, no pre-market trade a non-spike", () => {
     // names A1, A2, A3, B1; spiked A1, B1; median 9:25 over A1, A2, B1 (A3 had no trade)
-    expect(tallyOf(rows, nights, 'model')).toEqual({ nights: 2, names: 4, spiked: 2, median: 0.05, traded: 3 })
+    expect(tallyOf(rows, nights, 'model')).toEqual({ nights: 2, names: 4, spiked: 2, median: 0.05, traded: 3, medianHigh: null })
   })
 
   it('tallies the movers by move rank, whatever their chance', () => {
-    expect(tallyOf(rows, nights, 'movers')).toEqual({ nights: 2, names: 3, spiked: 2, median: 0.3, traded: 3 })
+    expect(tallyOf(rows, nights, 'movers')).toEqual({ nights: 2, names: 3, spiked: 2, median: 0.3, traded: 3, medianHigh: null })
   })
 
   it('takes the middle two for an even count, and is empty before the first settled night', () => {
     const even = tallyOf(rows.slice(0, 2), [settledA], 'model')
     expect(even.median).toBeCloseTo(-0.025, 12)
-    expect(tallyOf(rows, [open], 'model')).toEqual({ nights: 0, names: 0, spiked: 0, median: null, traded: 0 })
-    expect(shareOf({ nights: 2, names: 4, spiked: 2, median: null, traded: 0 })).toBe('(50.0%)')
+    expect(tallyOf(rows, [open], 'model')).toEqual({ nights: 0, names: 0, spiked: 0, median: null, traded: 0, medianHigh: null })
+    expect(shareOf({ nights: 2, names: 4, spiked: 2, median: null, traded: 0, medianHigh: null })).toBe('(50.0%)')
+  })
+
+  it('takes the median high over R from the settled names with a high, beside the median at 9:25', () => {
+    const b = { day: '2026-12-03' }
+    const highs = [
+      row({ ...a, symbol: 'H1', chanceRank: 1, moveRank: 1, status: 'settled', spiked: true, endChange: 0.05, highChange: 0.3 }),
+      row({ ...a, symbol: 'H2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1, highChange: 0.02 }),
+      // settled with no high stored: in the median at 9:25, not in the median high
+      row({ ...a, symbol: 'H3', chanceRank: 3, status: 'settled', spiked: false, endChange: 0, highChange: null }),
+      row({ ...a, symbol: 'H4', chanceRank: 4, status: 'no_trade', spiked: false }),
+      row({ ...a, symbol: 'H5', chanceRank: 5, status: 'void', highChange: 0.9 }),
+      row({ ...b, symbol: 'H6', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.2, highChange: 0.25 }),
+      // an open night's high is not counted
+      row({ symbol: 'H7', chanceRank: 1, moveRank: 1, highChange: 2 }),
+    ]
+    // median 9:25 over H1, H2, H3, H6; median high over H1, H2, H6
+    expect(tallyOf(highs, nights, 'model')).toEqual({
+      nights: 2,
+      names: 5,
+      spiked: 2,
+      median: 0.025,
+      traded: 4,
+      medianHigh: 0.25,
+    })
+    // an even count takes the middle two: H1 and H6
+    expect(tallyOf(highs, nights, 'movers').medianHigh).toBeCloseTo(0.275, 12)
+    expect(nightTally(highs.filter((r) => r.day === '2026-12-04'), 'model').medianHigh).toBeCloseTo(0.16, 12)
   })
 
   it('counts a night once none of its top 10 and movers is open: its ranks 11 to 30 do not hold it back', () => {
@@ -237,8 +318,10 @@ describe('the record', () => {
       row({ ...w, symbol: 'W3', chanceRank: null, moveRank: 1, status: 'no_trade', spiked: false }),
     ]
     const every = [...nights, waiting]
-    expect(tallyOf([...rows, ...more], every, 'model')).toEqual({ nights: 3, names: 5, spiked: 3, median: 0.1, traded: 4 })
-    expect(tallyOf([...rows, ...more], every, 'movers')).toEqual({ nights: 3, names: 4, spiked: 2, median: 0.3, traded: 3 })
+    // none of these rows has a high stored
+    const noHigh = { medianHigh: null }
+    expect(tallyOf([...rows, ...more], every, 'model')).toEqual({ nights: 3, names: 5, spiked: 3, median: 0.1, traded: 4, ...noHigh })
+    expect(tallyOf([...rows, ...more], every, 'movers')).toEqual({ nights: 3, names: 4, spiked: 2, median: 0.3, traded: 3, ...noHigh })
     expect(inRecord(waiting, more)).toBe(true)
     // one of its movers still open: out of the record, as a night with nothing stored until it is marked settled
     const moverOpen = [...more.slice(0, 2), row({ ...w, symbol: 'W3', chanceRank: null, moveRank: 1 })]

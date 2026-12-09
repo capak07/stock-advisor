@@ -64,6 +64,7 @@ const ROW = {
   dollar_volume: '55400000',
   dollar_multiple: '4.2',
   end_change: null,
+  high_change: null,
   spiked: null,
   status: 'open',
 }
@@ -94,7 +95,16 @@ describe('loadAfterhours', () => {
 
   it("reads each night's top 10 and movers, never the raw chance or a missed night, and groups them by night", async () => {
     const earlier = { ...NIGHT, day: '2026-12-08', cutoff: '2026-12-08T21:10:00+00:00', settled_at: '2026-12-09T01:35:00+00:00' }
-    const other = { ...ROW, day: '2026-12-08', symbol: 'ZA9', ah_move: '0.031', status: 'settled', spiked: true, end_change: '0.041' }
+    const other = {
+      ...ROW,
+      day: '2026-12-08',
+      symbol: 'ZA9',
+      ah_move: '0.031',
+      status: 'settled',
+      spiked: true,
+      end_change: '0.041',
+      high_change: '0.25',
+    }
     const { client, calls, queries } = fakeClient({
       afterhours_forecast_days: [
         { data: [NIGHT, earlier], error: null },
@@ -133,10 +143,11 @@ describe('loadAfterhours', () => {
       dollarVolume: 55_400_000,
       dollarMultiple: 4.2,
       endChange: null,
+      highChange: null,
       spiked: null,
       status: 'open',
     })
-    expect(forecast?.nights[1].rows[0]).toMatchObject({ ahMove: 0.031, endChange: 0.041, spiked: true, status: 'settled' })
+    expect(forecast?.nights[1].rows[0]).toMatchObject({ ahMove: 0.031, endChange: 0.041, highChange: 0.25, status: 'settled' })
     expect(forecast?.history).toHaveLength(2)
     expect(forecast?.allNights.map((n) => [n.day, n.settledAt])).toEqual([
       ['2026-12-09', null],
@@ -151,6 +162,7 @@ describe('loadAfterhours', () => {
     }
     const select = calls.find((c) => c.table === 'afterhours_forecast' && c.method === 'select')
     expect(String(select?.args[0])).not.toContain('raw_chance')
+    expect(String(select?.args[0])).toContain('end_change, high_change')
     expect(calls.find((c) => c.table === 'afterhours_forecast' && c.method === 'or')?.args[0]).toBe('chance_rank.lte.10,move_rank.not.is.null')
   })
 })

@@ -1046,6 +1046,7 @@ export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?:
     rPrice: null,
     rAt: null,
     endChange: null,
+    highChange: null,
     spiked: null,
     status: 'open',
     ...over,
@@ -1067,6 +1068,7 @@ export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?:
     r_price: r.rPrice,
     r_at: r.rAt,
     end_change: r.endChange,
+    high_change: r.highChange,
     spiked: r.spiked,
     status: r.status,
   })}`
@@ -1124,6 +1126,7 @@ export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = 
     dollarVolume: 55_400_000,
     dollarMultiple: 4.2,
     endChange: null,
+    highChange: null,
     spiked: null,
     status: 'open',
     ...over,
@@ -1144,6 +1147,7 @@ export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = 
     dollar_volume: r.dollarVolume,
     dollar_multiple: r.dollarMultiple,
     end_change: r.endChange,
+    high_change: r.highChange,
     spiked: r.spiked,
     status: r.status,
   })}`

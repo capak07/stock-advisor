@@ -591,9 +591,13 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .xf-part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .xf-part > .section-head { margin-bottom: 6px; }
 .xf-rec .ch-rec-grp { width: 30%; }
-/* Phone: the record's four values in two rows beside a wider name ("Biggest after-hours movers"). */
+/* A settled result's two lines (the high, then where it runs from, the end and the high over the close) wrap between
+   words, so a narrow Result column never scrolls sideways. */
+.ch-table td .num.xf-res { white-space: normal; }
+/* Phone: the record's five values in three rows beside a wider name ("Biggest after-hours movers"). */
 @media (max-width: 767px) {
   .ch-rec.xf-rec tbody tr { grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); }
+  .ch-rec.xf-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 4; }
 }
 
 /* ---------- today_1.html ---------- */

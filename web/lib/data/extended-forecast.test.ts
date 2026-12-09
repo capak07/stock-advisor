@@ -62,6 +62,7 @@ const ROW = {
   r_price: null,
   r_at: null,
   end_change: null,
+  high_change: null,
   spiked: null,
   status: 'open',
 }
@@ -88,7 +89,7 @@ describe('loadForecast', () => {
   })
 
   it("reads each night's top 10 and movers, never the raw chance, and groups them by night", async () => {
-    const other = { ...ROW, day: '2026-12-04', symbol: 'ZF9' }
+    const other = { ...ROW, day: '2026-12-04', symbol: 'ZF9', status: 'settled', end_change: '0.0018', high_change: '0.2062' }
     const { client, calls } = fakeClient({
       extended_forecast_days: [
         { data: [NIGHT, { ...NIGHT, day: '2026-12-04', result_day: '2026-12-07', settled_at: '2026-12-08T00:35:00+00:00' }], error: null },
@@ -102,6 +103,8 @@ describe('loadForecast', () => {
       ['2026-12-04', ['ZF9']],
     ])
     expect(forecast?.nights[0].rows[0]).toMatchObject({ chance: 0.225, tClose: 2.23, dollarVolume: 55_400_000, dollarMultiple: null, ahBars: 12 })
+    expect(forecast?.nights[0].rows[0].highChange).toBeNull()
+    expect(forecast?.nights[1].rows[0]).toMatchObject({ endChange: 0.0018, highChange: 0.2062, status: 'settled' })
     expect(forecast?.history).toHaveLength(2)
     // every night, marked settled or not: the record counts a night once its top 10 and movers are settled
     expect(forecast?.allNights.map((n) => [n.day, n.settledAt])).toEqual([
@@ -111,6 +114,7 @@ describe('loadForecast', () => {
     expect(calls.some((c) => c.table === 'extended_forecast_days' && String(c.args[0]) === 'settled_at')).toBe(false)
     const select = calls.find((c) => c.table === 'extended_forecast' && c.method === 'select')
     expect(String(select?.args[0])).not.toContain('raw_chance')
+    expect(String(select?.args[0])).toContain('end_change, high_change')
     expect(calls.find((c) => c.table === 'extended_forecast' && c.method === 'or')?.args[0]).toBe('chance_rank.lte.10,move_rank.not.is.null')
   })
 })

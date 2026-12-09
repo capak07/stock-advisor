@@ -11,7 +11,16 @@
 
 import { etClock, nyTime } from './daytrade'
 import { shortDay } from './dates'
-import { TOP, footLine, inRecord, type ForecastStatus } from './extended-forecast'
+import {
+  TOP,
+  footLine,
+  inRecord,
+  piecesLine,
+  resultHead,
+  resultPieces,
+  type ForecastStatus,
+  type ResultPiece,
+} from './extended-forecast'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import type { NowQuote } from './spikes-now'
 
@@ -33,8 +42,8 @@ export interface AhNight {
 
 /**
  * One stored stock of a night (`afterhours_forecast`): in the 30 highest chances (`chanceRank`), the 10 biggest movers
- * at 3:30 PM (`moveRank`) or both. Fractions: dayChange, ahMove and endChange (0.32 is +32%); chance 0-1, the
- * calibrated one (the model's raw chance is never read).
+ * at 3:30 PM (`moveRank`) or both. Fractions: dayChange, ahMove, endChange and highChange (0.32 is +32%); chance 0-1,
+ * the calibrated one (the model's raw chance is never read).
  */
 export interface AhRow {
   day: string
@@ -56,6 +65,8 @@ export interface AhRow {
   dollarMultiple: number | null
   /** The last after-hours close through the 7:55 PM bar over P0. */
   endChange: number | null
+  /** The highest close from the 4:10 PM bar through the 7:55 PM bar over P0 (P0 is not one of them). */
+  highChange: number | null
   spiked: boolean | null
   status: ForecastStatus
 }
@@ -83,7 +94,7 @@ export const AH_EMPTY_LINE = 'The first forecast is built at 4:10 PM New York ti
 export const AH_OVER_LINE = 'After hours over.'
 
 export const AH_RECORD_LINE =
-  'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on.'
+  'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names.'
 
 /** The card's limits, one line each (the study's numbers; spec and Task 1). */
 export const AH_NOTES: readonly string[] = [
@@ -91,6 +102,7 @@ export const AH_NOTES: readonly string[] = [
   'The lead over the 3:30 movers is modest: 64 spikes against 54 in one half and 40 against 32 in the other, of 290 names each.',
   'By place, picks 1 to 3 spiked 31 in 100 times and picks 4 to 10 12 in 100.',
   'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 20% above the 4:10 PM price; over all top-10 stocks, 4.8%. That is the best price seen, not one anyone could be sure to get.',
+  'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price and from the 4:00 PM close, as a broker shows it.',
   'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
   "The move in the first ten minutes after the close adds little: the day's trading does most of the work.",
   "The chance is the model's, adjusted on the test days.",
@@ -147,6 +159,22 @@ export const AH_RESULT_LABEL: Record<AhResult['kind'], string> = {
 
 /** "7:55 +4.1%": the last after-hours price against the 4:10 PM price. */
 export const ahEndLine = (end: number): string => `7:55 ${fmtPct(end * 100)}`
+
+/** A row's Result line 1: "Spiked · high +25.0%" (the high over P0) once settled, else the label alone. */
+export const ahResultLine = (row: AhRow): string =>
+  resultHead(AH_RESULT_LABEL[ahResultOf(row).kind], row.status === 'settled' ? row.highChange : null)
+
+/** A row's Result line 2 in parts, from P0 (none before it is settled): lib/extended-forecast resultPieces. */
+export const ahResultParts = (row: AhRow): ResultPiece[] =>
+  row.status !== 'settled'
+    ? []
+    : resultPieces(
+        { start: row.p0, startAt: row.p0At, end: row.endChange, high: row.highChange, tClose: row.tClose, day: row.day },
+        ahEndLine,
+      )
+
+/** A row's Result line 2: "from US$1.23 at 4:10 PM · 7:55 +4.1% · high +39.8% from Dec 9's close"; null with no part. */
+export const ahResultSub = (row: AhRow): string | null => piecesLine(ahResultParts(row))
 
 // ---------- Price now ----------
 

@@ -4,15 +4,17 @@ import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
 import { CloseLine } from '@/components/extended/CloseLine'
+import { ResultDetail } from '@/components/extended/ResultDetail'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   AH_LINE,
   AH_RESULT_LABEL,
   afterHoursOver,
   afterhoursNow,
-  ahEndLine,
   ahFootLine,
+  ahResultLine,
   ahResultOf,
+  ahResultParts,
   ahTitle,
   ahWhyLines,
   type AhNight,
@@ -33,18 +35,24 @@ interface Now {
   at: string
 }
 
-/** A row's result from the 4:10 PM price (P0): spiked or not with the 7:55 change, or why it has none. */
+/** The tooltips of a settled result's second line. */
+const DETAIL_TITLES = {
+  from: 'The 4:10 PM price',
+  end: 'The last after-hours price against the 4:10 PM price',
+  high: 'The highest close from 4:10 PM on against the 4:00 PM close',
+} as const
+
+/**
+ * A row's result from the 4:10 PM price (P0): spiked or not with its high over P0 ("Spiked · high +25.0%"), then P0
+ * and its time, the 7:55 change and the high over T's close as a broker shows it; or why it has none.
+ */
 function Result({ row }: { row: AhRow }) {
   const result = ahResultOf(row)
   if (result.kind !== 'spiked' && result.kind !== 'no_spike') return <span className="sub">{AH_RESULT_LABEL[result.kind]}</span>
   return (
     <>
-      <span className={result.kind === 'spiked' ? 'num gain' : 'num'}>{AH_RESULT_LABEL[result.kind]}</span>
-      {result.end !== null && (
-        <div className={`sub num ${toneOf(result.end)}`.trimEnd()} title="The last after-hours price against the 4:10 PM price">
-          {ahEndLine(result.end)}
-        </div>
-      )}
+      <span className={`${result.kind === 'spiked' ? 'num gain' : 'num'} xf-res`}>{ahResultLine(row)}</span>
+      <ResultDetail pieces={ahResultParts(row)} titles={DETAIL_TITLES} testId="ah-result-sub" />
     </>
   )
 }

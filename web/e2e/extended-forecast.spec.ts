@@ -65,6 +65,28 @@ test("the forecast sits under the after-hours forecast, the page's line names bo
   await expect(card(page).getByTestId('xf-now')).toHaveCount(0)
 })
 
+test('a settled stock shows its high from the first pre-market trade and from the close, and where it runs from', async ({ page }) => {
+  // a real settled row's numbers (the night of Tue 2026-12-08, a made-up symbol)
+  await seedForecastNight({ day: '2026-12-08', resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z', settledAt: '2026-12-09T15:00:00Z' })
+  await seedForecastRow({
+    day: '2026-12-08',
+    symbol: 'ZAU',
+    tClose: 0.399,
+    rPrice: 0.5421,
+    rAt: '2026-12-09T09:05:00Z',
+    endChange: 0.00184467810367095,
+    highChange: 0.206235011990408,
+    spiked: true,
+    status: 'settled',
+  })
+  await page.goto('/extended')
+  const result = rows(page).first().getByTestId('xf-result')
+  await expect(result).toContainText('Spiked · high +20.6%')
+  // the high over the 0.399 close as a broker shows it: 0.5421 x 1.2062 = 0.6539
+  await expect(result.getByTestId('xf-result-sub')).toHaveText("from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close")
+  await expect(result.locator('.gain')).toHaveText(['Spiked · high +20.6%', '9:25 +0.2%', "high +63.9% from Dec 8's close"])
+})
+
 test("the newest night shows its 10 highest chances, and before 4:00 AM on the result day Price now waits", async ({ page }) => {
   await pinServerClock(page, nyAt('2026-12-07', '21:00'))
   await page.clock.install()
@@ -152,23 +174,24 @@ test('the record counts settled nights, the movers by move rank, and earlier nig
   await seedForecastRow({ moveRank: 1 })
   const fri = { day: '2026-12-04' }
   await seedForecastNight({ ...fri, resultDay: '2026-12-07', cutoff: '2026-12-05T01:00:00Z', settledAt: '2026-12-08T00:35:00Z' })
-  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, rPrice: 2, endChange: 0.041 })
-  await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, rPrice: 2, endChange: -0.12 })
+  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, rPrice: 2, endChange: 0.041, highChange: 0.12 })
+  await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, rPrice: 2, endChange: -0.12, highChange: 0.01 })
   await seedForecastRow({ ...fri, symbol: 'ZA3', chanceRank: 3, status: 'no_trade', spiked: false })
   await seedForecastRow({ ...fri, symbol: 'ZA4', chanceRank: 4, status: 'void' })
   await seedForecastRow({ ...fri, symbol: 'ZA5', chanceRank: 5, status: 'no_price' })
   // movers outside the shown 10: one not in the 30, one ranked 25th
-  await seedForecastRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, rPrice: 1, endChange: 0.35 })
-  await seedForecastRow({ ...fri, symbol: 'ZM3', chanceRank: 25, moveRank: 3, status: 'settled', spiked: false, rPrice: 1, endChange: 0.06 })
+  await seedForecastRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, rPrice: 1, endChange: 0.35, highChange: 0.5 })
+  await seedForecastRow({ ...fri, symbol: 'ZM3', chanceRank: 25, moveRank: 3, status: 'settled', spiked: false, rPrice: 1, endChange: 0.06, highChange: 0.2 })
   const thu = { day: '2026-12-03' }
   await seedForecastNight({ ...thu, resultDay: '2026-12-04', cutoff: '2026-12-04T01:00:00Z', settledAt: '2026-12-05T00:35:00Z' })
-  await seedForecastRow({ ...thu, symbol: 'ZB1', status: 'settled', spiked: true, rPrice: 3, endChange: 0.2 })
+  await seedForecastRow({ ...thu, symbol: 'ZB1', status: 'settled', spiked: true, rPrice: 3, endChange: 0.2, highChange: 0.3 })
 
   await page.goto('/extended')
-  // model: ZA1-ZA3 and ZB1 (void and no price out), 2 spiked, median 9:25 over ZA1, ZA2, ZB1
-  expect(await recordCells(page, 'xf-record-model')).toEqual(['2', '4', '2 (50.0%)', '+4.1%'])
+  // model: ZA1-ZA3 and ZB1 (void and no price out), 2 spiked, median 9:25 and median high over ZA1, ZA2, ZB1
+  expect(await recordCells(page, 'xf-record-model')).toEqual(['2', '4', '2 (50.0%)', '+4.1%', '+12.0%'])
   // movers: ZA1, ZM1 and ZM3, whatever their chance rank; the open night's mover is not counted
-  expect(await recordCells(page, 'xf-record-movers')).toEqual(['2', '3', '2 (66.7%)', '+6.0%'])
+  expect(await recordCells(page, 'xf-record-movers')).toEqual(['2', '3', '2 (66.7%)', '+6.0%', '+20.0%'])
+  await expect(card(page).getByTestId('xf-record').getByRole('columnheader').last()).toHaveText('Median high')
   await expect(card(page).getByTestId('xf-record-line')).toHaveText(RECORD_LINE)
 
   await expect(folds(page)).toHaveCount(2)
@@ -206,8 +229,8 @@ test('a night enters the record once its top 10 and movers are settled, though i
   await seedForecastRow({ ...fri, symbol: 'Z27', chanceRank: 27 })
 
   await page.goto('/extended')
-  expect(await recordCells(page, 'xf-record-model')).toEqual(['1', '2', '1 (50.0%)', '+4.1%'])
-  expect(await recordCells(page, 'xf-record-movers')).toEqual(['1', '1', '1 (100.0%)', '+4.1%'])
+  expect(await recordCells(page, 'xf-record-model')).toEqual(['1', '2', '1 (50.0%)', '+4.1%', '—'])
+  expect(await recordCells(page, 'xf-record-movers')).toEqual(['1', '1', '1 (100.0%)', '+4.1%', '—'])
   await expect(folds(page).nth(0).locator('summary')).toHaveText("Friday, Dec 4 · for Monday's pre-market1 of 2 spiked · movers 1 of 1")
 })
 
@@ -261,7 +284,18 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
   }
   const thu = { day: '2026-11-19' }
   await seedForecastNight({ ...thu, resultDay: '2026-11-20', cutoff: '2026-11-20T01:00:00Z', settledAt: '2026-11-21T00:35:00Z' })
-  await seedForecastRow({ ...thu, symbol: 'ZE1', status: 'settled', spiked: true, rPrice: 1, endChange: 0.123 })
+  // the longest result: its high, where it runs from, the 9:25 change and the high over the close
+  await seedForecastRow({
+    ...thu,
+    symbol: 'ZE1',
+    tClose: 0.399,
+    status: 'settled',
+    spiked: true,
+    rPrice: 0.5421,
+    rAt: '2026-11-20T09:05:00Z',
+    endChange: -0.123,
+    highChange: 0.2062,
+  })
   await page.goto('/extended')
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('xf-row').first()).toBeVisible()

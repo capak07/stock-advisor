@@ -158,7 +158,7 @@ test('after 8 PM it says after hours is over and asks nothing of Yahoo', async (
 
 test('a settled night shows its results and no Price now', async ({ page }) => {
   await seedAhNight({ settledAt: '2026-12-08T01:35:00Z' })
-  await seedAhRow({ symbol: 'ZA1', status: 'settled', spiked: true, endChange: 0.123 })
+  await seedAhRow({ symbol: 'ZA1', status: 'settled', spiked: true, p0: 1.23, tClose: 1.1, endChange: 0.123, highChange: 0.25 })
   await seedAhRow({ symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.006 })
   await seedAhRow({ symbol: 'ZA3', chanceRank: 3, status: 'no_trade', spiked: false })
   await seedAhRow({ symbol: 'ZA4', chanceRank: 4, status: 'void' })
@@ -166,10 +166,13 @@ test('a settled night shows its results and no Price now', async ({ page }) => {
   await page.goto('/extended')
 
   const results = rows(page).getByTestId('ah-result')
-  await expect(results.nth(0)).toContainText('Spiked')
-  await expect(results.nth(0)).toContainText('7:55 +12.3%')
+  await expect(results.nth(0)).toContainText('Spiked · high +25.0%')
+  // where it runs from, the 7:55 change and the high over the 4:00 PM close as a broker shows it (1.23 x 1.25 / 1.10)
+  await expect(results.nth(0).getByTestId('ah-result-sub')).toHaveText("from US$1.23 at 4:10 PM · 7:55 +12.3% · high +39.8% from Dec 7's close")
+  // no high stored: the label alone, and no high over the close
   await expect(results.nth(1)).toContainText('No spike')
-  await expect(results.nth(1)).toContainText('7:55 −0.6%')
+  await expect(results.nth(1)).not.toContainText('high')
+  await expect(results.nth(1).getByTestId('ah-result-sub')).toHaveText('from US$2.30 at 4:10 PM · 7:55 −0.6%')
   await expect(results.nth(2)).toContainText('No after-hours trade')
   await expect(results.nth(3)).toContainText('Void: split')
   await expect(results.nth(4)).toContainText('No price')
@@ -183,19 +186,20 @@ test('the record counts settled nights against the 3:30 movers, with the 20-nigh
   await seedAhRow({ moveRank: 1 })
   const fri = { day: '2026-12-04' }
   await seedAhNight({ ...fri, cutoff: '2026-12-04T21:10:00Z', builtAt: '2026-12-04T21:19:00Z', settledAt: '2026-12-05T01:35:00Z' })
-  await seedAhRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, endChange: 0.041 })
-  await seedAhRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.121 })
+  await seedAhRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, endChange: 0.041, highChange: 0.1 })
+  await seedAhRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.121, highChange: 0.02 })
   await seedAhRow({ ...fri, symbol: 'ZA3', chanceRank: 3, status: 'no_trade', spiked: false })
   // a mover outside the 30
-  await seedAhRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, endChange: 0.359 })
+  await seedAhRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, endChange: 0.359, highChange: 0.5 })
 
   await page.goto('/extended')
-  // model: ZA1 to ZA3, 1 spiked, median 7:55 over ZA1 and ZA2
-  expect(await recordCells(page, 'ah-record-model')).toEqual(['1', '3', '1 (33.3%)', '−4.0%'])
+  // model: ZA1 to ZA3, 1 spiked, median 7:55 and median high over ZA1 and ZA2
+  expect(await recordCells(page, 'ah-record-model')).toEqual(['1', '3', '1 (33.3%)', '−4.0%', '+6.0%'])
   // movers: ZA1 and ZM1; the open night's mover is not counted
-  expect(await recordCells(page, 'ah-record-movers')).toEqual(['1', '2', '2 (100.0%)', '+20.0%'])
+  expect(await recordCells(page, 'ah-record-movers')).toEqual(['1', '2', '2 (100.0%)', '+20.0%', '+30.0%'])
   await expect(card(page).getByTestId('ah-record').getByRole('rowheader')).toHaveText(['Model top 10', 'Biggest movers at 3:30'])
-  await expect(card(page).getByTestId('ah-record').getByRole('columnheader').last()).toHaveText('Median at 7:55')
+  const heads = card(page).getByTestId('ah-record').getByRole('columnheader')
+  await expect(heads).toHaveText(['List', 'Nights', 'Names', 'Spiked', 'Median at 7:55', 'Median high'])
   await expect(card(page).getByTestId('ah-record-line')).toHaveText(AH_RECORD_LINE)
   await expect(card(page).getByTestId('ah-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
 
@@ -280,7 +284,8 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   await seedMonday('A Rather Long Company Name Holdings Inc')
   const fri = { day: '2026-11-20' }
   await seedAhNight({ ...fri, cutoff: '2026-11-20T21:10:00Z', builtAt: '2026-11-20T21:19:00Z', settledAt: '2026-11-21T01:35:00Z' })
-  await seedAhRow({ ...fri, symbol: 'ZE1', status: 'settled', spiked: true, endChange: 0.123 })
+  // the longest result: its high, where it runs from, the 7:55 change and the high over the close
+  await seedAhRow({ ...fri, symbol: 'ZE1', p0: 0.5421, tClose: 0.399, status: 'settled', spiked: true, endChange: -0.123, highChange: 0.2062 })
   await page.goto('/extended')
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('ah-row').first()).toBeVisible()

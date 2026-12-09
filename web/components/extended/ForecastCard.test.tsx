@@ -46,6 +46,7 @@ const row = (over: Partial<ForecastRow> = {}): ForecastRow => ({
   rPrice: null,
   rAt: null,
   endChange: null,
+  highChange: null,
   spiked: null,
   status: 'open',
   ...over,
@@ -126,6 +127,29 @@ describe('ForecastCard', () => {
     expect(cellOf(rowsOf(html)[0], 'xf-result')).toContain('num gain')
   })
 
+  it("shows a settled spike's high over the first trade, then where it runs from, the 9:25 change and the high over the close", () => {
+    // a real settled row's numbers (the night of Tue 2026-12-08, a made-up symbol)
+    const spike = row({
+      day: '2026-12-08',
+      symbol: 'ZAU',
+      tClose: 0.399,
+      rPrice: 0.5421,
+      rAt: '2026-12-09T09:05:00Z',
+      endChange: 0.00184467810367095,
+      highChange: 0.206235011990408,
+      spiked: true,
+      status: 'settled',
+    })
+    const html = renderToStaticMarkup(
+      <ForecastNewest night={night({ day: '2026-12-08', resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z' })} rows={[spike]} />,
+    )
+    const cell = cellOf(rowsOf(html)[0], 'xf-result')
+    expect(text(cell)).toBe("ResultSpiked · high +20.6%from US$0.5421 at 4:05 AM · 9:25 +0.2% · high +63.9% from Dec 8's close")
+    expect(cell).toContain('num gain')
+    expect(cell).toContain('data-testid="xf-result-sub"')
+    expect(cell).toContain('title="The last pre-market price against the first pre-market trade"')
+  })
+
   it('adds Price now and Refresh while a shown stock is open and a refresh action is given; never once all are settled', () => {
     const plain = renderToStaticMarkup(<ForecastNewest night={night()} rows={[row()]} />)
     expect(plain).not.toContain('Price now')
@@ -156,16 +180,24 @@ describe('ForecastCard', () => {
     const settledNight = night({ day: '2026-12-04', resultDay: '2026-12-07', settledAt: '2026-12-08T00:35:00Z' })
     const a = { day: '2026-12-04' }
     const history = [
-      row({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05 }),
-      row({ ...a, symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1 }),
+      row({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05, highChange: 0.3 }),
+      row({ ...a, symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1, highChange: 0.02 }),
       row({ ...a, symbol: 'A3', chanceRank: 3, status: 'no_trade', spiked: false }),
       row({ ...a, symbol: 'A4', chanceRank: 4, status: 'void' }),
-      row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3 }),
+      row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3, highChange: 0.6 }),
       row({ symbol: 'OPEN', chanceRank: 1, moveRank: 1 }),
     ]
     const html = renderToStaticMarkup(<ForecastCard data={data({ history, allNights: [night(), settledNight] })} />)
-    expect(recordText(html, 'xf-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 9:25−2.5%')
-    expect(recordText(html, 'xf-record-movers')).toBe('Biggest after-hours moversNights1Names2Spiked2 (100.0%)Median at 9:25+17.5%')
+    expect(html).toContain('>Median high</th>')
+    expect(recordText(html, 'xf-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 9:25−2.5%Median high+16.0%')
+    expect(recordText(html, 'xf-record-movers')).toBe(
+      'Biggest after-hours moversNights1Names2Spiked2 (100.0%)Median at 9:25+17.5%Median high+45.0%',
+    )
+    // settled names with no high stored: a dash, as the median at 9:25 shows none
+    const noHigh = renderToStaticMarkup(
+      <ForecastCard data={data({ history: history.map((r) => ({ ...r, highChange: null })), allNights: [night(), settledNight] })} />,
+    )
+    expect(recordText(noHigh, 'xf-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 9:25−2.5%Median high—')
     expect(text(html)).toContain(RECORD_LINE)
     const empty = renderToStaticMarkup(<ForecastCard data={data()} />)
     expect(recordText(empty, 'xf-record-model')).toBe('Model top 10Nothing settled yet')

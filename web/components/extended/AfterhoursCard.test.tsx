@@ -37,6 +37,7 @@ const row = (over: Partial<AhRow> = {}): AhRow => ({
   dollarVolume: 55_400_000,
   dollarMultiple: 4.2,
   endChange: null,
+  highChange: null,
   spiked: null,
   status: 'open',
   ...over,
@@ -114,7 +115,7 @@ describe('AfterhoursCard', () => {
     )
   })
 
-  it('reads each result from the 4:10 PM price, with the 7:55 change under a spike or no spike', () => {
+  it('reads each result from the 4:10 PM price, with that price and the 7:55 change under a spike or no spike', () => {
     const results = [
       row({ symbol: 'A', status: 'settled', spiked: true, endChange: 0.123 }),
       row({ symbol: 'B', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.006 }),
@@ -125,8 +126,8 @@ describe('AfterhoursCard', () => {
     ]
     const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={results} />)
     expect(rowsOf(html).map((r) => text(cellOf(r, 'ah-result')))).toEqual([
-      'ResultSpiked7:55 +12.3%',
-      'ResultNo spike7:55 −0.6%',
+      'ResultSpikedfrom US$2.30 at 4:10 PM · 7:55 +12.3%',
+      'ResultNo spikefrom US$2.30 at 4:10 PM · 7:55 −0.6%',
       'ResultNo after-hours trade',
       'ResultVoid: split',
       'ResultNo price',
@@ -134,6 +135,15 @@ describe('AfterhoursCard', () => {
     ])
     expect(cellOf(rowsOf(html)[0], 'ah-result')).toContain('num gain')
     expect(cellOf(rowsOf(html)[0], 'ah-result')).toContain('title="The last after-hours price against the 4:10 PM price"')
+  })
+
+  it("shows a settled spike's high over the 4:10 PM price, then that price, the 7:55 change and the high over the close", () => {
+    const spike = row({ status: 'settled', spiked: true, p0: 1.23, tClose: 1.1, endChange: 0.041, highChange: 0.25 })
+    const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[spike]} />)
+    const cell = cellOf(rowsOf(html)[0], 'ah-result')
+    expect(text(cell)).toBe("ResultSpiked · high +25.0%from US$1.23 at 4:10 PM · 7:55 +4.1% · high +39.8% from Dec 7's close")
+    expect(cell).toContain('num gain')
+    expect(cell).toContain('data-testid="ah-result-sub"')
   })
 
   it('adds Price now and Refresh while a shown stock is open and a refresh action is given; never once all are settled', () => {
@@ -171,19 +181,22 @@ describe('AfterhoursCard', () => {
     const settledNight = night({ day: '2026-12-04', cutoff: '2026-12-04T21:10:00Z', settledAt: '2026-12-05T01:35:00Z' })
     const a = { day: '2026-12-04' }
     const history = [
-      row({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05 }),
-      row({ ...a, symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1 }),
+      row({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05, highChange: 0.3 }),
+      row({ ...a, symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1, highChange: -0.04 }),
       row({ ...a, symbol: 'A3', chanceRank: 3, status: 'no_trade', spiked: false }),
       row({ ...a, symbol: 'A4', chanceRank: 4, status: 'void' }),
-      row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3 }),
+      row({ ...a, symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3, highChange: 0.5 }),
       row({ symbol: 'OPEN', chanceRank: 1, moveRank: 1 }),
     ]
     const html = renderToStaticMarkup(<AfterhoursCard data={data({ history, allNights: [night(), settledNight] })} />)
     expect(html).toContain('>Record</h3>')
     expect(html).toContain('since the first forecast')
     expect(html).toContain('>Median at 7:55</th>')
-    expect(recordText(html, 'ah-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 7:55−2.5%')
-    expect(recordText(html, 'ah-record-movers')).toBe('Biggest movers at 3:30Nights1Names2Spiked2 (100.0%)Median at 7:55+17.5%')
+    expect(html).toContain('>Median high</th>')
+    expect(recordText(html, 'ah-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 7:55−2.5%Median high+13.0%')
+    expect(recordText(html, 'ah-record-movers')).toBe(
+      'Biggest movers at 3:30Nights1Names2Spiked2 (100.0%)Median at 7:55+17.5%Median high+40.0%',
+    )
     expect(lineOf(html, 'ah-record-line')).toBe(AH_RECORD_LINE)
     const empty = renderToStaticMarkup(<AfterhoursCard data={data()} />)
     expect(recordText(empty, 'ah-record-model')).toBe('Model top 10Nothing settled yet')
@@ -213,8 +226,8 @@ describe('AfterhoursCard', () => {
     expect(text(html)).toContain('Earlier forecasts')
     expect(text(html)).toContain('top 10 · from the 4:10 PM price')
     expect(html).toContain('data-testid="ah-notes"')
-    expect(AH_NOTES).toHaveLength(9)
-    expect(text(html)).toContain('9 notes')
+    expect(AH_NOTES).toHaveLength(10)
+    expect(text(html)).toContain('10 notes')
     for (const note of AH_NOTES) expect(text(html)).toContain(note)
   })
 })

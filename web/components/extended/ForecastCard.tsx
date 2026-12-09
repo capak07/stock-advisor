@@ -25,9 +25,10 @@ const GROUPS: { group: RecordGroup; label: string; testId: string }[] = [
 ]
 
 /** The data columns after the group's name. */
-const COLS = 4
+const COLS = 5
 
-/** One group's row: its settled nights and names, how many spiked (and the share), and the median at 9:25 from R. */
+/** One group's row: its settled nights and names, how many spiked (and the share), and the medians at 9:25 and of the
+ * high, from R. */
 function RecordRow({ label, testId, t }: { label: string; testId: string; t: ForecastTally }) {
   const empty = t.nights === 0 ? 'Nothing settled yet' : t.names === 0 ? `No names on ${plural(t.nights, 'night')}` : null
   if (empty !== null) {
@@ -63,6 +64,14 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
           <span className={`num ${toneOf(t.median)}`.trimEnd()}>{fmtPct(t.median * 100)}</span>
         )}
       </td>
+      <td role="cell">
+        <K>Median high</K>
+        {t.medianHigh === null ? (
+          <span className="num sub">—</span>
+        ) : (
+          <span className={`num ${toneOf(t.medianHigh)}`.trimEnd()}>{fmtPct(t.medianHigh * 100)}</span>
+        )}
+      </td>
     </tr>
   )
 }
@@ -71,8 +80,8 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
  * The record since the first forecast, a small table as the lists' (lib/extended-forecast tallyOf): the model's top 10
  * against the 10 biggest after-hours movers of the same nights, over settled nights only (a night once none of its top
  * 10 and movers is open, whatever its ranks 11 to 30: lib/extended-forecast inRecord): the nights and names, how
- * many spiked and their share, and the median 9:25 change from the first pre-market trade over the names that traded
- * before the open (the line under it says what is counted).
+ * many spiked and their share, and the median 9:25 change and median high from the first pre-market trade over the
+ * names that traded before the open (the line under it says what is counted).
  */
 function Record({ data }: { data: ForecastData }) {
   return (
@@ -97,6 +106,7 @@ function Record({ data }: { data: ForecastData }) {
             <th role="columnheader">Names</th>
             <th role="columnheader">Spiked</th>
             <th role="columnheader">Median at 9:25</th>
+            <th role="columnheader">Median high</th>
           </tr>
         </thead>
         <tbody role="rowgroup">

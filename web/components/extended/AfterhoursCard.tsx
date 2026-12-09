@@ -17,9 +17,10 @@ const GROUPS: { group: RecordGroup; label: string; testId: string }[] = [
 ]
 
 /** The data columns after the group's name. */
-const COLS = 4
+const COLS = 5
 
-/** One group's row: its settled nights and names, how many spiked (and the share), and the median at 7:55 from P0. */
+/** One group's row: its settled nights and names, how many spiked (and the share), and the medians at 7:55 and of the
+ * high, from P0. */
 function RecordRow({ label, testId, t }: { label: string; testId: string; t: ForecastTally }) {
   const empty = t.nights === 0 ? 'Nothing settled yet' : t.names === 0 ? `No names on ${plural(t.nights, 'night')}` : null
   if (empty !== null) {
@@ -55,6 +56,14 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
           <span className={`num ${toneOf(t.median)}`.trimEnd()}>{fmtPct(t.median * 100)}</span>
         )}
       </td>
+      <td role="cell">
+        <K>Median high</K>
+        {t.medianHigh === null ? (
+          <span className="num sub">—</span>
+        ) : (
+          <span className={`num ${toneOf(t.medianHigh)}`.trimEnd()}>{fmtPct(t.medianHigh * 100)}</span>
+        )}
+      </td>
     </tr>
   )
 }
@@ -63,8 +72,8 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
  * The record since the first forecast, as the Pre-market forecast's (components/extended/ForecastCard; lib/extended-
  * forecast tallyOf): the model's top 10 against the 10 biggest movers at 3:30 PM of the same nights, over settled nights
  * only (a night once none of its top 10 and movers is open: lib/extended-forecast inRecord): the nights and names, how
- * many spiked and their share, and the median 7:55 PM change from the 4:10 PM price over the names that traded from
- * 4:10 PM on (the line under it says what is counted). Under it, the check on the first 20 nights (lib/afterhours-
+ * many spiked and their share, and the median 7:55 PM change and median high from the 4:10 PM price over the names that
+ * traded from 4:10 PM on (the line under it says what is counted). Under it, the check on the first 20 nights (lib/afterhours-
  * forecast checkOf).
  */
 function Record({ data }: { data: AhData }) {
@@ -90,6 +99,7 @@ function Record({ data }: { data: AhData }) {
             <th role="columnheader">Names</th>
             <th role="columnheader">Spiked</th>
             <th role="columnheader">Median at 7:55</th>
+            <th role="columnheader">Median high</th>
           </tr>
         </thead>
         <tbody role="rowgroup">

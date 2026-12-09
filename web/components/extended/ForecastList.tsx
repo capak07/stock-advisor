@@ -4,6 +4,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
 import { CloseLine } from '@/components/extended/CloseLine'
+import { ResultDetail } from '@/components/extended/ResultDetail'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   FORECAST_LINE,
@@ -13,13 +14,14 @@ import {
   afterHoursLine,
   chanceText,
   closeLine,
-  endLine,
   footLine,
   forecastNow,
   forecastTitle,
   inRecord,
   nightTally,
+  resultLine,
   resultOf,
+  resultParts,
   scoredLabel,
   shownRows,
   type ForecastNight,
@@ -39,18 +41,24 @@ interface Now {
   at: string
 }
 
-/** A row's result from the first pre-market trade (R): spiked or not with the 9:25 change, or why it has none. */
+/** The tooltips of a settled result's second line. */
+const DETAIL_TITLES = {
+  from: 'The first pre-market trade',
+  end: 'The last pre-market price against the first pre-market trade',
+  high: 'The highest pre-market close against the last regular close',
+} as const
+
+/**
+ * A row's result from the first pre-market trade (R): spiked or not with its high over R ("Spiked · high +20.6%"),
+ * then R and its time, the 9:25 change and the high over T's close as a broker shows it; or why it has none.
+ */
 function Result({ row }: { row: ForecastRow }) {
   const result = resultOf(row)
   if (result.kind !== 'spiked' && result.kind !== 'no_spike') return <span className="sub">{RESULT_LABEL[result.kind]}</span>
   return (
     <>
-      <span className={result.kind === 'spiked' ? 'num gain' : 'num'}>{RESULT_LABEL[result.kind]}</span>
-      {result.end !== null && (
-        <div className={`sub num ${toneOf(result.end)}`.trimEnd()} title="The last pre-market price against the first pre-market trade">
-          {endLine(result.end)}
-        </div>
-      )}
+      <span className={`${result.kind === 'spiked' ? 'num gain' : 'num'} xf-res`}>{resultLine(row)}</span>
+      <ResultDetail pieces={resultParts(row)} titles={DETAIL_TITLES} testId="xf-result-sub" />
     </>
   )
 }

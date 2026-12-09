@@ -12,7 +12,9 @@ import {
   afterhoursNow,
   ahEndLine,
   ahFootLine,
+  ahResultLine,
   ahResultOf,
+  ahResultSub,
   ahTitle,
   ahWhyLines,
   checkLine,
@@ -58,6 +60,7 @@ const row = (over: Partial<AhRow> = {}): AhRow => ({
   dollarVolume: 55_400_000,
   dollarMultiple: 4.2,
   endChange: null,
+  highChange: null,
   spiked: null,
   status: 'open',
   ...over,
@@ -75,24 +78,25 @@ describe('the copy', () => {
     expect(AH_EMPTY_LINE).toBe('The first forecast is built at 4:10 PM New York time on a trading day.')
     expect(AH_OVER_LINE).toBe('After hours over.')
     expect(AH_RECORD_LINE).toBe(
-      'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on.',
+      'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names.',
     )
     expect(CHECK_NIGHTS).toBe(20)
   })
 
-  it("has the study's nine notes, and never advises or promises", () => {
+  it("has the study's nine notes and the high's, and never advises or promises", () => {
     expect(AH_NOTES).toEqual([
       'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 18 in 100 of the top 10 spiked (104 of 580), against 15 in 100 of the biggest movers at 3:30 (86 of 580) and fewer than 1 in 100 of all the stocks scored.',
       'The lead over the 3:30 movers is modest: 64 spikes against 54 in one half and 40 against 32 in the other, of 290 names each.',
       'By place, picks 1 to 3 spiked 31 in 100 times and picks 4 to 10 12 in 100.',
       'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 20% above the 4:10 PM price; over all top-10 stocks, 4.8%. That is the best price seen, not one anyone could be sure to get.',
+      'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price and from the 4:00 PM close, as a broker shows it.',
       'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
       "The move in the first ten minutes after the close adds little: the day's trading does most of the work.",
       "The chance is the model's, adjusted on the test days.",
       "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
       'No list on a day the market closes at 1 PM. A list that cannot be finished by 4:45 PM is not shown.',
     ])
-    expect(AH_NOTES).toHaveLength(9)
+    expect(AH_NOTES).toHaveLength(10)
     for (const line of [...AH_NOTES, AH_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
   })
 })
@@ -147,6 +151,41 @@ describe('the cells', () => {
     expect(ahResultOf(row({ status: 'no_trade', spiked: false }))).toEqual({ kind: 'no_trade' })
     expect(ahEndLine(0.041)).toBe('7:55 +4.1%')
     expect(ahEndLine(-0.006)).toBe('7:55 −0.6%')
+  })
+
+  it("shows a settled stock's high over P0, then where it runs from, the 7:55 change and the high over T's close", () => {
+    // the high over T's close as a broker shows it: 1.23 x 1.25 = 1.5375, over the 1.10 close
+    const spike = row({ status: 'settled', spiked: true, p0: 1.23, tClose: 1.1, endChange: 0.041, highChange: 0.25 })
+    expect(ahResultLine(spike)).toBe('Spiked · high +25.0%')
+    expect(ahResultSub(spike)).toBe("from US$1.23 at 4:10 PM · 7:55 +4.1% · high +39.8% from Dec 9's close")
+    // no spike reads the same way; P0 is not one of the closes, so the high can be under it
+    const flat = row({ status: 'settled', spiked: false, endChange: -0.006, highChange: 0.008 })
+    expect(ahResultLine(flat)).toBe('No spike · high +0.8%')
+    expect(ahResultSub(flat)).toBe("from US$2.30 at 4:10 PM · 7:55 −0.6% · high +4.0% from Dec 9's close")
+    expect(ahResultLine(row({ status: 'settled', spiked: false, endChange: -0.05, highChange: -0.02 }))).toBe('No spike · high −2.0%')
+    // P0 is T's 4:00 PM close when nothing traded by 4:10
+    const atClose = row({
+      status: 'settled',
+      spiked: false,
+      p0: 2.23,
+      p0At: '2026-12-09T21:00:00Z',
+      ahMove: null,
+      endChange: 0.01,
+      highChange: 0.03,
+    })
+    expect(ahResultSub(atClose)).toBe("from US$2.23 at 4:00 PM · 7:55 +1.0% · high +3.0% from Dec 9's close")
+  })
+
+  it('leaves out each part of a result it has no value for, and adds nothing to the other results', () => {
+    const spike = row({ status: 'settled', spiked: true, p0: 1.23, tClose: 1.1, endChange: 0.041, highChange: 0.25 })
+    expect(ahResultLine({ ...spike, highChange: null })).toBe('Spiked')
+    expect(ahResultSub({ ...spike, highChange: null })).toBe('from US$1.23 at 4:10 PM · 7:55 +4.1%')
+    expect(ahResultSub({ ...spike, endChange: null, highChange: null })).toBe('from US$1.23 at 4:10 PM')
+    for (const status of ['no_trade', 'void', 'no_price', 'open'] as const) {
+      const other = { ...spike, status, spiked: status === 'no_trade' ? false : null }
+      expect(ahResultLine(other)).toBe(AH_RESULT_LABEL[status])
+      expect(ahResultSub(other)).toBeNull()
+    }
   })
 })
 
@@ -267,18 +306,21 @@ describe('the record', () => {
   it("tallies the after-hours rows with the Pre-market forecast's functions", () => {
     const settled = night({ settledAt: '2026-12-10T01:35:00Z' })
     const rows = [
-      row({ symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05 }),
-      row({ symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1 }),
+      row({ symbol: 'A1', chanceRank: 1, moveRank: 2, status: 'settled', spiked: true, endChange: 0.05, highChange: 0.3 }),
+      row({ symbol: 'A2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.1, highChange: -0.04 }),
       row({ symbol: 'A3', chanceRank: 3, status: 'no_trade', spiked: false }),
-      row({ symbol: 'A4', chanceRank: 4, status: 'void' }),
-      row({ symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3 }),
+      row({ symbol: 'A4', chanceRank: 4, status: 'void', highChange: 0.9 }),
+      row({ symbol: 'A6', chanceRank: 12, moveRank: 1, status: 'settled', spiked: true, endChange: 0.3, highChange: 0.5 }),
     ]
     const model = tallyOf(rows, [settled], 'model')
     expect(model).toMatchObject({ nights: 1, names: 3, spiked: 1, traded: 2 })
     expect(model.median).toBeCloseTo(-0.025, 12)
+    // the median high over P0, over the same names: A1 and A2 (void out)
+    expect(model.medianHigh).toBeCloseTo(0.13, 12)
     const movers = tallyOf(rows, [settled], 'movers')
     expect(movers).toMatchObject({ nights: 1, names: 2, spiked: 2, traded: 2 })
     expect(movers.median).toBeCloseTo(0.175, 12)
+    expect(movers.medianHigh).toBeCloseTo(0.4, 12)
     expect(nightTally(rows, 'model')).toMatchObject({ names: 3, spiked: 1 })
   })
 })

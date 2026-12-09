@@ -13,8 +13,9 @@ Build:
    actions=True, the study's source: the morning run's daily bars (collectors.yfinance_bars) are dividend-adjusted
    (auto_adjust=True) and carry no split events, which the band (un-adjusted closes) and the split checks need.
    In the evening Yahoo's daily bar on T carries its volume and any split but often no close yet (live on 2026-12-08
-   at 8:10 PM: 139 of 3,021 had one); such a bar takes T's close from step 1's answer, and its volume too when it
-   has none (Yahoo's regularMarketVolume, equal to the daily bar's volume on every stock checked that night).
+   at 8:10 PM: 139 of 3,021 had one); such a bar, when it has Yahoo's volume, takes T's close from step 1's answer
+   (regularMarketPrice on T; the quote's regularMarketVolume equalled the bar's volume on every stock checked that
+   night). A row on T with neither (yfinance's all-NaN row for a stock the download did not answer) is no bar.
 3. Each stock is scored (forecast_rule.score) and given its chance (forecast_model). Stored in one transaction: the
    CHANCE_TOP highest chances (chance_rank) and the MOVERS_TOP biggest after-hours movers (move_rank), one row per
    stock in either, and the night's row.
@@ -162,16 +163,15 @@ def _on(rows: Sequence[DailyRow], day: date) -> bool:
 
 
 def _complete_t(rows: Sequence[DailyRow], day: date, quote: Reading) -> tuple[list[DailyRow], bool]:
-    """A stock's daily rows with its bar on T given T's close from the scan when the bar has none yet (and the scan's
-    volume of T when the bar has none either), and whether that was done. Yahoo's daily bar on T carries its volume
-    and any split before its close in the evening; rows on other days are as Yahoo gave them."""
+    """A stock's daily rows with its bar on T given T's close from the scan when the bar has Yahoo's volume but no
+    close yet, and whether that was done. Yahoo's daily bar on T carries its volume and any split before its close
+    in the evening. A row on T without a volume is not Yahoo's bar (yfinance's all-NaN row for a stock the download
+    did not answer): left as no bar. Rows on other days are as Yahoo gave them."""
     out: list[DailyRow] = []
     done = False
     for row in rows:
-        if row.day == day and not row.close > 0:
-            volume = row.volume if math.isfinite(row.volume) and row.volume > 0 else (
-                quote.volume if quote.volume is not None else math.nan)
-            row = replace(row, close=quote.base_close, volume=volume)
+        if row.day == day and not row.close > 0 and math.isfinite(row.volume) and row.volume > 0:
+            row = replace(row, close=quote.base_close)
             done = True
         out.append(row)
     return out, done
@@ -476,8 +476,9 @@ def parse_daily(
     through: date | None = None,
 ) -> dict[str, list[DailyRow]]:
     """yf.download's wide frame as each symbol's rows; a row without a Close above 0 is left out (as the study),
-    except on `through`: that day's row is kept with a NaN close, its volume and its split (Yahoo's bar for the day
-    just closed has them before its close; the build gives it T's close from the scan)."""
+    except on `through` when it has a volume or a split: kept with a NaN close (Yahoo's bar for the day just closed
+    has them before its close; the build gives it T's close from the scan, the settle reads its split). A row with
+    neither is yfinance's all-NaN row for a ticker it did not answer: left out, so the stock stays unanswered."""
     if frame is None or frame.empty:
         return {}
     if not isinstance(frame.columns, pd.MultiIndex):
@@ -495,7 +496,7 @@ def parse_daily(
         rows = [DailyRow(day, c if c > 0 else math.nan, v, s)
                 for day, c, v, s in zip((pd.Timestamp(stamp).date() for stamp in x.index), closes, volumes, splits,
                                         strict=True)
-                if c > 0 or (through is not None and day == through)]
+                if c > 0 or (day == through and ((math.isfinite(v) and v > 0) or s != 0))]
         if rows:
             found[symbol] = rows
     return found

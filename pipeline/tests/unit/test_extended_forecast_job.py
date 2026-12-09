@@ -224,25 +224,27 @@ def test_a_build_takes_ts_close_from_the_scan_when_yahoos_daily_bar_on_t_has_non
     answers = {f"S{k}": quote(2.0, bars=BARS) for k in range(5)}
     rows = {s: daily_rows(2.0) for s in answers}
     rows["S0"] = rows["S0"][:-1] + [DailyRow(T, nan, 1_500_000.0)]  # the bar's volume, the scan's close
-    rows["S1"] = rows["S1"][:-1] + [DailyRow(T, nan, nan)]  # no volume either: the scan's volume too
+    rows["S1"] = rows["S1"][:-1] + [DailyRow(T, nan, nan)]  # no volume either: not Yahoo's bar, so no bar on T
     rows["S2"] = rows["S2"][:-1] + [DailyRow(T, nan, 1e6, 0.5)]  # a split on T still drops the stock
     fetches = Fetches(answers, rows)
     conn = Stored(monkeypatch)
     got = build(conn, NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: et(T, 20, 30))
-    assert (got["daily_on_t"], got["t_from_scan"], got["partial"]) == (5, 3, False)
-    assert (got["dropped"], got["scored"], got["built"]) == ({"split": 1}, 4, "2026-12-07")
+    assert (got["daily_on_t"], got["t_from_scan"], got["partial"]) == (4, 2, False)
+    assert (got["scored"], got["built"]) == (3, "2026-12-07")
     stored = {row["symbol"]: row for row in conn.nights[0][1]}
     assert stored["S0"]["t_close"] == 2.0 and stored["S0"]["dollar_volume"] == 3_000_000.0
-    assert stored["S1"]["t_close"] == 2.0 and stored["S1"]["dollar_volume"] == 2_000_000.0
-    assert "S2" not in stored and stored["S3"]["dollar_volume"] == 2_000_000.0
+    assert "S1" not in stored and "S2" not in stored and stored["S3"]["dollar_volume"] == 2_000_000.0
 
 
-def test_a_daily_bar_on_t_with_no_close_and_no_scan_volume_is_out_of_the_band(monkeypatch):
+def test_a_daily_row_on_t_without_yahoos_volume_is_not_filled_and_still_counts_against_the_guard():
+    # a stock Yahoo's download did not answer, in a chunk where others have T: yfinance gives it an all-NaN row on T
     nan = float("nan")
-    answers = {"AAA": quote(2.0, None, bars=BARS)}
-    fetches = Fetches(answers, {"AAA": daily_rows(2.0)[:-1] + [DailyRow(T, nan, nan)]})
-    got = build(Stored(monkeypatch), NIGHT, listings("AAA"), fetches.scanner, fetches.fetch, lambda: et(T, 20, 30))
-    assert (got["daily_on_t"], got["t_from_scan"], got["in_band"], got["scored"]) == (1, 1, 0, 0)
+    answers = {f"S{k}": quote(2.0, bars=BARS) for k in range(6)}
+    rows = {s: [DailyRow(T, nan, nan)] for s in answers}
+    rows["S0"] = daily_rows(2.0)
+    fetches = Fetches(answers, rows)
+    got = build(None, NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: et(T, 20, 30))
+    assert got["failed"] == "Yahoo's daily bars held T for only 1 of 6 stocks" and "t_from_scan" not in got
 
 
 @pytest.mark.parametrize("ends", [
@@ -484,6 +486,22 @@ def test_parse_daily_keeps_the_through_days_row_without_a_close_with_its_volume_
     assert (last.day, last.volume, last.split) == (T, 300.0, 0.5) and math.isnan(last.close)
     # without `through`, or on another day, a row without a close is still left out
     assert parse_daily(wide, {"AAA": "AAA"})["AAA"] == [first]
+
+
+def test_parse_daily_keeps_the_through_row_only_with_yahoos_volume_or_a_split():
+    # yfinance's frame for a chunk: a failed ticker comes back all NaN on every day the others have, T included
+    nan = float("nan")
+    wide = frame({
+        "GOOD": {"Close": [2.0, nan], "Volume": [100, 300], "Stock Splits": [0.0, 0.0]},
+        "FAILED": {"Close": [nan, nan], "Volume": [nan, nan], "Stock Splits": [nan, nan]},
+        "SPLIT": {"Close": [2.0, nan], "Volume": [100, nan], "Stock Splits": [0.0, 0.1]},
+        "NOBAR": {"Close": [2.0, nan], "Volume": [100, nan], "Stock Splits": [0.0, 0.0]},
+    }, ["2026-12-04", "2026-12-07"])
+    got = parse_daily(wide, {t: t for t in ("GOOD", "FAILED", "SPLIT", "NOBAR")}, through=T)
+    assert set(got) == {"GOOD", "SPLIT", "NOBAR"}  # FAILED is absent, as before: unanswered
+    assert [(r.day, r.volume, r.split) for r in got["GOOD"][1:]] == [(T, 300.0, 0.0)]
+    assert [(r.day, r.split) for r in got["SPLIT"][1:]] == [(T, 0.1)]  # the settle's split check sees it
+    assert [r.day for r in got["NOBAR"]] == [FRI]  # no bar on T
 
 
 def test_parse_daily_reads_a_single_tickers_flat_frame_and_missing_columns():

@@ -1,6 +1,7 @@
 import { addDays, longDay } from './dates'
 import { nyTime } from './daytrade'
 import { fmtMove, fmtPct } from './format'
+import type { NowQuote } from './spikes-now'
 
 export type Weekly5Status = 'open' | 'target' | 'stop' | 'closed' | 'no_price'
 
@@ -159,6 +160,42 @@ export function statusLine(p: Weekly5Pick): string {
     case 'no_price':
       return p.skipReason ? `No price: ${p.skipReason}` : 'No price'
   }
+}
+
+/** A settled pick's result on the entry, before costs; null while it is open or had no price. */
+export const resultOf = (p: Weekly5Pick): number | null =>
+  p.status === 'target' || p.status === 'stop' || p.status === 'closed' ? p.resultPct : null
+
+/** The Since column's head: "Since Monday's open", or the week's first session in a holiday week. */
+export const sinceHead = (weekOf: string): string =>
+  `Since ${new Date(`${weekOf}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}'s open`
+
+/** A pick's move from the week's first open (its entry) to its newest price, before costs. */
+export interface SinceOpen {
+  /** Percent on the entry. */
+  pct: number
+  price: number
+  /** The New York day of that price. */
+  day: string
+  /** The page's live price (lib/spikes-now), not the last close the pipeline read. */
+  live: boolean
+}
+
+/**
+ * The stock's move since the week's first open (Monday's: the entry) to the newest price there is (owner 2026-12-09): the
+ * live `quote` when Yahoo priced it on or after the last close the pipeline read, else that last close. For a finished
+ * pick too: the stock's move since the open, beside the plan's result. Null before the entry is read, or with no price.
+ */
+export function sinceOpen(p: Weekly5Pick, quote?: NowQuote): SinceOpen | null {
+  const entry = p.entry
+  if (entry === null || entry <= 0) return null
+  const move = (price: number) => (price / entry - 1) * 100
+  if (quote !== undefined) {
+    const day = nyTime(quote.at).day
+    if (day >= (p.lastDay ?? p.weekOf)) return { pct: move(quote.price), price: quote.price, day, live: true }
+  }
+  if (p.lastClose === null || p.lastDay === null) return null
+  return { pct: move(p.lastClose), price: p.lastClose, day: p.lastDay, live: false }
 }
 
 export interface Weekly5Record {

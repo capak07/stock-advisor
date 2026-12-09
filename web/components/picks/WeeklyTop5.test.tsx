@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { WeeklyTop5 } from './WeeklyTop5'
 import type { Weekly5Data } from '@/lib/data/weekly5'
+import type { NowResult } from '@/lib/spikes-now'
 import {
   TOP5_EMPTY,
   TOP5_LINE,
@@ -120,6 +121,39 @@ describe('WeeklyTop5', () => {
     expect(html).toContain('Target $56.10 · Stop $48.45')
     expect(html).toContain('Open · last close $52.53 on Mon, Dec 7 (+3.0% on the entry)')
     expect(html).toContain('AAA Inc')
+  })
+
+  it("shows each pick's move since Monday's open, from the last close the pipeline read", () => {
+    const picks = [bought(), bought({ rank: 2, symbol: 'BBB', lastClose: 49.98 }), pick({ rank: 3, symbol: 'CCC' })]
+    const html = render(data({ lists: [{ weekOf: THIS_WEEK, picks }] }))
+    expect(html).toContain(`>${esc("Since Monday's open")}</th>`)
+    expect(html).toContain('<span class="num gain">+3.0%</span><div class="sub num">last close $52.53 on Mon, Dec 7</div>')
+    expect(html).toContain('<span class="num loss">−2.0%</span><div class="sub num">last close $49.98 on Mon, Dec 7</div>')
+    // not bought yet: a dash
+    expect(html).toContain('<span class="sr-only">Not bought yet</span>')
+    expect(html.match(/data-testid="weekly5-since"/g)?.length).toBe(3)
+  })
+
+  it("names the week's first session in a holiday week", () => {
+    const html = render(data({ lists: [{ weekOf: '2026-12-08', picks: [bought({ weekOf: '2026-12-08', lastDay: '2026-12-08' })] }] }))
+    expect(html).toContain(`>${esc("Since Tuesday's open")}</th>`)
+  })
+
+  it('shows a finished pick’s move since the open beside its result', () => {
+    const done = bought({ status: 'stop', exitDay: '2026-12-08', lastDay: '2026-12-08', lastClose: 47.94, resultPct: -5 })
+    const html = render(data({ lists: [{ weekOf: THIS_WEEK, picks: [done] }], settled: [done] }))
+    expect(html).toContain('−5.0% before costs')
+    expect(html).toContain('<span class="num loss">−6.0%</span><div class="sub num">last close $47.94 on Tue, Dec 8</div>')
+  })
+
+  it('asks for live prices without a Refresh button (display only)', () => {
+    const refresh = async (): Promise<NowResult> => ({ ok: true, message: '', quotes: {}, at: 0, updates: null, next: null })
+    const html = renderToStaticMarkup(
+      <WeeklyTop5 data={data({ lists: [{ weekOf: THIS_WEEK, picks: thisWeek() }] })} today={TODAY} refresh={refresh} />,
+    )
+    expect(rows(html)).toBe(5)
+    expect(html).not.toContain('<button')
+    expect(html).toContain('last close $52.53 on Mon, Dec 7')
   })
 
   it('before the entry shows the plan from the last close', () => {

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
+  lastWeekday,
   resetData,
   seedAvoidCheck,
   seedFeatures,
@@ -16,7 +17,7 @@ import {
   today,
 } from './db'
 import { addDays } from '../lib/dates'
-import { TOP5_EMPTY, TOP5_LINE, TOP5_TITLE, weekDay, weekStart, type Weekly5Status } from '../lib/weekly5'
+import { TOP5_EMPTY, TOP5_LINE, TOP5_TITLE, sinceHead, weekDay, weekStart, type Weekly5Status } from '../lib/weekly5'
 
 test.beforeEach(async () => {
   await resetData()
@@ -188,6 +189,30 @@ test("the Picks page leads with this week's top 5 and its record", async ({ page
   await expect(earlier).toContainText('Stopped on')
   await expect(earlier).toContainText('Closed at the end, ')
   // display only: the section has no button
+  await expect(section.getByRole('button')).toHaveCount(0)
+})
+
+test("each pick shows its move since Monday's open, from its live price once Yahoo priced it this week", async ({ page }) => {
+  // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 at 4:00 PM on the latest weekday before today:
+  // from Tuesday on that is this week, after the entry; on a Monday it is last Friday's, so the move stays on the last
+  // close the pipeline read (BBB's $52.53 on Monday, +3.0% on the $51.00 entry)
+  await seedWeekly5Model()
+  await seedThisWeek()
+  await page.goto('/picks')
+  const monday = weekStart(today())
+  const section = top5(page)
+  await expect(section.getByRole('columnheader', { name: sinceHead(monday) })).toBeVisible()
+  const since = section.getByTestId('weekly5-since')
+  await expect(since).toHaveCount(5)
+  const bbb = since.nth(1)
+  if (lastWeekday() >= monday) {
+    await expect(bbb).toContainText('−97.2%')
+    await expect(bbb).toContainText(`last close $1.45 on ${weekDay(lastWeekday())}`)
+  } else {
+    await expect(bbb).toContainText('+3.0%')
+    await expect(bbb).toContainText(`last close $52.53 on ${weekDay(monday)}`)
+  }
+  // display only: no Refresh button
   await expect(section.getByRole('button')).toHaveCount(0)
 })
 

@@ -17,12 +17,13 @@ import { pickCount } from '@/lib/picks'
 import type { Market } from '@/lib/portfolio/types'
 import { portfolioView } from '@/lib/portfolio/view'
 import { KIND_LABEL, runTime } from '@/lib/runs'
+import { refreshWeeklyNow } from './actions'
 
 export const metadata: Metadata = { title: "Today's Picks" }
 
 /**
  * Today's Picks (spec §7.4, mockup picks_2.html): This week's top 5 first (its own weekly list, record
- * and test; components/picks/WeeklyTop5), then each market's Swing and Position picks from the
+ * and test, each pick's move since Monday's open from live prices: `refreshWeeklyNow`; components/picks/WeeklyTop5), then each market's Swing and Position picks from the
  * latest published run under a US | TSX control; when neither market picked anything, one empty
  * state with the run's best chance against the 58% bar; before any run, "No run yet".
  */
@@ -50,7 +51,7 @@ export default async function PicksPage() {
   )
 
   // This week's top 5 leads the page, above the run's picks
-  const top5 = <WeeklyTop5 data={weekly5} today={today} />
+  const top5 = <WeeklyTop5 data={weekly5} today={today} refresh={refreshWeeklyNow} />
 
   // a run's exit-early advice is never behind a tab: each market's card, always on screen
   const exits = markets.map((m) => <ExitEarlyCard key={m.market} market={m.market} exits={m.exitedEarly} />)

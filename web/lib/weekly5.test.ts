@@ -10,6 +10,7 @@ import {
   noListLine,
   planOf,
   recordOf,
+  sinceOpen,
   statusLine,
   testLine,
   weekStart,
@@ -19,6 +20,7 @@ import {
   type Weekly5Status,
   type Weekly5Test,
 } from './weekly5'
+import type { NowQuote } from './spikes-now'
 
 let nextId = 1
 /** A pick listed for the week of Dec 7, 2026 at a $50 close: not yet bought. */
@@ -179,6 +181,41 @@ describe('statusLine', () => {
     expect(statusLine(pick({ status: 'no_price', skipReason: 'split in the week' }))).toBe(
       'No price: split in the week',
     )
+  })
+})
+
+/** A live quote priced at `at` (ISO). */
+const quote = (price: number, at: string): NowQuote => ({ price, dayHigh: null, open: null, at })
+
+describe('sinceOpen', () => {
+  it('is null before the entry is read', () => {
+    expect(sinceOpen(pick())).toBeNull()
+    expect(sinceOpen(pick(), quote(52, '2026-12-08T15:00:00Z'))).toBeNull()
+  })
+  it('measures the last close the pipeline read on the entry without a live price', () => {
+    const since = sinceOpen(bought())
+    expect(since).toMatchObject({ price: 52.53, day: '2026-12-07', live: false })
+    expect(since!.pct).toBeCloseTo(3, 9)
+  })
+  it('measures a live price from the last close’s day or later on the entry', () => {
+    // 10:00 AM New York on Tue, Dec 8
+    const since = sinceOpen(bought(), quote(48.45, '2026-12-08T15:00:00Z'))
+    expect(since).toMatchObject({ price: 48.45, day: '2026-12-08', live: true })
+    expect(since!.pct).toBeCloseTo(-5, 9)
+    expect(sinceOpen(bought(), quote(53, '2026-12-07T21:00:00Z'))).toMatchObject({ price: 53, day: '2026-12-07', live: true })
+  })
+  it('ignores a live price older than the last close', () => {
+    // Friday's close, the week before
+    expect(sinceOpen(bought(), quote(40, '2026-12-04T21:00:00Z'))).toMatchObject({ price: 52.53, live: false })
+    expect(sinceOpen(bought({ lastDay: '2026-12-09' }), quote(40, '2026-12-08T21:00:00Z'))).toMatchObject({ price: 52.53, live: false })
+  })
+  it('is the stock’s move for a finished pick too, not the plan’s result', () => {
+    const since = sinceOpen(settled('target', 10), quote(57.12, '2026-12-10T15:00:00Z'))
+    expect(since).toMatchObject({ price: 57.12, day: '2026-12-10', live: true })
+    expect(since!.pct).toBeCloseTo(12, 9)
+  })
+  it('is null with an entry but no price at all', () => {
+    expect(sinceOpen(bought({ lastClose: null, lastDay: null }))).toBeNull()
   })
 })
 

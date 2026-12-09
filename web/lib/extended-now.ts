@@ -1,9 +1,9 @@
 /**
  * Pre & after hours' Price now: each shown stock's latest trade, pre- and after-hours included, one Yahoo chart request
  * per stock (5-minute bars with the extended sessions), from the chart base the 1D charts use (lib/intraday.ts
- * chartBase, so the e2e tests reach their Yahoo stub). The page asks when it opens, on its Refresh, and every minute
- * from 4:00 AM to 8:00 PM New York time on weekdays while the list is live (its result session is today or later),
- * from 4:00 AM when it opened before it.
+ * chartBase, so the e2e tests reach their Yahoo stub). It was built for the movers lists (removed by the owner on
+ * 2026-12-09), whose schedule the Pre-market forecast still uses (`extendedSchedule`): every minute from 4:00 AM to
+ * 8:00 PM New York time on weekdays up to a result day, from 4:00 AM when the page opened before it.
  * It reuses Spike watch's quote shape and hook (lib/spikes-now.ts, components/useLiveNow). Display only; nothing is
  * stored. Spec: docs/superpowers/specs/2026-12-07-extended-hours-design.md
  *
@@ -48,8 +48,8 @@ const WAIT_DAY_BEFORE = 3_600_000
 /**
  * The Pre-market forecast's Price now, at `now` (ISO), for a forecast settled on `resultDay` (its T+1): before 4:00 AM
  * New York time on that day 'early' (the action asks nothing of Yahoo; the page shows a dash): on a day before it, it
- * asks again in an hour, and on the day itself 5 seconds after 4:00 AM; then, as the lists (`extendedSchedule`), every
- * minute to before 8:00 PM and after that never; after the result day, never (the latest trade is asked once, while
+ * asks again in an hour, and on the day itself 5 seconds after 4:00 AM; then (`extendedSchedule`) every minute to
+ * before 8:00 PM and after that never; after the result day, never (the latest trade is asked once, while
  * the forecast's stocks are not all settled).
  */
 export function forecastSchedule(resultDay: string, now: string): { updates: Updates; next: number | null } {

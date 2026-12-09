@@ -34,8 +34,8 @@ export interface NavItem {
  * Day trade and is the first page under More; +5% Chance (the morning list of cheap stocks most likely to reach +5%
  * above the open, display only) follows Runners; Model top 10 (the same picks in the model's own order, owner
  * 2026-12-07) follows +5% Chance; Spike watch (the morning watch list of cheap stocks whose tradable shares just
- * shrank, display only) follows Model top 10; Pre & after hours (the cheap stocks moving 10% or more before the open
- * and after the close, display only, owner 2026-12-07) follows Spike watch.
+ * shrank, display only) follows Model top 10; Pre & after hours (owner 2026-12-07, display only; since 2026-12-09 the
+ * two forecasts of the cheap stocks most likely to spike after the close and before the open) follows Spike watch.
  * Track record joins with live grading (Plan 4c).
  */
 export const NAV: readonly NavItem[] = [

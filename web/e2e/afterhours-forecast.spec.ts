@@ -23,8 +23,8 @@ const recordCells = (page: Page, id: string) => card(page).getByTestId('ah-recor
 const pinServerClock = (page: Page, at: Date) =>
   page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
 const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
-/** Counts the page's server-action calls from now on (with no list and no pre-market night seeded, only the after-hours
- * forecast's `refreshAfterhoursNow`). */
+/** Counts the page's server-action calls from now on (with no pre-market night seeded, only the after-hours forecast's
+ * `refreshAfterhoursNow`). */
 function countAsks(page: Page): () => number {
   let asks = 0
   page.on('request', (r) => {
@@ -53,20 +53,47 @@ async function seedMonday(name: string | null = 'Zh One Corp') {
 
 test.beforeEach(resetData)
 
-test('the after-hours forecast sits first, above the pre-market forecast and the lists', async ({ page }) => {
+/** No trace of the movers lists the owner removed on 2026-12-09: no list, record, earlier lists or their notes. */
+async function expectNoMoversLists(page: Page) {
+  await expect(page.getByTestId('ext-list')).toHaveCount(0)
+  await expect(page.getByTestId('ext-record')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Earlier lists' })).toHaveCount(0)
+  await expect(page.getByTestId('ext-notes')).toHaveCount(0)
+  await expect(page.getByTestId('ext-error')).toHaveCount(0)
+}
+
+test('the menu opens Pre & after hours: the two forecasts only, the after-hours one first, and no movers list', async ({ page }) => {
+  // a movers list still in the tables (past rows stay): the page no longer shows it
   await seedExtendedDay()
   await seedExtendedRow()
   await seedForecastNight({ settledAt: '2026-12-09T00:35:00Z' })
   await seedForecastRow({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006 })
   await seedAhNight({ settledAt: '2026-12-08T01:35:00Z' })
   await seedAhRow({ status: 'settled', spiked: false, endChange: -0.006 })
-  await page.goto('/extended')
+
+  await page.goto('/')
+  const sidebar = page.getByRole('complementary', { name: 'Main' })
+  const names = await sidebar.getByRole('link').allTextContents()
+  expect(names[names.indexOf('Spike watch') + 1]).toBe('Pre & after hours')
+  await sidebar.getByRole('link', { name: 'Pre & after hours' }).click()
+  await expect(page).toHaveURL(/\/extended$/)
+  await expect(page.getByRole('heading', { name: 'Pre & after hours', level: 1 })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'Pre & after hours' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByText('Under $20 · moving before the open and after the close')).toBeVisible()
   await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+
   const afterhours = (await card(page).boundingBox())!
   const premarket = (await page.getByTestId('xf-card').boundingBox())!
-  const list = (await page.getByTestId('ext-list').boundingBox())!
   expect(afterhours.y + afterhours.height).toBeLessThanOrEqual(premarket.y)
-  expect(premarket.y + premarket.height).toBeLessThanOrEqual(list.y)
+  await expectNoMoversLists(page)
+})
+
+test('with nothing stored the page shows both empty cards and its line', async ({ page }) => {
+  await page.goto('/extended')
+  await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+  await expect(card(page).getByTestId('ah-empty')).toHaveText(AH_EMPTY_LINE)
+  await expect(page.getByTestId('xf-card')).toBeVisible()
+  await expectNoMoversLists(page)
 })
 
 test('the newest night shows its 10 highest chances with a live Price now', async ({ page }) => {
@@ -227,7 +254,7 @@ test('a missed night never shows', async ({ page }) => {
   await expect(card(page).getByTestId('ah-notes')).toHaveCount(0)
 })
 
-test('when the after-hours forecast cannot be read the page says so and still shows the rest', async ({ page }) => {
+test('when the after-hours forecast cannot be read the page says so and still shows the pre-market forecast', async ({ page }) => {
   await seedExtendedDay({ settledAt: '2026-12-09T00:30:00Z' })
   await seedExtendedRow({ status: 'settled', rOpen: 2.4, rLow: 2.2, rHigh: 2.6, rClose: 2.5, highChange: 0.04, closeChange: 0, up30: false, up50: false })
   await seedForecastNight({ settledAt: '2026-12-09T00:35:00Z' })
@@ -240,8 +267,8 @@ test('when the after-hours forecast cannot be read the page says so and still sh
     )
     await expect(card(page)).toHaveCount(0)
     await expect(page.getByTestId('xf-card')).toBeVisible()
-    await expect(page.getByTestId('ext-list')).toHaveCount(1)
-    await expect(page.getByTestId('ext-record')).toBeVisible()
+    await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+    await expectNoMoversLists(page)
   } finally {
     await sql`grant select on afterhours_forecast_days to authenticated`
   }

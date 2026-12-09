@@ -3,7 +3,6 @@ import {
   EMPTY_LINE,
   FORECAST_LINE,
   NOTES,
-  PAGE_LINE,
   RESULT_LABEL,
   afterHoursLine,
   chanceText,
@@ -86,8 +85,6 @@ describe('the title and label', () => {
       "Cheap US stocks most likely to spike in the next pre-market, by a model of tonight's after-hours trading: the 10 highest chances, built after 8 PM. A spike: 2 of 3 traded five-minute bars 10% or more above the first pre-market trade. A forecast, not a promise; nothing is ordered.",
     )
     expect(EMPTY_LINE).toBe('The first forecast is built after 8 PM New York time on a trading day.')
-    expect(PAGE_LINE).toMatch(/^First, a forecast/)
-    expect(PAGE_LINE).toContain('moves already happening')
     expect(waitLine('2026-12-08')).toBe('Price now starts at 4:00 AM New York time on Tuesday.')
   })
 
@@ -97,7 +94,7 @@ describe('the title and label', () => {
     expect(NOTES).toContain(
       'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
     )
-    for (const line of [...NOTES, FORECAST_LINE, PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell)\b/i)
+    for (const line of [...NOTES, FORECAST_LINE]) expect(line).not.toMatch(/\b(buy|sell)\b/i)
   })
 })
 

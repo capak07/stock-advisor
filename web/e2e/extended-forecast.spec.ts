@@ -1,9 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
-import { EMPTY_LINE as LISTS_EMPTY_LINE } from '../lib/extended'
 import { EMPTY_LINE, FORECAST_LINE, NONE_SCORED_LINE, NOTES, PARTIAL_LINE, RECORD_LINE } from '../lib/extended-forecast'
-import { nyAt, resetData, seedExtendedDay, seedExtendedRow, seedForecastNight, seedForecastRow, sql } from './db'
+import { nyAt, resetData, seedAhNight, seedAhRow, seedExtendedDay, seedExtendedRow, seedForecastNight, seedForecastRow, sql } from './db'
 
 const card = (page: Page) => page.getByTestId('xf-card')
 const rows = (page: Page) => card(page).getByTestId('xf-row')
@@ -15,7 +14,8 @@ const recordCells = (page: Page, id: string) => card(page).getByTestId('xf-recor
 const pinServerClock = (page: Page, at: Date) =>
   page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
 const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
-/** Counts the page's server-action calls from now on (with no list seeded, only the forecast's `refreshForecastNow`). */
+/** Counts the page's server-action calls from now on (with no after-hours night seeded, only the forecast's
+ * `refreshForecastNow`). */
 function countAsks(page: Page): () => number {
   let asks = 0
   page.on('request', (r) => {
@@ -38,16 +38,27 @@ async function seedTwelve() {
 
 test.beforeEach(resetData)
 
-test("the forecast sits above the lists, and the page's line says it comes first", async ({ page }) => {
+/** No trace of the movers lists the owner removed on 2026-12-09: no list, record, earlier lists or their notes. */
+async function expectNoMoversLists(page: Page) {
+  await expect(page.getByTestId('ext-list')).toHaveCount(0)
+  await expect(page.getByTestId('ext-record')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Earlier lists' })).toHaveCount(0)
+  await expect(page.getByTestId('ext-notes')).toHaveCount(0)
+  await expect(page.getByTestId('ext-error')).toHaveCount(0)
+}
+
+test("the forecast sits under the after-hours forecast, the page's line names both, and no movers list shows", async ({ page }) => {
+  // a movers list still in the tables (past rows stay): the page no longer shows it
   await seedExtendedDay()
   await seedExtendedRow()
   await seedForecastNight({ settledAt: '2026-12-09T00:35:00Z' })
   await seedForecastRow({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006 })
   await page.goto('/extended')
   await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+  const afterhours = (await page.getByTestId('ah-card').boundingBox())!
   const forecast = (await card(page).boundingBox())!
-  const list = (await page.getByTestId('ext-list').boundingBox())!
-  expect(forecast.y + forecast.height).toBeLessThanOrEqual(list.y)
+  expect(afterhours.y + afterhours.height).toBeLessThanOrEqual(forecast.y)
+  await expectNoMoversLists(page)
   // settled: the result carries the answer, with no Price now
   await expect(rows(page).first().getByTestId('xf-result')).toContainText('No spike')
   await expect(rows(page).first().getByTestId('xf-result')).toContainText('9:25 −0.6%')
@@ -217,20 +228,24 @@ test('before the first forecast the card says when it comes', async ({ page }) =
   await expect(card(page).getByTestId('xf-empty')).toHaveText(EMPTY_LINE)
   await expect(rows(page)).toHaveCount(0)
   await expect(card(page).getByTestId('xf-notes')).toHaveCount(0)
-  // the lists' own line before their first list, as before
-  await expect(page.getByText(LISTS_EMPTY_LINE)).toBeVisible()
+  // the page's one line, whatever is stored
+  await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
 })
 
-test('when the forecast cannot be read the page says so and still shows the lists', async ({ page }) => {
+test('when the forecast cannot be read the page says so and still shows the after-hours forecast', async ({ page }) => {
   await seedExtendedDay({ settledAt: '2026-12-09T00:30:00Z' })
   await seedExtendedRow({ status: 'settled', rOpen: 2.4, rLow: 2.2, rHigh: 2.6, rClose: 2.5, highChange: 0.04, closeChange: 0, up30: false, up50: false })
+  await seedAhNight({ settledAt: '2026-12-08T01:35:00Z' })
+  await seedAhRow({ status: 'settled', spiked: false, endChange: -0.006 })
   await sql`revoke select on extended_forecast_days from authenticated`
   try {
     await page.goto('/extended')
     await expect(page.getByTestId('xf-error')).toHaveText(/^The pre-market forecast could not load: permission denied for table extended_forecast_days/)
     await expect(card(page)).toHaveCount(0)
-    await expect(page.getByTestId('ext-list')).toHaveCount(1)
-    await expect(page.getByTestId('ext-record')).toBeVisible()
+    await expect(page.getByTestId('ah-card')).toBeVisible()
+    await expect(page.getByTestId('ah-row')).toHaveCount(1)
+    await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+    await expectNoMoversLists(page)
   } finally {
     await sql`grant select on extended_forecast_days to authenticated`
   }

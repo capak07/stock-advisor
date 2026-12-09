@@ -80,10 +80,6 @@ export interface ForecastData {
 /** How many of a night's highest chances the card shows, and how many movers the record compares them with. */
 export const TOP = 10
 
-/** The page's line once the forecast is there: the forecast first, the lists below it moves already happening. */
-export const PAGE_LINE =
-  'First, a forecast built after 8 PM: the cheap US stocks most likely to spike in the next pre-market. Below it, cheap US stocks trading at least 10% above the last close before the open or after the close: the 10 biggest moves, listed twice a trading day, moves already happening. Nothing is ordered.'
-
 export const FORECAST_LINE =
   "Cheap US stocks most likely to spike in the next pre-market, by a model of tonight's after-hours trading: the 10 highest chances, built after 8 PM. A spike: 2 of 3 traded five-minute bars 10% or more above the first pre-market trade. A forecast, not a promise; nothing is ordered."
 

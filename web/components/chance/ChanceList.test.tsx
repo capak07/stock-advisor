@@ -192,13 +192,15 @@ describe('ChanceList', () => {
       )
   })
 
-  it('shows how high the day went under a pick that reached +5%, and not under a miss or an open pick', () => {
-    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={[hit, miss, open]} />)
-    const [hitRow, missRow, openRow] = rowsOf(html)
-    expect(hitRow).toContain('data-testid="chance-day-high"')
-    expect(hitRow).toContain('high +15.0%') // opened 2.00, high 2.30
-    expect(missRow).not.toContain('chance-day-high')
-    expect(openRow).not.toContain('chance-day-high')
+  it('shows how high the day went above the open under every settled pick, whether it reached +5% or not', () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={[hit, miss, open, noPrice]} />)
+    const rowOf = (symbol: string) => rowsOf(html).find((row) => row.includes(symbol)) ?? ''
+    expect(rowOf('JAGX')).toContain('data-testid="chance-day-high"')
+    expect(rowOf('JAGX')).toContain('high +15.0%') // opened 2.00, high 2.30
+    expect(rowOf('SNDL')).toContain('data-testid="chance-day-high"')
+    expect(rowOf('SNDL')).toContain('high +4.0%') // opened 2.00, high 2.08, closed 1.80: -10.0%
+    expect(rowOf('MULN')).not.toContain('chance-day-high') // open: not settled yet
+    expect(rowOf('GNS')).not.toContain('chance-day-high') // no price
   })
 
   it('adds a Price now column before the result, and a Refresh button, only when given live prices', () => {

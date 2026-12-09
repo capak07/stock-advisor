@@ -43,14 +43,15 @@ const shownOf = (picks: ChancePick[], order: ChanceOrder) => {
 }
 
 /**
- * The result on US$100 at the open: what a settled pick did, or why it has no result. A pick that reached +5% also
- * shows how high the day went above the open ("high +8.6%"; owner 2026-12-07).
+ * The result on US$100 at the open: what a settled pick did, or why it has no result. Every settled pick also shows
+ * how high the day went above the open ("high +8.6%"): one that reached +5% (owner 2026-12-07) and one that did not
+ * (owner 2026-12-09).
  */
 function Result({ p }: { p: ChancePick }) {
   if (p.status === 'open') return <span className="sub">Not settled yet</span>
   if (p.status === 'no_price' || p.resultPct === null) return <span className="sub">No price</span>
   const tone = toneOf(p.resultPct)
-  const high = p.status === 'hit' ? dayHighPct(p) : null
+  const high = dayHighPct(p) // null unless settled
   return (
     <>
       <span className={`num ${tone}`}>{p.status === 'hit' ? 'Reached +5%' : fmtPct(p.resultPct)}</span>
@@ -199,7 +200,7 @@ const OrderLine = ({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }
  * pre-market move (its own column: the list is ranked by it) over its price and time, the model's chance of
  * reaching +5% above the open over its rank of the 30 ("Model #4 of 30"), its likely high (and, once settled,
  * whether the high got there), the previous close and its move, and, once settled, what US$100 at the open did
- * (with how high the day went when it reached +5%). With `refresh` (the page passes the server action
+ * (with how high the day went above the open). With `refresh` (the page passes the server action
  * `refreshChanceNow`), a Price now column and a Refresh button (owner 2026-12-07): each stock's live price and its
  * change since today's open, asked when the page opens, every minute in the list day's session while the tab is in
  * view (from the open when the page opened before it) and on Refresh, never stored (components/useLiveNow). With

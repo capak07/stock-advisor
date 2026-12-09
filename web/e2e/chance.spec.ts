@@ -196,7 +196,7 @@ test('one list a morning, stacked into blocks on a phone, with nothing scrolling
   await expect(first.locator('td.ch-chance .ch-k')).toBeVisible()
 })
 
-test('the newest list prices each stock live with its change since the open, and a pick that reached +5% shows how high it went', async ({ page }) => {
+test('the newest list prices each stock live with its change since the open, and each settled pick shows how high it went', async ({ page }) => {
   // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$1.45 with an open of US$1.40, timed on the latest
   // weekday before today: the newest list is that day's, so its quotes are from the list's day
   await seedPlus5Model()
@@ -212,12 +212,13 @@ test('the newest list prices each stock live with its change since the open, and
   await expect(newest.getByTestId('chance-now-status')).toHaveText(/^Live prices for 10 of 10\. \d{1,2}:\d{2} [AP]M New York time\.$/)
   await expect(newest.getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
 
-  // an earlier morning has no live column; its hit shows the day's high above the open (2.00 to 2.20), its misses don't
+  // an earlier morning has no live column; each pick shows the day's high above the open: the hit's (2.00 to 2.20)
+  // and the misses' (2.00 to 2.06) too
   const fold = folds(page)
   await fold.locator('summary').click()
   await expect(fold.getByTestId('chance-pick')).toHaveCount(10)
   await expect(fold.getByTestId('chance-now')).toHaveCount(0)
-  await expect(fold.getByTestId('chance-day-high')).toHaveText(['high +10.0%'])
+  await expect(fold.getByTestId('chance-day-high')).toHaveText(['high +10.0%', ...Array(9).fill('high +3.0%')])
   await expect(fold.getByTestId('chance-pick').first().getByTestId('chance-day-high')).toBeVisible()
 })
 

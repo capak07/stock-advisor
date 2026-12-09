@@ -8,7 +8,7 @@ import pytest
 from advisor.store import repo
 from advisor.store.db import MIGRATIONS_DIR
 
-OWNER =uuid.UUID("00000000-0000-0000-0000-000000000001")
+OWNER = uuid.UUID("00000000-0000-0000-0000-000000000001")
 STRANGER = uuid.UUID("00000000-0000-0000-0000-000000000002")
 AAPL_LOT = (
     "insert into lots (account, symbol, asset_type, qty, price, currency, fx_rate_cad, bought_at)"

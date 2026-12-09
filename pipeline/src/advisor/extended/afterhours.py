@@ -20,7 +20,8 @@ Build:
 3. Each stock is scored (afterhours_rule.score: T-1's dollar volume, no split T-5..T, the 15% checks; the inputs read
    T's bars through the 3:25 PM bar and the daily bars through T-1) and given its chance (afterhours_model). Stored
    in one transaction: the CHANCE_TOP highest chances (chance_rank) and the MOVERS_TOP biggest movers at 3:30 PM
-   (move_rank), one row per stock in either, each with P0 and its time, and the night's row.
+   (move_rank), one row per stock in either, each with P0 and its time and its likely high (afterhours_high, a
+   fraction above P0; null when it cannot be computed: an error is logged, never fatal), and the night's row.
 Nothing is written on a failed build: no active US stocks, Yahoo answered for fewer than FAILED_BELOW of the
 universe, the daily fetch failed, its bars held T-1 for fewer than FAILED_BELOW of the stocks asked, or the build ran
 past 4:45 PM. Fewer than PARTIAL_BELOW of either: stored and marked partial. One stock's answer of a shape not
@@ -66,7 +67,7 @@ import psycopg
 
 from advisor.daytrade.bars import CLOSE, YahooClient
 from advisor.daytrade.scan import Listing
-from advisor.extended import afterhours_model
+from advisor.extended import afterhours_high, afterhours_model
 from advisor.extended import afterhours_store as store
 from advisor.extended.afterhours_rule import (
     Day410,
@@ -166,6 +167,16 @@ def _held(rows: Sequence[DailyRow], day: date) -> bool:
     return any(row.day == day and row.close > 0 for row in rows)
 
 
+def _likely_high(symbol: str, features: Mapping[str, float | None]) -> float | None:
+    """The stock's likely high (afterhours_high), None when it cannot be computed. An error is logged and the row is
+    stored without an estimate: the night's list is still built."""
+    try:
+        return afterhours_high.likely_high(features)
+    except Exception:  # noqa: BLE001 - display only: one stock's estimate must not stop the night
+        log.warning("after-hours forecast likely high for %s not computed", symbol, exc_info=True)
+        return None
+
+
 def night_rows(
     night: Night,
     quotes: Mapping[str, Reading],
@@ -173,8 +184,8 @@ def night_rows(
     names: Mapping[str, str | None],
 ) -> list[dict]:
     """The stored rows: the CHANCE_TOP highest chances and the MOVERS_TOP biggest movers at 3:30 PM, one row per
-    stock in either, by chance rank then move rank (nothing is written here). `quotes` give P0's time and Yahoo's
-    name; `names` the universe's, used without Yahoo's."""
+    stock in either, by chance rank then move rank (nothing is written here), each with its likely high (None when
+    it cannot be computed). `quotes` give P0's time and Yahoo's name; `names` the universe's, used without Yahoo's."""
     raw = {symbol: afterhours_model.raw_chance(s.features) for symbol, s in scored.items()}
     movers = movers_order(scored)
     by_chance = chance_order(raw, scored)
@@ -192,7 +203,7 @@ def night_rows(
             "chance": afterhours_model.calibrated(raw[symbol]), "raw_chance": raw[symbol],
             "p0": s.p0, "p0_at": quote.price_at if s.has_ah else closed_at, "t_close": s.t_close,
             "day_change": s.day_change, "ah_move": s.ah_move, "dollar_volume": s.dollar_volume,
-            "dollar_multiple": s.dollar_multiple,
+            "dollar_multiple": s.dollar_multiple, "likely_high": _likely_high(symbol, s.features),
         })
     return rows
 

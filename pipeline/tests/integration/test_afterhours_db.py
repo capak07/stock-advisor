@@ -1,4 +1,4 @@
-"""The After-hours forecast against a real database: the store (migration 0028), then the job: built once from
+"""The After-hours forecast against a real database: the store (migrations 0028, 0029), then the job: built once from
 4:11 PM, a missed night named once, nothing on an early close, the evening settled from 8:30 PM, a late settle, the
 20-night check and the skip before 0028.
 
@@ -43,7 +43,7 @@ def row(symbol: str, chance_rank: int | None = None, move_rank: int | None = Non
     return {"day": day, "symbol": symbol, "name": f"{symbol} Corp", "chance_rank": chance_rank,
             "move_rank": move_rank, "chance": 0.31, "raw_chance": 0.42, "p0": 1.5, "p0_at": et(day, 16, 10),
             "t_close": 1.45, "day_change": 0.21, "ah_move": 0.034, "dollar_volume": 2_400_000,
-            "dollar_multiple": 1.8, **over}
+            "dollar_multiple": 1.8, "likely_high": 0.049, **over}
 
 
 def ids(db, day: date = T) -> dict[str, int]:
@@ -128,6 +128,19 @@ def test_open_rows_and_closing_a_night(db):
     aaa = db.execute("select * from afterhours_forecast where id = %s", (got["AAA"],)).fetchone()
     assert (aaa["status"], aaa["spiked"], float(aaa["end_price"]), float(aaa["high_change"])) == (
         "settled", True, 1.62, 0.2)
+
+
+def test_a_rows_likely_high_is_stored_and_the_settle_never_changes_it(db):
+    rows = [row("AAA", 1), row("BBB", 2, likely_high=None), row("CCC", 3, likely_high=-0.012)]
+    assert store.insert_night(db, night(), rows) == 3
+    got = ids(db)
+    store.settle_row(db, got["AAA"], end_price=1.62, end_change=0.08, high_change=0.2, spiked=True, status="settled")
+    with pytest.raises(ValueError, match="likely_high"):
+        store.settle_row(db, got["BBB"], likely_high=0.3, status="settled")
+    stored = stocks(db)
+    assert float(stored["AAA"]["likely_high"]) == pytest.approx(0.049) and stored["AAA"]["status"] == "settled"
+    assert stored["BBB"]["likely_high"] is None and stored["BBB"]["status"] == "open"
+    assert float(stored["CCC"]["likely_high"]) == pytest.approx(-0.012)
 
 
 def test_the_check_counts_the_first_20_built_nights(db):
@@ -295,6 +308,7 @@ def test_the_night_is_built_once_at_4_11_and_never_rebuilt(db):
     for r in stored.values():  # the calibration's lowest step is 0
         assert 0 < float(r["raw_chance"]) < 1
         assert float(r["chance"]) == pytest.approx(afterhours_model.calibrated(float(r["raw_chance"])))
+        assert r["likely_high"] is not None and float(r["likely_high"]) > -1
 
     # 4:25 PM: stored, so nothing is due, nothing is asked and no night is named missed
     assert run(db, et(T, 16, 25), calls) == IDLE
@@ -341,6 +355,7 @@ def test_the_evening_settles_from_8_30_pm(db):
     store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)
     calls = Calls()
     assert run(db, et(T, 16, 11), calls)["built"] == "2026-12-07"
+    likely_highs = {s: r["likely_high"] for s, r in stocks(db).items()}
     calls.settle_answers = SETTLE
 
     assert run(db, et(T, 20, 29), calls) == IDLE  # after hours is not over
@@ -357,6 +372,7 @@ def test_the_evening_settles_from_8_30_pm(db):
     assert float(bbb["high_change"]) == pytest.approx(0.05)
     assert (ccc["status"], ccc["spiked"], ccc["end_price"]) == ("no_trade", False, None)
     assert nights(db)[1]["settled_at"] is not None
+    assert {s: r["likely_high"] for s, r in stored.items()} == likely_highs  # the settle never changes it
 
 
 def test_a_late_settle_voids_a_split_and_gives_up_after_5_sessions(db):

@@ -12,7 +12,7 @@ import psycopg
 import pytest
 
 from advisor.daytrade.scan import Listing
-from advisor.extended import afterhours, afterhours_model
+from advisor.extended import afterhours, afterhours_high, afterhours_model
 from advisor.extended.afterhours import (
     BUILD_BY,
     CHANCE_TOP,
@@ -302,6 +302,36 @@ def scored(raw: float, day_change: float | None, p0: float = 1.0) -> Scored410:
 def quote_of(s: Scored410, name: str | None = None) -> Reading:
     return Reading(base_close=s.t_close, base_at=et(T, 16, 0), prev_close=None, volume=None, name=name,
                    price=s.p0 if s.has_ah else None, price_at=et(T, 16, 10) if s.has_ah else None)
+
+
+HIGH_STOCKS = {"AAA": scored(0.3, 0.1), "BBB": scored(0.2, 0.5), "CCC": scored(0.1, 0.2)}
+
+
+def high_rows(monkeypatch) -> dict[str, dict]:
+    monkeypatch.setattr(afterhours_model, "raw_chance", lambda features: features["rel_dv"])
+    quotes = {s: quote_of(v) for s, v in HIGH_STOCKS.items()}
+    return {r["symbol"]: r for r in night_rows(NIGHT, quotes, HIGH_STOCKS, {})}
+
+
+def test_each_stored_row_carries_its_likely_high(monkeypatch):
+    rows = high_rows(monkeypatch)
+    assert set(rows) == set(HIGH_STOCKS)
+    for symbol, r in rows.items():  # chance rows and movers alike
+        assert r["likely_high"] == afterhours_high.likely_high(HIGH_STOCKS[symbol].features) > -1
+
+
+def test_a_likely_high_that_cannot_be_computed_is_none_and_the_row_is_still_stored(monkeypatch):
+    real = afterhours_high.likely_high
+
+    def flaky(features):
+        if features["rel_dv"] == 0.2:
+            raise ValueError("boom")
+        return None if features["rel_dv"] == 0.1 else real(features)
+
+    monkeypatch.setattr(afterhours_high, "likely_high", flaky)
+    rows = high_rows(monkeypatch)
+    assert rows["AAA"]["likely_high"] == real(HIGH_STOCKS["AAA"].features)
+    assert rows["BBB"]["likely_high"] is None and rows["CCC"]["likely_high"] is None and len(rows) == 3
 
 
 def test_the_stored_rows_are_the_30_highest_chances_and_the_10_biggest_movers_at_3_30(monkeypatch):

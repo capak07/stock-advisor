@@ -6,8 +6,9 @@ import psycopg
 import pytest
 
 from advisor.store import repo
+from advisor.store.db import MIGRATIONS_DIR
 
-OWNER = uuid.UUID("00000000-0000-0000-0000-000000000001")
+OWNER =uuid.UUID("00000000-0000-0000-0000-000000000001")
 STRANGER = uuid.UUID("00000000-0000-0000-0000-000000000002")
 AAPL_LOT = (
     "insert into lots (account, symbol, asset_type, qty, price, currency, fx_rate_cad, bought_at)"
@@ -1080,6 +1081,22 @@ def test_an_afterhours_night_keeps_one_row_per_symbol_and_rank_and_goes_with_its
         db.execute("update afterhours_forecast set status = %s where symbol = 'AAA'", (status,))
     db.execute("delete from afterhours_forecast_days")
     assert db.execute("select count(*) as n from afterhours_forecast").fetchone()["n"] == 0
+
+
+def test_an_afterhours_row_keeps_a_likely_high_or_none(db):
+    db.execute(AFTERHOURS_DAY)
+    db.execute(AFTERHOURS_ROW, ("AAA", 1, None))
+    read = "select likely_high from afterhours_forecast"
+    assert db.execute(read).fetchone()["likely_high"] is None
+    for value in (0.049, -0.012, 0.0):
+        db.execute("update afterhours_forecast set likely_high = %s", (value,))
+        assert float(db.execute(read).fetchone()["likely_high"]) == pytest.approx(value)
+    column = db.execute("select data_type, is_nullable from information_schema.columns"
+                        " where table_name = 'afterhours_forecast' and column_name = 'likely_high'").fetchone()
+    assert (column["data_type"], column["is_nullable"]) == ("numeric", "YES")
+    # production had the column before the branch: the file runs again without an error or a change
+    db.execute((MIGRATIONS_DIR / "0029_afterhours_likely_high.sql").read_text("utf-8"))
+    assert float(db.execute(read).fetchone()["likely_high"]) == pytest.approx(0.0)
 
 
 def test_runners_max_loss_defaults_to_50(owned_db):

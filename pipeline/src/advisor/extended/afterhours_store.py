@@ -1,5 +1,5 @@
 """Every SQL statement of the After-hours forecast (tables afterhours_forecast_days and afterhours_forecast,
-migration 0028).
+migration 0028; afterhours_forecast.likely_high, migration 0029).
 
 Functions take an open autocommit connection; the caller holds the transaction. SQL names come only from the
 column tuples here, never from a caller's keys.
@@ -16,7 +16,7 @@ DAY_COLUMNS = ("day", "cutoff", "universe", "answered", "in_band", "scored", "pa
 # Every column the job sets when it stores a stock's afterhours_forecast row.
 ROW_COLUMNS = (
     "day", "symbol", "name", "chance_rank", "move_rank", "chance", "raw_chance", "p0", "p0_at", "t_close",
-    "day_change", "ah_move", "dollar_volume", "dollar_multiple",
+    "day_change", "ah_move", "dollar_volume", "dollar_multiple", "likely_high",
 )
 # The columns the settle may change.
 SETTLE_FIELDS = ("end_price", "end_change", "high_change", "spiked", "status")

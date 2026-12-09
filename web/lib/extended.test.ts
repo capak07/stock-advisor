@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import type { NowQuote } from './spikes-now'
 import {
   asOfLabel,
   baseLine,
   byNewest,
+  closeLine,
   footLine,
   listTally,
   listable,
@@ -179,5 +181,28 @@ describe('listTally', () => {
       settled({ symbol: 'K', rank: 11, up30: true, up50: true, closeChange: 1 }),
     ]
     expect(listTally(rows)).toEqual({ settled: 3, up30: 2, up50: 1, medianClose: 0.1 })
+  })
+})
+
+describe('closeLine', () => {
+  const quote = (fromClose?: { close: number; session: 'pre' | 'day' | 'post' }): NowQuote => ({
+    price: 0.5553,
+    dayHigh: null,
+    open: null,
+    at: '2026-12-09T00:55:00Z',
+    ...(fromClose ? { fromClose } : {}),
+  })
+
+  it("measures the latest trade from its close, in a broker's words for the session", () => {
+    const after = closeLine(quote({ close: 0.399, session: 'post' }))
+    expect(after?.text).toBe('+39.2% after hours')
+    expect(after?.change).toBeCloseTo(0.5553 / 0.399 - 1, 10)
+    expect(after?.title).toBe("From the day's close")
+    expect(closeLine(quote({ close: 0.617, session: 'pre' }))).toMatchObject({ text: '\u221210.0% pre-market', title: 'From the last close' })
+    expect(closeLine(quote({ close: 0.5553, session: 'day' }))).toMatchObject({ change: 0, text: '0.0% today', title: 'From the previous close' })
+  })
+
+  it('gives none without a close', () => {
+    expect(closeLine(quote())).toBeNull()
   })
 })

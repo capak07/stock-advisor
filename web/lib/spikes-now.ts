@@ -37,6 +37,12 @@ export interface NowQuote {
    * York day, its close and its bar's end (ISO), as the forecast's R; absent when the chart has none.
    */
   firstPremarket?: { price: number; at: string }
+  /**
+   * Pre & after hours only (lib/extended-now.ts): the close the latest trade is measured from, as a broker shows it, by
+   * the session of that trade: after hours from that day's close, pre-market from the last close, during the day from
+   * the close before it; absent when Yahoo leaves that close out (lib/extended.ts closeLine).
+   */
+  fromClose?: { close: number; session: 'pre' | 'day' | 'post' }
 }
 
 /** What the page's Refresh gets back (the server action `refreshSpikeNow`). */

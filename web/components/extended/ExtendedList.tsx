@@ -3,6 +3,7 @@
 import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { K, dayTitle, toneOf } from '@/components/ListCells'
+import { CloseLine } from '@/components/extended/CloseLine'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   EMPTY_LIST_LINE,
@@ -60,10 +61,11 @@ function Result({ row }: { row: ExtendedRow }) {
 const BAR_MS = 5 * 60_000
 
 /**
- * The Price now cell: the latest trade (pre- and after-hours included) over its change since the listing price. Blank
- * until the first prices arrive and for a stock not asked; "No live price" for a stock Yahoo didn't price; "No trade
- * since listed" for a quote older than the listing price's bar (Yahoo's regular close, before the next pre-market
- * trade), which would otherwise read as a move.
+ * The Price now cell: the latest trade (pre- and after-hours included) over its change from the close as a broker shows
+ * it ("+39.2% after hours", components/extended/CloseLine) and its change since the listing price. Blank until the
+ * first prices arrive and for a stock not asked; "No live price" for a stock Yahoo didn't price; "No trade since
+ * listed" for a quote older than the listing price's bar (Yahoo's regular close, before the next pre-market trade),
+ * which would otherwise read as a move.
  */
 function PriceNow({ row, now }: { row: ExtendedRow; now: Now }) {
   if (!now.asked.has(row.symbol)) return null
@@ -74,8 +76,9 @@ function PriceNow({ row, now }: { row: ExtendedRow; now: Now }) {
   return (
     <>
       <span className="num">{fmtPrice(quote.price, 'USD')}</span>
+      <CloseLine quote={quote} testId="ext-now-close" />
       {since !== null && (
-        <div className={`sub num ${toneOf(since)}`.trimEnd()} title="Since the listing price">
+        <div className={`sub num ${toneOf(since)}`.trimEnd()} title="Since the listing price" data-testid="ext-now-since">
           {`${fmtPct(since * 100)} since listed`}
         </div>
       )}

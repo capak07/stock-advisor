@@ -103,8 +103,9 @@ test('Price now from 4:00 AM on the result day: the latest trade, and its change
   await expect(now.nth(0)).toContainText('US$112.00')
   await expect(now.nth(0)).not.toContainText('since first trade')
   await expect(now.nth(1)).toContainText('US$112.00')
-  await expect(now.nth(1)).toContainText('+12.0% since first trade')
-  await expect(now.nth(1).locator('.sub')).toHaveClass(/\bgain\b/)
+  await expect(now.nth(1).getByTestId('xf-now-close')).toHaveText('+12.0% today')
+  await expect(now.nth(1).getByTestId('xf-now-since')).toHaveText('+12.0% since first trade')
+  await expect(now.nth(1).getByTestId('xf-now-since')).toHaveClass(/\bgain\b/)
   await expect(now.nth(2)).toHaveText(/No live price/)
   await expect(card(page).getByTestId('xf-now-status')).toHaveText(
     new RegExp(`^Live prices for 2 of 3, pre- and after-hours included\\. ${STATUS_TIME} Updates every minute\\.$`),

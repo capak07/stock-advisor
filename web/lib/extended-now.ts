@@ -76,9 +76,47 @@ interface ChartResult {
   indicators?: { quote?: { close?: unknown }[] }
 }
 
-/** A five-minute bar in seconds; the regular session opens at 9:30 AM New York time (minutes after midnight). */
+/** A five-minute bar in seconds; the regular session runs 9:30 AM to 4:00 PM New York time (minutes after midnight). */
 const BAR_S = 300
 const SESSION_OPEN = 9 * 60 + 30
+const SESSION_CLOSE = 16 * 60
+
+const isoOf = (seconds: number): string => new Date(seconds * 1000).toISOString()
+
+/**
+ * The regular session's hours on New York `day`, in minutes after midnight: Yahoo's trading period when it is that
+ * day's (a 1:00 PM early close included), else 9:30 AM to 4:00 PM.
+ */
+function regularHours(meta: Record<string, unknown>, day: string): { open: number; close: number } {
+  const regular = (meta.currentTradingPeriod as { regular?: { start?: unknown; end?: unknown } } | undefined)?.regular
+  const start = regular?.start
+  const end = regular?.end
+  if (typeof start === 'number' && typeof end === 'number' && end > start && nyTime(isoOf(start)).day === day) {
+    return { open: nyTime(isoOf(start)).minutes, close: nyTime(isoOf(end)).minutes }
+  }
+  return { open: SESSION_OPEN, close: SESSION_CLOSE }
+}
+
+/**
+ * The close a trade at `stamp` (its bar's start, in seconds) is measured from, as a broker shows it, by its session:
+ * after the regular session, Yahoo's regular-market price when its time is that same day (the day's close); before
+ * it, the regular-market price when its time is an earlier day (the last close); during it, the previous close.
+ * Null when Yahoo leaves that close out or its time does not fit.
+ */
+function closeOf(meta: Record<string, unknown>, stamp: number): NowQuote['fromClose'] | null {
+  const bar = nyTime(isoOf(stamp))
+  const hours = regularHours(meta, bar.day)
+  if (bar.minutes >= hours.open && bar.minutes < hours.close) {
+    const previous = meta.chartPreviousClose ?? meta.previousClose
+    return positive(previous) ? { close: previous, session: 'day' } : null
+  }
+  const price = meta.regularMarketPrice
+  const time = meta.regularMarketTime
+  if (!positive(price) || typeof time !== 'number') return null
+  const closeDay = nyTime(isoOf(time)).day
+  if (bar.minutes >= hours.close) return closeDay === bar.day ? { close: price, session: 'post' } : null
+  return closeDay < bar.day ? { close: price, session: 'pre' } : null
+}
 
 /**
  * The first traded pre-market bar of New York's `day` (4:00 AM to before the 9:30 AM open), as the pipeline's
@@ -103,7 +141,8 @@ function firstPremarketOf(stamps: unknown[], closes: unknown[], day: string): { 
  * session's price; null for anything but a positive US$ price. `at` is that bar's start (or Yahoo's regular-market
  * time). The day high and the open are left out: this page measures from the listing price. With a traded bar, also
  * the first traded pre-market bar of that bar's New York day (`firstPremarket`, the Pre-market forecast's R) when the
- * chart has one.
+ * chart has one, and the close a broker measures that trade from (`fromClose`, owner 2026-12-08: "like on wealthsimple
+ * I see 39% after hours") when Yahoo gives it.
  */
 export function parseExtendedNow(body: unknown): NowQuote | null {
   const result = (body as { chart?: { result?: ChartResult[] | null } } | null)?.chart?.result?.[0]
@@ -116,9 +155,17 @@ export function parseExtendedNow(body: unknown): NowQuote | null {
       const stamp = stamps[i]
       const close = closes[i]
       if (typeof stamp === 'number' && positive(close)) {
-        const at = new Date(stamp * 1000).toISOString()
+        const at = isoOf(stamp)
         const first = firstPremarketOf(stamps, closes, nyTime(at).day)
-        return { price: close, dayHigh: null, open: null, at, ...(first ? { firstPremarket: first } : {}) }
+        const fromClose = closeOf(meta, stamp)
+        return {
+          price: close,
+          dayHigh: null,
+          open: null,
+          at,
+          ...(first ? { firstPremarket: first } : {}),
+          ...(fromClose ? { fromClose } : {}),
+        }
       }
     }
   }

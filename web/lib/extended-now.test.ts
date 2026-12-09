@@ -70,11 +70,13 @@ const T = [1_796_689_200, 1_796_689_500, 1_796_689_800]
 
 describe('parseExtendedNow', () => {
   it('takes the last bar that traded, pre- and after-hours included', () => {
+    // Yahoo's regular-market time is the 4:00 PM close of the same Monday: the bar is measured from that close
     expect(parseExtendedNow(chart(T, [2.9, 2.97, null]))).toEqual({
       price: 2.97,
       dayHigh: null,
       open: null,
       at: new Date(T[1] * 1000).toISOString(),
+      fromClose: { close: 2.23, session: 'post' },
     })
   })
 
@@ -110,6 +112,61 @@ describe('parseExtendedNow', () => {
     expect(parseExtendedNow(chart([s('04:05:00', '2026-12-07'), s('10:00:00')], [2, 3]))?.firstPremarket).toBeUndefined()
     // nor with no traded bar (the regular session's price)
     expect(parseExtendedNow(chart([s('04:05:00')], [null]))?.firstPremarket).toBeUndefined()
+  })
+})
+
+describe('parseExtendedNow: the close the latest trade is measured from, as a broker shows it', () => {
+  /** Epoch seconds of New York's clock (EST) on Tue 2026-12-08 or `date`. */
+  const s = (clock: string, date = '2026-12-08') => Date.parse(`${date}T${clock}-05:00`) / 1000
+  /** Yahoo's regular-market time after Tuesday's close: one second past 4:00 PM. */
+  const closed = s('16:00:01')
+
+  it("after the close, from that day's close: after hours", () => {
+    const body = chart([s('19:50:00'), s('19:55:00')], [0.55, 0.5553], { regularMarketPrice: 0.399, regularMarketTime: closed, chartPreviousClose: 0.227 })
+    expect(parseExtendedNow(body)?.fromClose).toEqual({ close: 0.399, session: 'post' })
+    // the first after-hours bar starts at 4:00 PM, a second before Yahoo's regular-market time
+    const first = chart([s('16:00:00')], [0.42], { regularMarketPrice: 0.399, regularMarketTime: closed })
+    expect(parseExtendedNow(first)?.fromClose).toEqual({ close: 0.399, session: 'post' })
+  })
+
+  it('before the open, from the last close: pre-market', () => {
+    const body = chart([s('08:00:00', '2026-12-09')], [0.6], { regularMarketPrice: 0.399, regularMarketTime: closed, chartPreviousClose: 0.227 })
+    expect(parseExtendedNow(body)?.fromClose).toEqual({ close: 0.399, session: 'pre' })
+  })
+
+  it('during the day, from the close before it: today', () => {
+    const body = chart([s('10:00:00')], [0.45], { regularMarketPrice: 0.45, regularMarketTime: s('10:04:00'), chartPreviousClose: 0.227 })
+    expect(parseExtendedNow(body)?.fromClose).toEqual({ close: 0.227, session: 'day' })
+    expect(parseExtendedNow(chart([s('15:55:00')], [0.45], { previousClose: 0.3 }))?.fromClose).toEqual({ close: 0.3, session: 'day' })
+  })
+
+  it("takes the day's hours from Yahoo's trading period when it is that day's: on a 1:00 PM close, 1:30 PM is after hours", () => {
+    const day = '2026-11-27' // the day after Thanksgiving: the regular session ends at 1:00 PM
+    const meta = { regularMarketPrice: 1.8, regularMarketTime: s('13:00:01', day), chartPreviousClose: 1.5 }
+    const period = (date: string) => ({ regular: { start: s('09:30:00', date), end: s('13:00:00', date) } })
+    expect(parseExtendedNow(chart([s('13:30:00', day)], [2], { ...meta, currentTradingPeriod: period(day) }))?.fromClose).toEqual({
+      close: 1.8,
+      session: 'post',
+    })
+    // another day's trading period is not this bar's: the usual 9:30 AM to 4:00 PM
+    expect(parseExtendedNow(chart([s('13:30:00', day)], [2], { ...meta, currentTradingPeriod: period('2026-11-30') }))?.fromClose).toEqual({
+      close: 1.5,
+      session: 'day',
+    })
+  })
+
+  it('gives none when Yahoo leaves the close out or its time does not fit the session', () => {
+    // during the day with no previous close
+    expect(parseExtendedNow(chart([s('10:00:00')], [3], { regularMarketTime: s('10:04:00') }))?.fromClose).toBeUndefined()
+    // after hours, a regular-market time of another day is not that day's close
+    expect(parseExtendedNow(chart([s('17:00:00')], [3], { regularMarketTime: s('16:00:01', '2026-12-07') }))?.fromClose).toBeUndefined()
+    // before the open, a regular-market time of the same day is not the last close
+    expect(parseExtendedNow(chart([s('08:00:00')], [3], { regularMarketTime: s('09:31:00') }))?.fromClose).toBeUndefined()
+    // no regular-market time, or no positive close
+    expect(parseExtendedNow(chart([s('17:00:00')], [3], { regularMarketTime: undefined }))?.fromClose).toBeUndefined()
+    expect(parseExtendedNow(chart([s('10:00:00')], [3], { chartPreviousClose: 0 }))?.fromClose).toBeUndefined()
+    // with no traded bar, the price is Yahoo's regular-market price: no change to show
+    expect(parseExtendedNow(chart([s('17:00:00')], [null], { regularMarketTime: closed }))?.fromClose).toBeUndefined()
   })
 })
 

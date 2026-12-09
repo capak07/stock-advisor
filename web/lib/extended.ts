@@ -8,6 +8,7 @@
 
 import { etClock } from './daytrade'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
+import type { NowQuote } from './spikes-now'
 
 export type ExtendedSession = 'pre' | 'post'
 export type ExtendedStatus = 'open' | 'settled' | 'void' | 'no_price'
@@ -86,7 +87,7 @@ export const RECORD_LINE = "From the listing price to the next regular session's
 /** The page's limits, one line each. */
 export const NOTES: readonly string[] = [
   'Listed: US stocks that closed between US$0.20 and US$20 with at least US$250,000 traded that day, now 10% or more above that close, with trades in at least 3 five-minute bars of the session and 2 of the last 3 traded bars 10% or more above it. After hours is listed as of 7:30 PM New York time; pre-market when the morning job runs, about 8:25 AM (never after 9:15).',
-  "The price is Yahoo's last trade in a finished five-minute bar by the listing time; Price now is Yahoo's latest trade, pre- and after-hours included.",
+  "The price is Yahoo's last trade in a finished five-minute bar by the listing time; Price now is Yahoo's latest trade, pre- and after-hours included, with its change from the close as a broker shows it (after hours from that day's close, pre-market from the last close, during the day from the previous close) and since the listing price.",
   'Yahoo gives no pre- or after-hours volume, so the five-minute bars with a trade stand in for it.',
   "Results run from the listing price to the next regular session's high and close; a stock that split in between is void.",
   'Pre- and after-hours trading is thin: a few shares can move the price a long way, and spreads are wide.',
@@ -117,6 +118,28 @@ export const listedLabel = (shown: number, matched: number): string =>
 
 /** The list's time: "as of 7:30 PM". */
 export const asOfLabel = (day: ExtendedDay): string => `as of ${etClock(day.cutoff)}`
+
+type CloseSession = NonNullable<NowQuote['fromClose']>['session']
+
+/** A broker's words for a change from the close, by the session of the trade, and what it is measured from. */
+const CLOSE_WORDS: Record<CloseSession, { words: string; title: string }> = {
+  pre: { words: 'pre-market', title: 'From the last close' },
+  day: { words: 'today', title: 'From the previous close' },
+  post: { words: 'after hours', title: "From the day's close" },
+}
+
+/**
+ * Under a Price now (owner 2026-12-08: "like on wealthsimple I see 39% after hours"): the latest trade's change from
+ * the close a broker measures it from (lib/extended-now.ts `fromClose`), in its words: "+39.2% after hours",
+ * "+8.0% pre-market", "−3.1% today". Null when Yahoo gave no such close.
+ */
+export function closeLine(quote: NowQuote): { change: number; text: string; title: string } | null {
+  const from = quote.fromClose
+  if (!from || !(from.close > 0)) return null
+  const change = quote.price / from.close - 1
+  const { words, title } = CLOSE_WORDS[from.session]
+  return { change, text: `${fmtPct(change * 100)} ${words}`, title }
+}
 
 /** Why listed, line 1: the session (bold on the page) and how many five-minute bars traded. */
 export const slotsLine = (row: ExtendedRow): string =>

@@ -3,6 +3,7 @@
 import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
+import { CloseLine } from '@/components/extended/CloseLine'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   FORECAST_LINE,
@@ -56,8 +57,9 @@ function Result({ row }: { row: ForecastRow }) {
 
 /**
  * The Price now cell (lib/extended-forecast forecastNow): blank until the first prices arrive; a dash before 4:00 AM on
- * the result day; then the latest trade over its change from the first pre-market trade when that is known, "No
- * pre-market trade yet" ("No pre-market trade" from 9:30 AM), or "No live price" for a stock Yahoo didn't price.
+ * the result day; then the latest trade over its change from the close as a broker shows it ("+8.0% pre-market",
+ * components/extended/CloseLine) and its change from the first pre-market trade when that is known, "No pre-market
+ * trade yet" ("No pre-market trade" from 9:30 AM), or "No live price" for a stock Yahoo didn't price.
  */
 function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
   const cell = forecastNow(row, now.quotes[row.symbol], {
@@ -86,8 +88,9 @@ function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
       return (
         <>
           <span className="num">{fmtPrice(cell.price, 'USD')}</span>
+          <CloseLine quote={now.quotes[row.symbol]} testId="xf-now-close" />
           {cell.change !== null && (
-            <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the first pre-market trade">
+            <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the first pre-market trade" data-testid="xf-now-since">
               {`${fmtPct(cell.change * 100)} since first trade`}
             </div>
           )}

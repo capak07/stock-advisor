@@ -71,7 +71,7 @@ test('the menu opens Pre & after hours after Spike watch and the page shows the 
   for (const note of NOTES) await expect(page.getByText(note)).toBeVisible()
 })
 
-test('Price now shows the latest trade and its change since listed, and updates every minute in extended hours', async ({ page }) => {
+test('Price now shows the latest trade, its change from the close as a broker shows it and since listed, and updates every minute in extended hours', async ({ page }) => {
   // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$112 from its 5-minute bars of Mon 2026-11-23, 9:30 to
   // 10:30 AM New York, and fails NOPE; so the list is that morning's pre-market list, and the server's clock is 8:30 AM
   await pinServerClock(page, nyAt('2026-11-23', '08:30'))
@@ -88,8 +88,12 @@ test('Price now shows the latest trade and its change since listed, and updates 
   await expect(newest.getByRole('heading', { name: 'Monday, Nov 23 · Pre-market' })).toBeVisible()
   const now = newest.getByTestId('ext-now')
   await expect(now.first()).toContainText('US$112.00')
-  await expect(now.first()).toContainText('+12.0% since listed')
-  await expect(now.first().locator('.sub')).toHaveClass(/\bgain\b/)
+  // the stub's last bar is 10:30 AM, in the regular session: from its previous close, US$100, as a broker shows it
+  await expect(now.first().getByTestId('ext-now-close')).toHaveText('+12.0% today')
+  await expect(now.first().getByTestId('ext-now-close')).toHaveClass(/\bgain\b/)
+  await expect(now.first().getByTestId('ext-now-close')).toHaveAttribute('title', 'From the previous close')
+  await expect(now.first().getByTestId('ext-now-since')).toHaveText('+12.0% since listed')
+  await expect(now.first().getByTestId('ext-now-since')).toHaveClass(/\bgain\b/)
   await expect(now.nth(1)).toHaveText(/No trade since listed/)
   await expect(now.nth(2)).toHaveText(/No live price/)
   const status = newest.getByTestId('ext-now-status')

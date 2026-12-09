@@ -12,6 +12,9 @@ Build:
    to the daily bars, as the study), DAILY_REACH back through T, from yfinance with auto_adjust=False and
    actions=True, the study's source: the morning run's daily bars (collectors.yfinance_bars) are dividend-adjusted
    (auto_adjust=True) and carry no split events, which the band (un-adjusted closes) and the split checks need.
+   In the evening Yahoo's daily bar on T carries its volume and any split but often no close yet (live on 2026-12-08
+   at 8:10 PM: 139 of 3,021 had one); such a bar takes T's close from step 1's answer, and its volume too when it
+   has none (Yahoo's regularMarketVolume, equal to the daily bar's volume on every stock checked that night).
 3. Each stock is scored (forecast_rule.score) and given its chance (forecast_model). Stored in one transaction: the
    CHANCE_TOP highest chances (chance_rank) and the MOVERS_TOP biggest after-hours movers (move_rank), one row per
    stock in either, and the night's row.
@@ -48,7 +51,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
 from typing import Any
@@ -155,7 +158,23 @@ def _quote(symbol: str, resp: Mapping[str, Any], night: Night, close: dtime) -> 
 
 
 def _on(rows: Sequence[DailyRow], day: date) -> bool:
-    return any(row.day == day for row in rows)
+    return any(row.day == day and row.close > 0 for row in rows)
+
+
+def _complete_t(rows: Sequence[DailyRow], day: date, quote: Reading) -> tuple[list[DailyRow], bool]:
+    """A stock's daily rows with its bar on T given T's close from the scan when the bar has none yet (and the scan's
+    volume of T when the bar has none either), and whether that was done. Yahoo's daily bar on T carries its volume
+    and any split before its close in the evening; rows on other days are as Yahoo gave them."""
+    out: list[DailyRow] = []
+    done = False
+    for row in rows:
+        if row.day == day and not row.close > 0:
+            volume = row.volume if math.isfinite(row.volume) and row.volume > 0 else (
+                quote.volume if quote.volume is not None else math.nan)
+            row = replace(row, close=quote.base_close, volume=volume)
+            done = True
+        out.append(row)
+    return out, done
 
 
 def night_rows(
@@ -239,6 +258,13 @@ def build(
     except Exception as exc:  # noqa: BLE001 - named in the summary: a failed build writes nothing
         summary["failed"] = f"daily bars: {type(exc).__name__}: {exc}"[:ERROR_CHARS]
         return summary
+    from_scan = 0
+    for symbol in asked:
+        if symbol in rows:
+            rows[symbol], done = _complete_t(rows[symbol], night.day, quotes[symbol][0])
+            from_scan += done
+    if from_scan:
+        summary["t_from_scan"] = from_scan
     on_t = sum(1 for s in asked if _on(rows.get(s, ()), night.day))
     summary["daily_on_t"] = on_t
     if asked and on_t < FAILED_BELOW * len(asked):
@@ -444,8 +470,14 @@ def _column(x: pd.DataFrame, name: str, default: float) -> list[float]:
     return [v if math.isfinite(v) else default for v in values]
 
 
-def parse_daily(frame: pd.DataFrame | None, yahoo_to_symbol: Mapping[str, str]) -> dict[str, list[DailyRow]]:
-    """yf.download's wide frame as each symbol's rows; a row without a Close above 0 is left out (as the study)."""
+def parse_daily(
+    frame: pd.DataFrame | None,
+    yahoo_to_symbol: Mapping[str, str],
+    through: date | None = None,
+) -> dict[str, list[DailyRow]]:
+    """yf.download's wide frame as each symbol's rows; a row without a Close above 0 is left out (as the study),
+    except on `through`: that day's row is kept with a NaN close, its volume and its split (Yahoo's bar for the day
+    just closed has them before its close; the build gives it T's close from the scan)."""
     if frame is None or frame.empty:
         return {}
     if not isinstance(frame.columns, pd.MultiIndex):
@@ -460,8 +492,10 @@ def parse_daily(frame: pd.DataFrame | None, yahoo_to_symbol: Mapping[str, str]) 
         closes = _column(x, "Close", math.nan)
         volumes = _column(x, "Volume", math.nan)
         splits = _column(x, "Stock Splits", 0.0)
-        rows = [DailyRow(pd.Timestamp(stamp).date(), c, v, s)
-                for stamp, c, v, s in zip(x.index, closes, volumes, splits, strict=True) if c > 0]
+        rows = [DailyRow(day, c if c > 0 else math.nan, v, s)
+                for day, c, v, s in zip((pd.Timestamp(stamp).date() for stamp in x.index), closes, volumes, splits,
+                                        strict=True)
+                if c > 0 or (through is not None and day == through)]
         if rows:
             found[symbol] = rows
     return found
@@ -476,8 +510,8 @@ def yahoo_daily(
     sleep: Callable[[float], None] = time.sleep,
     pause: float = PAUSE_SECONDS,
 ) -> dict[str, list[DailyRow]]:
-    """Yahoo's daily rows from `start` through `end` for each symbol it answers, SYMBOLS_PER_DOWNLOAD a request.
-    A request that fails or comes back empty is counted; MAX_CONSECUTIVE_EMPTY in a row and the rest is not asked
+    """Yahoo's daily rows from `start` through `end` for each symbol it answers, SYMBOLS_PER_DOWNLOAD a request (the
+    row on `end` kept without a close: parse_daily). A request that fails or comes back empty is counted; MAX_CONSECUTIVE_EMPTY in a row and the rest is not asked
     (Yahoo is refusing): the caller counts what came back."""
     unique = sorted(set(symbols))
     found: dict[str, list[DailyRow]] = {}
@@ -488,7 +522,7 @@ def yahoo_daily(
         chunk = unique[k : k + SYMBOLS_PER_DOWNLOAD]
         mapping = {to_yahoo(s): s for s in chunk}
         try:
-            got = parse_daily(download(list(mapping), start, end + timedelta(days=1)), mapping)  # end exclusive
+            got = parse_daily(download(list(mapping), start, end + timedelta(days=1)), mapping, end)  # end exclusive
         except Exception:  # noqa: BLE001 - counted as an empty answer below
             log.warning("daily bars for %d stocks failed", len(chunk), exc_info=True)
             got = {}

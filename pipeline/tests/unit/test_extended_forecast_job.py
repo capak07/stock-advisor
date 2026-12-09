@@ -218,6 +218,33 @@ def test_daily_bars_on_t_for_under_80_percent_of_the_stocks_asked_mark_the_night
     assert (got["daily_on_t"], got["partial"], got["scored"]) == (3, True, 3)
 
 
+def test_a_build_takes_ts_close_from_the_scan_when_yahoos_daily_bar_on_t_has_none_yet(monkeypatch):
+    # live on 2026-12-08 at 8:10 PM: Yahoo's daily bar on T carried its volume but no close for 2,882 of 3,021 stocks
+    nan = float("nan")
+    answers = {f"S{k}": quote(2.0, bars=BARS) for k in range(5)}
+    rows = {s: daily_rows(2.0) for s in answers}
+    rows["S0"] = rows["S0"][:-1] + [DailyRow(T, nan, 1_500_000.0)]  # the bar's volume, the scan's close
+    rows["S1"] = rows["S1"][:-1] + [DailyRow(T, nan, nan)]  # no volume either: the scan's volume too
+    rows["S2"] = rows["S2"][:-1] + [DailyRow(T, nan, 1e6, 0.5)]  # a split on T still drops the stock
+    fetches = Fetches(answers, rows)
+    conn = Stored(monkeypatch)
+    got = build(conn, NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: et(T, 20, 30))
+    assert (got["daily_on_t"], got["t_from_scan"], got["partial"]) == (5, 3, False)
+    assert (got["dropped"], got["scored"], got["built"]) == ({"split": 1}, 4, "2026-12-07")
+    stored = {row["symbol"]: row for row in conn.nights[0][1]}
+    assert stored["S0"]["t_close"] == 2.0 and stored["S0"]["dollar_volume"] == 3_000_000.0
+    assert stored["S1"]["t_close"] == 2.0 and stored["S1"]["dollar_volume"] == 2_000_000.0
+    assert "S2" not in stored and stored["S3"]["dollar_volume"] == 2_000_000.0
+
+
+def test_a_daily_bar_on_t_with_no_close_and_no_scan_volume_is_out_of_the_band(monkeypatch):
+    nan = float("nan")
+    answers = {"AAA": quote(2.0, None, bars=BARS)}
+    fetches = Fetches(answers, {"AAA": daily_rows(2.0)[:-1] + [DailyRow(T, nan, nan)]})
+    got = build(Stored(monkeypatch), NIGHT, listings("AAA"), fetches.scanner, fetches.fetch, lambda: et(T, 20, 30))
+    assert (got["daily_on_t"], got["t_from_scan"], got["in_band"], got["scored"]) == (1, 1, 0, 0)
+
+
 @pytest.mark.parametrize("ends", [
     [et(T1, 4, 0)],  # the scan ended at 4:00 AM
     [et(T1, 3, 50), et(T1, 4, 0)],  # ... or the daily bars did
@@ -448,6 +475,17 @@ def test_parse_daily_keeps_close_volume_and_splits_and_drops_rows_without_a_clos
     assert got == {"BRK.B": [DailyRow(date(2026, 12, 3), 2.0, 100.0, 0.0), DailyRow(T, 2.2, 300.0, 0.04)]}
 
 
+def test_parse_daily_keeps_the_through_days_row_without_a_close_with_its_volume_and_split():
+    # Yahoo's bar for the day just closed carries its volume and any split before its close (2026-12-08, 8:20 PM)
+    wide = frame({"AAA": {"Close": [2.0, float("nan"), float("nan")], "Volume": [100, 200, 300],
+                          "Stock Splits": [0.0, 0.0, 0.5]}}, ["2026-12-03", "2026-12-04", "2026-12-07"])
+    first, last = parse_daily(wide, {"AAA": "AAA"}, through=T)["AAA"]
+    assert first == DailyRow(date(2026, 12, 3), 2.0, 100.0, 0.0)
+    assert (last.day, last.volume, last.split) == (T, 300.0, 0.5) and math.isnan(last.close)
+    # without `through`, or on another day, a row without a close is still left out
+    assert parse_daily(wide, {"AAA": "AAA"})["AAA"] == [first]
+
+
 def test_parse_daily_reads_a_single_tickers_flat_frame_and_missing_columns():
     flat = pd.DataFrame({"Close": [2.0, 0.0], "Volume": [float("nan"), 5.0]},
                         index=pd.DatetimeIndex(["2026-12-04", "2026-12-07"]))
@@ -474,6 +512,14 @@ def test_yahoo_daily_asks_100_a_request_through_the_end_day_and_stops_after_3_em
     assert len(asked) == 4  # the 2nd, 3rd and 4th came back empty: the last 250 were not asked
     assert all(len(t) == 100 for t, _, _ in asked) and asked[0][1:] == (date(2026, 9, 1), T1)  # end exclusive
     assert pauses == [3.0, 3.0, 3.0]
+
+
+def test_yahoo_daily_keeps_the_end_days_row_without_a_close():
+    def download(tickers, start, end):
+        return frame({t: {"Close": [1.0, float("nan")], "Volume": [10, 20]} for t in tickers}, ["2026-12-04", "2026-12-07"])
+
+    fri, mon = yahoo_daily(["AAA"], date(2026, 9, 1), T, download=download, sleep=lambda _: None)["AAA"]
+    assert fri == DailyRow(FRI, 1.0, 10.0, 0.0) and (mon.day, mon.volume) == (T, 20.0) and math.isnan(mon.close)
 
 
 # --- main ---

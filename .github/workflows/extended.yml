@@ -1,18 +1,18 @@
 name: extended
 
-# Pre & after hours (display only), three steps. advisor.extended.afterhours (the after-hours forecast) runs first:
+# Pre & after hours (display only), two steps. advisor.extended.afterhours (the after-hours forecast) runs first:
 # it settles the earlier nights from 8:30 PM ET, then builds tonight's forecast from 4:10 PM ET until before 4:45 PM
-# ET on a full session day (a 35-minute window, so it goes before the slower lists). advisor.extended.job settles the
-# earlier lists, then builds the list due, if any: the after-hours list from 7:30 PM ET until the next open, the
-# pre-market list 8:00-9:30 AM ET on a session day. advisor.extended.forecast (the Pre-market forecast) settles the
-# earlier nights, then builds tonight's forecast from 8:05 PM ET until 4:00 AM ET before the next session. Each works
-# out what is due itself and never rebuilds what is stored, so an extra or late start does no harm, and each runs
-# even when an earlier one fails.
-# - workflow_run: every completed run workflow. The pre-open run is dispatched on time at 8:15 AM ET by pg_cron, so
-#   the pre-market list is on time without any new setup.
-# - schedule: backstops at 8:25 AM, 4:10 PM, 4:25 PM, 7:35 PM and 8:10 PM ET, both DST offsets. GitHub creates this
-#   repo's scheduled runs hours late, so supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time
-#   at the same times, and again at 9:10 PM ET (the forecast's retry, which also settles the after-hours forecast).
+# ET on a full session day (a 35-minute window, so it goes first). advisor.extended.forecast (the Pre-market forecast)
+# settles the earlier nights, then builds tonight's forecast from 8:05 PM ET until 4:00 AM ET before the next session.
+# Each works out what is due itself and never rebuilds what is stored, so an extra or late start does no harm, and
+# the second runs even when the first fails. The pre-market and after-hours movers lists (advisor.extended.job) are
+# no longer built (owner 2026-12-09): the job stays runnable by hand, and their past rows stay in the tables.
+# - workflow_run: every completed run workflow.
+# - schedule: backstops at 8:25 AM, 4:10 PM, 4:25 PM, 7:35 PM and 8:10 PM ET, both DST offsets (8:25 AM and 7:35 PM
+#   were the lists' times, kept: the pre-market forecast settles on the 7:35 PM start in practice, and a start with
+#   nothing due does nothing). GitHub creates this repo's scheduled runs hours late, so
+#   supabase/manual/extended_dispatch_cron.sql dispatches this workflow on time at the same times, and again at
+#   9:10 PM ET (the forecast's retry, which also settles the after-hours forecast).
 on:
   workflow_run:
     workflows: [run]
@@ -54,13 +54,8 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.extended.afterhours
-      - name: Settle and build the pre & after hours lists
-        if: ${{ !cancelled() }}  # the lists do not depend on the after-hours forecast
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: uv run python -m advisor.extended.job
       - name: Settle and build the pre-market forecast
-        if: ${{ !cancelled() }}  # the forecast does not depend on the lists
+        if: ${{ !cancelled() }}  # the forecast does not depend on the after-hours forecast
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.extended.forecast

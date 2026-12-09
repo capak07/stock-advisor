@@ -29,8 +29,8 @@ def test_its_backstop_crons_are_8_25_am_4_10_pm_4_25_pm_7_35_pm_and_8_10_pm_new_
 def test_it_has_its_own_queue_and_only_the_database_secret():
     assert "group: extended" in WORKFLOW
     assert "cancel-in-progress: false" in WORKFLOW
-    # the three steps that need it, each its own: no other step sees it
-    assert WORKFLOW.count("secrets.") == WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 3
+    # the two steps that need it, each its own: no other step sees it
+    assert WORKFLOW.count("secrets.") == WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 2
 
 
 def test_it_never_touches_an_actions_cache():
@@ -41,23 +41,20 @@ def test_it_never_touches_an_actions_cache():
 def test_the_command_and_its_limits():
     assert "timeout-minutes: 30" in WORKFLOW
     assert "uv sync --locked --no-dev" in WORKFLOW
-    assert "uv run python -m advisor.extended.job" in WORKFLOW
     assert "contents: read" in WORKFLOW
 
 
-def test_the_forecast_runs_after_the_lists_even_when_they_fail():
-    lists = WORKFLOW.index("run: uv run python -m advisor.extended.job")
-    forecast = WORKFLOW.index("run: uv run python -m advisor.extended.forecast")
-    assert lists < forecast
-    assert "if: ${{ !cancelled() }}" in WORKFLOW[lists:forecast]
+def test_it_no_longer_builds_the_movers_lists():
+    # the owner removed the pre-market and after-hours movers lists on 2026-12-09; the job stays runnable by hand
+    assert "-m advisor.extended.job" not in WORKFLOW
+    assert WORKFLOW.count("run: uv run python -m advisor.extended.") == 2
 
 
-def test_the_after_hours_forecast_runs_first_and_the_others_run_even_when_it_fails():
+def test_the_after_hours_forecast_runs_first_and_the_pre_market_forecast_runs_even_when_it_fails():
     afterhours = WORKFLOW.index("run: uv run python -m advisor.extended.afterhours")
-    lists = WORKFLOW.index("run: uv run python -m advisor.extended.job")
     forecast = WORKFLOW.index("run: uv run python -m advisor.extended.forecast")
-    assert afterhours < lists < forecast
-    assert "if: ${{ !cancelled() }}" in WORKFLOW[afterhours:lists]
+    assert afterhours < forecast
+    assert "if: ${{ !cancelled() }}" in WORKFLOW[afterhours:forecast]
 
 
 def test_the_sql_dispatches_extended_yml_on_main_with_no_inputs():

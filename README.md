@@ -16,7 +16,7 @@ Plans: `docs/superpowers/plans/`
 - `.github/workflows/` — `ci.yml` (tests on push), `run.yml` (scheduled pipeline runs),
   `health.yml` (daily live check of every data source), `train.yml` (weekly training; it downloads Coinbase history, about 5 minutes),
   `benchmark.yml` (monthly benchmark), `spike-floats.yml` (each weekday evening, the floats of the Spike watch stocks with heat for the next morning; GitHub only runs a schedule from the file on `main`),
-  `extended.yml` (Pre & after hours: the pre-market list after each `run` workflow, the after-hours list at 7:35 PM ET, the Pre-market forecast at 8:10 PM ET; on time once `supabase/manual/extended_dispatch_cron.sql` is applied).
+  `extended.yml` (Pre & after hours: the After-hours forecast at 4:10 PM ET, the Pre-market forecast at 8:10 PM ET; on time once `supabase/manual/extended_dispatch_cron.sql` is applied).
   The monthly benchmark may change the live buy/sell lines and stops, and the report says why.
 
 ## Local development

@@ -609,7 +609,7 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 }
 /* The After-hours table's extra column takes its room from Why, so it never scrolls sideways before it stacks. */
 .ch-table.ah-table .sw-why { min-width: 16ch; }
-/* Phone: the record's five values in three rows beside a wider name ("Biggest after-hours movers"). */
+/* Phone: the record's five or six values in three rows beside a wider name ("Biggest after-hours movers"). */
 @media (max-width: 767px) {
   .ch-rec.xf-rec tbody tr { grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); }
   .ch-rec.xf-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 4; }

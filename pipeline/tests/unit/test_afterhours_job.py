@@ -5,6 +5,7 @@ settle of one row, the run's order and main. The job against a real database: te
 import contextlib
 import dataclasses
 import json
+import logging
 import math
 from datetime import UTC, date, datetime, time
 
@@ -316,11 +317,11 @@ def high_rows(monkeypatch) -> dict[str, dict]:
 def test_each_stored_row_carries_its_likely_high(monkeypatch):
     rows = high_rows(monkeypatch)
     assert set(rows) == set(HIGH_STOCKS)
-    for symbol, r in rows.items():  # chance rows and movers alike
+    for symbol, r in rows.items():  # every stored row
         assert r["likely_high"] == afterhours_high.likely_high(HIGH_STOCKS[symbol].features) > -1
 
 
-def test_a_likely_high_that_cannot_be_computed_is_none_and_the_row_is_still_stored(monkeypatch):
+def test_a_likely_high_that_cannot_be_computed_is_none_and_the_row_is_still_stored(monkeypatch, caplog):
     real = afterhours_high.likely_high
 
     def flaky(features):
@@ -329,9 +330,12 @@ def test_a_likely_high_that_cannot_be_computed_is_none_and_the_row_is_still_stor
         return None if features["rel_dv"] == 0.1 else real(features)
 
     monkeypatch.setattr(afterhours_high, "likely_high", flaky)
+    caplog.set_level(logging.WARNING, logger=afterhours.log.name)
     rows = high_rows(monkeypatch)
     assert rows["AAA"]["likely_high"] == real(HIGH_STOCKS["AAA"].features)
     assert rows["BBB"]["likely_high"] is None and rows["CCC"]["likely_high"] is None and len(rows) == 3
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]  # BBB raised; CCC's None is no error
+    assert len(warnings) == 1 and "BBB" in warnings[0].getMessage()
 
 
 def test_the_stored_rows_are_the_30_highest_chances_and_the_10_biggest_movers_at_3_30(monkeypatch):

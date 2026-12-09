@@ -5,8 +5,11 @@
  * 3:30 PM; from 8:30 PM it settles each from the price by 4:10 (P0): spiked when 2 of 3 traded five-minute bars from
  * 4:10 PM through the 7:55 PM bar closed 10% or more above it. The card shows the 10 highest chances, the record of
  * those against the movers, the 20-night check, the earlier nights folded and the notes. It shares the Pre-market
- * forecast's record and label code (lib/extended-forecast.ts). A forecast, not a promise: nothing is ordered.
- * Spec: docs/superpowers/specs/2026-12-09-afterhours-forecast-design.md
+ * forecast's record and label code (lib/extended-forecast.ts). Each stock also has its likely high: the model's
+ * middle estimate of its after-hours high from P0 (advisor/extended/afterhours_high.py), stored with the night. A
+ * forecast, not a promise: nothing is ordered.
+ * Spec: docs/superpowers/specs/2026-12-09-afterhours-forecast-design.md and, for the likely high,
+ * docs/superpowers/specs/2026-12-09-afterhours-likely-high-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
@@ -18,6 +21,7 @@ import {
   settledCell,
   startCell,
   type ForecastStatus,
+  type RecordGroup,
   type SettledCell,
   type StartCell,
 } from './extended-forecast'
@@ -42,8 +46,8 @@ export interface AhNight {
 
 /**
  * One stored stock of a night (`afterhours_forecast`): in the 30 highest chances (`chanceRank`), the 10 biggest movers
- * at 3:30 PM (`moveRank`) or both. Fractions: dayChange, ahMove, endChange and highChange (0.32 is +32%); chance 0-1,
- * the calibrated one (the model's raw chance is never read).
+ * at 3:30 PM (`moveRank`) or both. Fractions: likelyHigh, dayChange, ahMove, endChange and highChange (0.32 is +32%);
+ * chance 0-1, the calibrated one (the model's raw chance is never read).
  */
 export interface AhRow {
   day: string
@@ -52,6 +56,9 @@ export interface AhRow {
   chanceRank: number | null
   moveRank: number | null
   chance: number
+  /** The model's middle estimate of the high over P0, stored at the build (it may be negative); null: no estimate (a
+   * row built before it was stored, or one the model could not estimate). */
+  likelyHigh: number | null
   /** P0: the price by 4:10 PM, and the end of its bar (or T's 4:00 PM close). */
   p0: number
   p0At: string
@@ -94,15 +101,20 @@ export const AH_EMPTY_LINE = 'The first forecast is built at 4:10 PM New York ti
 export const AH_OVER_LINE = 'After hours over.'
 
 export const AH_RECORD_LINE =
-  'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names.'
+  'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names. Reached likely high: the names whose high got to their likely high, over the names that have both.'
 
-/** The card's limits, one line each (the study's numbers; spec and Task 1). */
+/** What the likely high is and its weak spots (the likely-high study's numbers). */
+export const AH_LIKELY_HIGH_NOTE =
+  "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +2.3% and +8.9%, the middle one +4.9%. Stocks that spiked reached theirs 98 in 100 times, the rest 39 in 100. Tested on the same 58 days the model was chosen on. An estimate, not a promise of any price."
+
+/** The card's limits, one line each (the study's numbers; spec and Task 1), the likely high's after the high's. */
 export const AH_NOTES: readonly string[] = [
   'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 18 in 100 of the top 10 spiked (104 of 580), against 15 in 100 of the biggest movers at 3:30 (86 of 580) and fewer than 1 in 100 of all the stocks scored.',
   'The lead over the 3:30 movers is modest: 64 spikes against 54 in one half and 40 against 32 in the other, of 290 names each.',
   'By place, picks 1 to 3 spiked 31 in 100 times and picks 4 to 10 12 in 100.',
   'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 20% above the 4:10 PM price; over all top-10 stocks, 4.8%. That is the best price seen, not one anyone could be sure to get.',
   'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price; its tooltip shows it from the 4:00 PM close, as a broker shows it.',
+  AH_LIKELY_HIGH_NOTE,
   'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
   "The move in the first ten minutes after the close adds little: the day's trading does most of the work.",
   "The chance is the model's, adjusted on the test days.",
@@ -206,6 +218,50 @@ export function afterhoursNow(row: AhRow, quote: NowQuote | undefined, o: { aske
   return { kind: 'price', price: quote.price, change: quote.price / row.p0 - 1 }
 }
 
+// ---------- The record's rows ----------
+
+/** In a top 10: a chance rank or move rank 1 to 10. */
+const inTop = (rank: number | null): boolean => rank !== null && rank <= TOP
+
+/** The rows of each night, by its day. */
+function rowsByNight(rows: AhRow[]): Map<string, AhRow[]> {
+  const byNight = new Map<string, AhRow[]>()
+  for (const r of rows) {
+    const same = byNight.get(r.day)
+    if (same) same.push(r)
+    else byNight.set(r.day, [r])
+  }
+  return byNight
+}
+
+// ---------- The likely high ----------
+
+/** "+4.9%": the likely high over the 4:10 PM price, as it is (it may be negative); "—" without one. */
+export const likelyHighText = (row: Pick<AhRow, 'likelyHigh'>): string =>
+  row.likelyHigh === null ? '—' : fmtPct(row.likelyHigh * 100)
+
+/** Once settled, whether the stored high (over P0) got to the likely high; null when not settled or either is
+ * unknown. */
+export function reachedLikelyHigh(row: AhRow): boolean | null {
+  if (row.status !== 'settled' || row.likelyHigh === null || row.highChange === null) return null
+  return row.highChange >= row.likelyHigh
+}
+
+/**
+ * The record's Reached likely high for a group (the model's top 10 or the 10 biggest movers at 3:30), over the nights in
+ * the record (lib/extended-forecast inRecord): the names that have both a likely high and a settled high, and how many
+ * of them reached it.
+ */
+export function likelyHighTally(rows: AhRow[], nights: AhNight[], group: RecordGroup): { reached: number; names: number } {
+  const byNight = rowsByNight(rows)
+  const days = new Set(nights.filter((n) => inRecord(n, byNight.get(n.day) ?? [])).map((n) => n.day))
+  const marks = rows
+    .filter((r) => days.has(r.day) && inTop(group === 'model' ? r.chanceRank : r.moveRank))
+    .map(reachedLikelyHigh)
+    .filter((m): m is boolean => m !== null)
+  return { reached: marks.filter((m) => m).length, names: marks.length }
+}
+
 // ---------- The 20-night check ----------
 
 /** Until the first 20 nights are all in the record, how many are; then the spikes of each top 10 over them. */
@@ -219,18 +275,12 @@ export type AhCheck = { kind: 'counting'; done: number } | { kind: 'passed' | 'f
  */
 export function checkOf(nights: AhNight[], rows: AhRow[]): AhCheck {
   const first = [...nights].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)).slice(0, CHECK_NIGHTS)
-  const byNight = new Map<string, AhRow[]>()
-  for (const r of rows) {
-    const same = byNight.get(r.day)
-    if (same) same.push(r)
-    else byNight.set(r.day, [r])
-  }
+  const byNight = rowsByNight(rows)
   const done = first.filter((n) => inRecord(n, byNight.get(n.day) ?? [])).length
   if (first.length < CHECK_NIGHTS || done < CHECK_NIGHTS) return { kind: 'counting', done }
   const caught = first.flatMap((n) => byNight.get(n.day) ?? []).filter((r) => r.spiked === true)
-  const top = (rank: number | null): boolean => rank !== null && rank <= TOP
-  const model = caught.filter((r) => top(r.chanceRank)).length
-  const movers = caught.filter((r) => top(r.moveRank)).length
+  const model = caught.filter((r) => inTop(r.chanceRank)).length
+  const movers = caught.filter((r) => inTop(r.moveRank)).length
   return { kind: model > movers ? 'passed' : 'failed', model, movers }
 }
 

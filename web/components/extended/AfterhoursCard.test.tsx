@@ -20,8 +20,8 @@ const night = (over: Partial<AhNight> = {}): AhNight => ({
   ...over,
 })
 
-/** A made-up stock: chance rank 1 at 22.5%, +31.2% at 3:30, +3.1% after hours by 4:10 at US$2.30 (US$55.4M the
- * session before, 4.2x usual), not settled. */
+/** A made-up stock: chance rank 1 at 22.5% (likely high +4.9%), +31.2% at 3:30, +3.1% after hours by 4:10 at US$2.30
+ * (US$55.4M the session before, 4.2x usual), not settled. */
 const row = (over: Partial<AhRow> = {}): AhRow => ({
   day: '2026-12-07',
   symbol: 'ZH1',
@@ -29,6 +29,7 @@ const row = (over: Partial<AhRow> = {}): AhRow => ({
   chanceRank: 1,
   moveRank: null,
   chance: 0.225,
+  likelyHigh: 0.049,
   p0: 2.3,
   p0At: '2026-12-07T21:10:00Z',
   tClose: 2.23,
@@ -112,7 +113,8 @@ describe('AfterhoursCard', () => {
       'Day +31.2% at 3:30 · after hours +3.1% by 4:10US$2.30 at 4:10 · prior session US$55.4M traded, 4.2× usual',
     )
     expect(text(cellOf(first, 'ah-chance'))).toBe('Chance22.5%')
-    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', '4:10 PM price', 'From 4:10 PM'])
+    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', 'Likely high', '4:10 PM price', 'From 4:10 PM'])
+    expect(text(cellOf(first, 'ah-high'))).toBe('Likely high+4.9%')
     // the 4:10 PM price is known from the build, so an open row shows it
     expect(text(cellOf(first, 'ah-p0'))).toBe('4:10 PM priceUS$2.304:10 PM · +3.1% from close')
     expect(text(cellOf(first, 'ah-result'))).toBe('From 4:10 PMNot settled yet')
@@ -160,7 +162,7 @@ describe('AfterhoursCard', () => {
       highChange: 0.008,
     })
     const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[spike, atClose]} />)
-    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', '4:10 PM price', 'From 4:10 PM'])
+    expect(heads(html)).toEqual(['#', 'Stock', 'Why', 'Chance', 'Likely high', '4:10 PM price', 'From 4:10 PM'])
     const [a, b] = rowsOf(html)
     expect(text(cellOf(a, 'ah-p0'))).toBe('4:10 PM priceUS$1.234:10 PM · +11.8% from close')
     // the line under the price breaks only between its time and its change
@@ -179,13 +181,36 @@ describe('AfterhoursCard', () => {
     expect(text(html)).not.toContain('from US$')
   })
 
+  it('shows each likely high from the 4:10 PM price, and once settled whether the high reached it', () => {
+    const highs = [
+      row({ symbol: 'A', status: 'settled', spiked: true, highChange: 0.25 }),
+      row({ symbol: 'B', chanceRank: 2, status: 'settled', spiked: false, highChange: 0.02 }),
+      // built before the likely high was stored
+      row({ symbol: 'C', chanceRank: 3, status: 'settled', spiked: true, likelyHigh: null, highChange: 0.25 }),
+      row({ symbol: 'D', chanceRank: 4, status: 'no_trade', spiked: false }),
+      row({ symbol: 'E', chanceRank: 5, status: 'settled', spiked: false, likelyHigh: -0.012, highChange: -0.012 }),
+      row({ symbol: 'F', chanceRank: 6 }),
+    ]
+    const html = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={highs} />)
+    expect(rowsOf(html).map((r) => text(cellOf(r, 'ah-high')))).toEqual([
+      'Likely high+4.9%Reached it',
+      'Likely high+4.9%Below it',
+      'Likely high—',
+      'Likely high+4.9%',
+      'Likely high−1.2%Reached it',
+      'Likely high+4.9%',
+    ])
+    // the card's dash for a missing value
+    expect(cellOf(rowsOf(html)[2], 'ah-high')).toContain('<span class="num sub">—</span>')
+  })
+
   it('adds Price now and Refresh while a shown stock is open and a refresh action is given; never once all are settled', () => {
     const plain = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[row()]} />)
     expect(plain).not.toContain('Price now')
     expect(plain).not.toContain('ah-now')
     const live = renderToStaticMarkup(<AfterhoursNewest night={night()} rows={[row()]} refresh={refresh} />)
     expect(live).toContain('>Price now</th>')
-    expect(heads(live)).toEqual(['#', 'Stock', 'Why', 'Chance', '4:10 PM price', 'Price now', 'From 4:10 PM'])
+    expect(heads(live)).toEqual(['#', 'Stock', 'Why', 'Chance', 'Likely high', '4:10 PM price', 'Price now', 'From 4:10 PM'])
     expect(live).toContain('data-testid="ah-now"')
     expect(live).toContain('aria-label="Refresh live prices"')
     expect(live).toContain('ch-live')
@@ -227,11 +252,19 @@ describe('AfterhoursCard', () => {
     expect(html).toContain('since the first forecast')
     expect(html).toContain('>Median at 7:55</th>')
     expect(html).toContain('>Median high</th>')
-    expect(recordText(html, 'ah-record-model')).toBe('Model top 10Nights1Names3Spiked1 (33.3%)Median at 7:55−2.5%Median high+13.0%')
+    expect(html).toContain('>Reached likely high</th>')
+    // reached likely high: A1 (+30.0%) of A1 and A2 (−4.0%); the movers' A1 and A6 both
+    expect(recordText(html, 'ah-record-model')).toBe(
+      'Model top 10Nights1Names3Spiked1 (33.3%)Median at 7:55−2.5%Median high+13.0%Reached likely high1 of 2',
+    )
     expect(recordText(html, 'ah-record-movers')).toBe(
-      'Biggest movers at 3:30Nights1Names2Spiked2 (100.0%)Median at 7:55+17.5%Median high+40.0%',
+      'Biggest movers at 3:30Nights1Names2Spiked2 (100.0%)Median at 7:55+17.5%Median high+40.0%Reached likely high2 of 2',
     )
     expect(lineOf(html, 'ah-record-line')).toBe(AH_RECORD_LINE)
+    // nights built before the likely high was stored: nothing to count
+    const before = history.map((r) => ({ ...r, likelyHigh: null }))
+    const unknown = renderToStaticMarkup(<AfterhoursCard data={data({ history: before, allNights: [night(), settledNight] })} />)
+    expect(recordText(unknown, 'ah-record-model')).toMatch(/Reached likely high—$/)
     const empty = renderToStaticMarkup(<AfterhoursCard data={data()} />)
     expect(recordText(empty, 'ah-record-model')).toBe('Model top 10Nothing settled yet')
   })
@@ -260,8 +293,8 @@ describe('AfterhoursCard', () => {
     expect(text(html)).toContain('Earlier forecasts')
     expect(text(html)).toContain('top 10 · from the 4:10 PM price')
     expect(html).toContain('data-testid="ah-notes"')
-    expect(AH_NOTES).toHaveLength(10)
-    expect(text(html)).toContain('10 notes')
+    expect(AH_NOTES).toHaveLength(11)
+    expect(text(html)).toContain('11 notes')
     for (const note of AH_NOTES) expect(text(html)).toContain(note)
   })
 })

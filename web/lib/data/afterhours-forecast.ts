@@ -34,6 +34,7 @@ type RowDb = {
   chance_rank: number | null
   move_rank: number | null
   chance: unknown
+  likely_high: unknown
   p0: unknown
   p0_at: string
   t_close: unknown
@@ -49,9 +50,10 @@ type RowDb = {
 
 const NIGHT_COLUMNS = 'day, cutoff, built_at, universe, answered, in_band, scored, partial, settled_at'
 
-/** Never `raw_chance`: the card shows the calibrated chance only. */
+/** Never `raw_chance`: the card shows the calibrated chance only. `likely_high` (migration 0029) is null without an
+ * estimate. */
 const ROW_COLUMNS =
-  'day, symbol, name, chance_rank, move_rank, chance, p0, p0_at, t_close, day_change, ah_move, dollar_volume, dollar_multiple, end_change, high_change, spiked, status'
+  'day, symbol, name, chance_rank, move_rank, chance, likely_high, p0, p0_at, t_close, day_change, ah_move, dollar_volume, dollar_multiple, end_change, high_change, spiked, status'
 
 /** The rows the card and its record read: a night's 10 highest chances and its movers (ranks 11-30 alone are left out). */
 const SHOWN_OR_MOVER = `chance_rank.lte.${TOP},move_rank.not.is.null`
@@ -75,6 +77,7 @@ const toRow = (r: RowDb): AhRow => ({
   chanceRank: r.chance_rank ?? null,
   moveRank: r.move_rank ?? null,
   chance: num(r.chance) ?? 0,
+  likelyHigh: num(r.likely_high),
   p0: num(r.p0) ?? 0,
   p0At: r.p0_at,
   tClose: num(r.t_close) ?? 0,

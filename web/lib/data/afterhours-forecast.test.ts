@@ -56,6 +56,7 @@ const ROW = {
   chance_rank: 1,
   move_rank: null,
   chance: '0.225',
+  likely_high: '0.049',
   p0: '2.3',
   p0_at: '2026-12-09T21:10:00+00:00',
   t_close: '2.23',
@@ -99,6 +100,8 @@ describe('loadAfterhours', () => {
       ...ROW,
       day: '2026-12-08',
       symbol: 'ZA9',
+      // built before the likely high was stored
+      likely_high: null,
       ah_move: '0.031',
       status: 'settled',
       spiked: true,
@@ -135,6 +138,7 @@ describe('loadAfterhours', () => {
       chanceRank: 1,
       moveRank: null,
       chance: 0.225,
+      likelyHigh: 0.049,
       p0: 2.3,
       p0At: '2026-12-09T21:10:00+00:00',
       tClose: 2.23,
@@ -148,6 +152,7 @@ describe('loadAfterhours', () => {
       status: 'open',
     })
     expect(forecast?.nights[1].rows[0]).toMatchObject({ ahMove: 0.031, endChange: 0.041, highChange: 0.25, status: 'settled' })
+    expect(forecast?.nights[1].rows[0]).toMatchObject({ likelyHigh: null })
     expect(forecast?.history).toHaveLength(2)
     expect(forecast?.allNights.map((n) => [n.day, n.settledAt])).toEqual([
       ['2026-12-09', null],
@@ -163,6 +168,7 @@ describe('loadAfterhours', () => {
     const select = calls.find((c) => c.table === 'afterhours_forecast' && c.method === 'select')
     expect(String(select?.args[0])).not.toContain('raw_chance')
     expect(String(select?.args[0])).toContain('end_change, high_change')
+    expect(String(select?.args[0])).toContain('likely_high')
     expect(calls.find((c) => c.table === 'afterhours_forecast' && c.method === 'or')?.args[0]).toBe('chance_rank.lte.10,move_rank.not.is.null')
   })
 })

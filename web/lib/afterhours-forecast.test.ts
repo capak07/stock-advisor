@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AH_EMPTY_LINE,
+  AH_LIKELY_HIGH_NOTE,
   AH_LINE,
   AH_NOTES,
   AH_OVER_LINE,
@@ -19,7 +20,10 @@ import {
   checkLine,
   checkOf,
   isMissingAfterhours,
+  likelyHighTally,
+  likelyHighText,
   p0Cell,
+  reachedLikelyHigh,
   type AhNight,
   type AhRow,
 } from './afterhours-forecast'
@@ -43,8 +47,8 @@ const night = (over: Partial<AhNight> = {}): AhNight => ({
   ...over,
 })
 
-/** A made-up stock: chance rank 1 at 22.5%, +31.2% at 3:30, +3.1% after hours by 4:10 at US$2.30 (US$55.4M the
- * session before, 4.2x usual), not settled. */
+/** A made-up stock: chance rank 1 at 22.5% (likely high +4.9%), +31.2% at 3:30, +3.1% after hours by 4:10 at US$2.30
+ * (US$55.4M the session before, 4.2x usual), not settled. */
 const row = (over: Partial<AhRow> = {}): AhRow => ({
   day: '2026-12-09',
   symbol: 'ZA1',
@@ -52,6 +56,7 @@ const row = (over: Partial<AhRow> = {}): AhRow => ({
   chanceRank: 1,
   moveRank: null,
   chance: 0.225,
+  likelyHigh: 0.049,
   p0: 2.3,
   p0At: '2026-12-09T21:10:00Z',
   tClose: 2.23,
@@ -78,25 +83,30 @@ describe('the copy', () => {
     expect(AH_EMPTY_LINE).toBe('The first forecast is built at 4:10 PM New York time on a trading day.')
     expect(AH_OVER_LINE).toBe('After hours over.')
     expect(AH_RECORD_LINE).toBe(
-      'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names.',
+      'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names. Reached likely high: the names whose high got to their likely high, over the names that have both.',
     )
     expect(CHECK_NIGHTS).toBe(20)
   })
 
-  it("has the study's nine notes and the high's, and never advises or promises", () => {
+  it("has the study's nine notes, the high's and the likely high's, and never advises or promises", () => {
     expect(AH_NOTES).toEqual([
       'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 18 in 100 of the top 10 spiked (104 of 580), against 15 in 100 of the biggest movers at 3:30 (86 of 580) and fewer than 1 in 100 of all the stocks scored.',
       'The lead over the 3:30 movers is modest: 64 spikes against 54 in one half and 40 against 32 in the other, of 290 names each.',
       'By place, picks 1 to 3 spiked 31 in 100 times and picks 4 to 10 12 in 100.',
       'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 20% above the 4:10 PM price; over all top-10 stocks, 4.8%. That is the best price seen, not one anyone could be sure to get.',
       'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price; its tooltip shows it from the 4:00 PM close, as a broker shows it.',
+      AH_LIKELY_HIGH_NOTE,
       'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
       "The move in the first ten minutes after the close adds little: the day's trading does most of the work.",
       "The chance is the model's, adjusted on the test days.",
       "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
       'No list on a day the market closes at 1 PM. A list that cannot be finished by 4:45 PM is not shown.',
     ])
-    expect(AH_NOTES).toHaveLength(10)
+    expect(AH_NOTES).toHaveLength(11)
+    expect(AH_LIKELY_HIGH_NOTE).toBe(
+      "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +2.3% and +8.9%, the middle one +4.9%. Stocks that spiked reached theirs 98 in 100 times, the rest 39 in 100. Tested on the same 58 days the model was chosen on. An estimate, not a promise of any price.",
+    )
+    expect(AH_LIKELY_HIGH_NOTE).not.toMatch(/\b(buy|sell|should|will|target)\b/i)
     for (const line of [...AH_NOTES, AH_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
   })
 })
@@ -342,6 +352,45 @@ describe('the record', () => {
     expect(movers.median).toBeCloseTo(0.175, 12)
     expect(movers.medianHigh).toBeCloseTo(0.4, 12)
     expect(nightTally(rows, 'model')).toMatchObject({ names: 3, spiked: 1 })
+  })
+})
+
+describe('the likely high', () => {
+  const settled = (over: Partial<AhRow>) => row({ status: 'settled', spiked: false, highChange: 0.05, ...over })
+
+  it('reads as a percent above the 4:10 PM price, as it is, or a dash without one', () => {
+    expect(likelyHighText(row())).toBe('+4.9%')
+    expect(likelyHighText(row({ likelyHigh: -0.012 }))).toBe('−1.2%')
+    expect(likelyHighText(row({ likelyHigh: null }))).toBe('—')
+  })
+
+  it('is reached when the stored high got to it, and unknown without both', () => {
+    expect(reachedLikelyHigh(settled({}))).toBe(true)
+    expect(reachedLikelyHigh(settled({ highChange: 0.049 }))).toBe(true)
+    expect(reachedLikelyHigh(settled({ highChange: 0.048 }))).toBe(false)
+    expect(reachedLikelyHigh(settled({ likelyHigh: -0.012, highChange: -0.005 }))).toBe(true)
+    expect(reachedLikelyHigh(settled({ likelyHigh: null }))).toBeNull()
+    expect(reachedLikelyHigh(settled({ highChange: null }))).toBeNull()
+    expect(reachedLikelyHigh(row({ highChange: 0.9 }))).toBeNull() // open
+    for (const status of ['no_trade', 'void', 'no_price'] as const) expect(reachedLikelyHigh(row({ status, highChange: 0.9 }))).toBeNull()
+  })
+
+  it('is counted over the settled nights, per list, leaving out rows without an estimate or a high', () => {
+    const done = night({ day: '2026-12-04', settledAt: '2026-12-05T01:35:00Z' })
+    const a = { day: '2026-12-04' }
+    const rows = [
+      settled({ ...a, symbol: 'A1', chanceRank: 1, moveRank: 2, highChange: 0.3 }),
+      settled({ ...a, symbol: 'A2', chanceRank: 2, highChange: 0.01 }),
+      settled({ ...a, symbol: 'A3', chanceRank: 3, likelyHigh: null, highChange: 0.5 }), // built before the column
+      row({ ...a, symbol: 'A4', chanceRank: 4, status: 'no_trade', spiked: false }),
+      settled({ ...a, symbol: 'A5', chanceRank: 11, moveRank: 1, highChange: 0.2 }),
+      settled({ symbol: 'B1', chanceRank: 1, highChange: 0.9 }), // Wednesday's night is not in the record yet:
+      row({ symbol: 'B2', chanceRank: 2 }), // this one is still open
+    ]
+    const nights = [night(), done]
+    expect(likelyHighTally(rows, nights, 'model')).toEqual({ reached: 1, names: 2 })
+    expect(likelyHighTally(rows, nights, 'movers')).toEqual({ reached: 2, names: 2 })
+    expect(likelyHighTally([], nights, 'model')).toEqual({ reached: 0, names: 0 })
   })
 })
 

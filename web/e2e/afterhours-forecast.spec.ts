@@ -115,6 +115,8 @@ test('the newest night shows its 10 highest chances with a live Price now', asyn
   const why = rows(page).first().getByTestId('ah-why')
   await expect(why).toContainText('Day +31.2% at 3:30 · after hours +3.1% by 4:10')
   await expect(why).toContainText('US$101.00 at 4:10 · prior session US$55.4M traded, 4.2× usual')
+  // the likely high from the 4:10 PM price; not settled, so nothing under it
+  await expect(rows(page).first().getByTestId('ah-high')).toHaveText('Likely high+4.9%')
   // the 4:10 PM price is known from the build, so an open row shows it (101 over the 100 close)
   await expect(rows(page).first().getByTestId('ah-p0')).toHaveText('4:10 PM priceUS$101.004:10 PM · +1.0% from close')
   await expect(rows(page).first().getByTestId('ah-result')).toHaveText(/Not settled yet/)
@@ -164,7 +166,8 @@ test('a settled night shows its results and no Price now', async ({ page }) => {
   await seedAhRow({ symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, endChange: -0.006 })
   await seedAhRow({ symbol: 'ZA3', chanceRank: 3, status: 'no_trade', spiked: false })
   await seedAhRow({ symbol: 'ZA4', chanceRank: 4, status: 'void' })
-  await seedAhRow({ symbol: 'ZA5', chanceRank: 5, status: 'no_price' })
+  // built before the likely high was stored
+  await seedAhRow({ symbol: 'ZA5', chanceRank: 5, status: 'no_price', likelyHigh: null })
   await page.goto('/extended')
 
   await expect(card(page).locator('table.ch-table').first().getByRole('columnheader')).toHaveText([
@@ -172,8 +175,17 @@ test('a settled night shows its results and no Price now', async ({ page }) => {
     'Stock',
     'Why',
     'Chance',
+    'Likely high',
     '4:10 PM price',
     'From 4:10 PM',
+  ])
+  // the likely high from the 4:10 PM price, and whether the high reached it once there is one (ZA1's +25.0%)
+  await expect(rows(page).getByTestId('ah-high')).toHaveText([
+    'Likely high+4.9%Reached it',
+    'Likely high+4.9%',
+    'Likely high+4.9%',
+    'Likely high+4.9%',
+    'Likely high—',
   ])
   // the 4:10 PM price, its time and its change from the 4:00 PM close (each cell's text starts with its phone label,
   // hidden at this width), on every row whatever its result
@@ -209,13 +221,14 @@ test('the record counts settled nights against the 3:30 movers, with the 20-nigh
   await seedAhRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, endChange: 0.359, highChange: 0.5 })
 
   await page.goto('/extended')
-  // model: ZA1 to ZA3, 1 spiked, median 7:55 and median high over ZA1 and ZA2
-  expect(await recordCells(page, 'ah-record-model')).toEqual(['1', '3', '1 (33.3%)', '−4.0%', '+6.0%'])
-  // movers: ZA1 and ZM1; the open night's mover is not counted
-  expect(await recordCells(page, 'ah-record-movers')).toEqual(['1', '2', '2 (100.0%)', '+20.0%', '+30.0%'])
+  // model: ZA1 to ZA3, 1 spiked, median 7:55 and median high over ZA1 and ZA2; ZA1's high reached its likely high
+  // (+4.9%), ZA2's did not
+  expect(await recordCells(page, 'ah-record-model')).toEqual(['1', '3', '1 (33.3%)', '−4.0%', '+6.0%', '1 of 2'])
+  // movers: ZA1 and ZM1, both reaching it; the open night's mover is not counted
+  expect(await recordCells(page, 'ah-record-movers')).toEqual(['1', '2', '2 (100.0%)', '+20.0%', '+30.0%', '2 of 2'])
   await expect(card(page).getByTestId('ah-record').getByRole('rowheader')).toHaveText(['Model top 10', 'Biggest movers at 3:30'])
   const heads = card(page).getByTestId('ah-record').getByRole('columnheader')
-  await expect(heads).toHaveText(['List', 'Nights', 'Names', 'Spiked', 'Median at 7:55', 'Median high'])
+  await expect(heads).toHaveText(['List', 'Nights', 'Names', 'Spiked', 'Median at 7:55', 'Median high', 'Reached likely high'])
   await expect(card(page).getByTestId('ah-record-line')).toHaveText(AH_RECORD_LINE)
   await expect(card(page).getByTestId('ah-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
 
@@ -223,6 +236,7 @@ test('the record counts settled nights against the 3:30 movers, with the 20-nigh
   await expect(folds(page).nth(0).locator('summary')).toHaveText('Friday, Dec 4 · after hours, 4:10 to 8 PM1 of 3 spiked · movers 2 of 2')
   await folds(page).nth(0).locator('summary').click()
   expect(await folds(page).nth(0).locator('a.sym').allTextContents()).toEqual(['ZA1', 'ZA2', 'ZA3'])
+  await expect(folds(page).nth(0).getByTestId('ah-row').nth(1).getByTestId('ah-high')).toHaveText('Likely high+4.9%Below it')
   await expect(folds(page).nth(0).getByTestId('ah-now')).toHaveCount(0)
 
   // the notes, folded
@@ -301,7 +315,8 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   const fri = { day: '2026-11-20' }
   await seedAhNight({ ...fri, cutoff: '2026-11-20T21:10:00Z', builtAt: '2026-11-20T21:19:00Z', settledAt: '2026-11-21T01:35:00Z' })
   // the longest 4:10 PM price and result: the price, its time and change from the close; the word, the high and 7:55
-  await seedAhRow({ ...fri, symbol: 'ZE1', p0: 0.5421, p0At: '2026-11-20T21:05:00Z', tClose: 0.399, status: 'settled', spiked: true, endChange: -0.123, highChange: 0.2062 })
+  // its likely high +12.3%, which the high (+20.6%) reached
+  await seedAhRow({ ...fri, symbol: 'ZE1', p0: 0.5421, p0At: '2026-11-20T21:05:00Z', tClose: 0.399, likelyHigh: 0.123, status: 'settled', spiked: true, endChange: -0.123, highChange: 0.2062 })
   await page.goto('/extended')
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('ah-row').first()).toBeVisible()
@@ -319,7 +334,7 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   }
 
   // on a phone each stock is a block: the stock beside its chance, the 4:10 PM price beside the result from it under
-  // them, then Price now, why across the bottom; the values are labelled
+  // them, then Price now beside the likely high, why across the bottom; the values are labelled
   await page.setViewportSize({ width: 390, height: 844 })
   const first = rows(page).first()
   const stock = (await first.locator('td.ch-stock').boundingBox())!
@@ -327,6 +342,7 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   const start = (await first.getByTestId('ah-p0').boundingBox())!
   const result = (await first.getByTestId('ah-result').boundingBox())!
   const now = (await first.getByTestId('ah-now').boundingBox())!
+  const high = (await first.getByTestId('ah-high').boundingBox())!
   const why = (await first.getByTestId('ah-why').boundingBox())!
   expect(chance.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
   expect(Math.abs(chance.y - stock.y)).toBeLessThan(2)
@@ -334,18 +350,26 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   expect(result.x).toBeGreaterThanOrEqual(start.x + start.width - 1)
   expect(Math.abs(result.y - start.y)).toBeLessThan(2)
   expect(now.y).toBeGreaterThanOrEqual(start.y + start.height - 1)
+  expect(Math.abs(high.y - now.y)).toBeLessThan(2)
+  expect(high.x).toBeGreaterThanOrEqual(now.x + now.width - 1)
   expect(why.y).toBeGreaterThanOrEqual(now.y + now.height - 1)
   await expect(first.locator('[data-testid="ah-chance"] .ch-k')).toHaveText('Chance')
   await expect(first.locator('[data-testid="ah-p0"] .ch-k')).toBeVisible()
   await expect(first.locator('[data-testid="ah-p0"] .ch-k')).toHaveText('4:10 PM price')
   await expect(first.locator('[data-testid="ah-result"] .ch-k')).toHaveText('From 4:10 PM')
   await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
-  // the settled stock in the opened fold: its 4:10 PM price and its result, each under its label
+  await expect(first.locator('[data-testid="ah-high"] .ch-k')).toBeVisible()
+  await expect(first.locator('[data-testid="ah-high"] .ch-k')).toHaveText('Likely high')
+  // the settled stock in the opened fold: its 4:10 PM price and its result, each under its label, and its likely high
+  // under the result
   const settled = folds(page).first().getByTestId('ah-row').first()
   await expect(settled.getByTestId('ah-p0')).toHaveText('4:10 PM priceUS$0.54214:05 PM · +35.9% from close')
   await expect(settled.getByTestId('ah-result')).toHaveText('From 4:10 PMSpikedhigh +20.6%7:55 −12.3%')
   const settledStart = (await settled.getByTestId('ah-p0').boundingBox())!
   const settledResult = (await settled.getByTestId('ah-result').boundingBox())!
   expect(Math.abs(settledResult.y - settledStart.y)).toBeLessThan(2)
+  await expect(settled.getByTestId('ah-high')).toHaveText('Likely high+12.3%Reached it')
+  const settledHigh = (await settled.getByTestId('ah-high').boundingBox())!
+  expect(settledHigh.y).toBeGreaterThanOrEqual(settledResult.y + settledResult.height - 1)
   await expect(card(page).getByTestId('ah-record').locator('.ch-k').first()).toBeVisible()
 })

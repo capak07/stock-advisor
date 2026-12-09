@@ -1107,8 +1107,8 @@ export async function seedAhNight(over: Partial<AhNight> & { missed?: boolean } 
 }
 
 /** One `afterhours_forecast` row. Defaults: ZH1 (a made-up stock), chance rank 1 on Mon 2026-12-07's night at 22.5% (the
- * model's own 30.1%, never shown): US$2.30 by 4:10 PM (closed at US$2.23, +31.2% at 3:30, +3.1% after hours by 4:10),
- * US$55.4M traded the session before (4.2x usual), not settled. */
+ * model's own 30.1%, never shown) with a likely high of +4.9% (`likely_high` 0.049): US$2.30 by 4:10 PM (closed at
+ * US$2.23, +31.2% at 3:30, +3.1% after hours by 4:10), US$55.4M traded the session before (4.2x usual), not settled. */
 export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = {}) {
   const r: AhRow & { rawChance: number } = {
     day: '2026-12-07',
@@ -1118,6 +1118,7 @@ export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = 
     moveRank: null,
     chance: 0.225,
     rawChance: 0.301,
+    likelyHigh: 0.049,
     p0: 2.3,
     p0At: '2026-12-07T21:10:00Z',
     tClose: 2.23,
@@ -1139,6 +1140,7 @@ export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = 
     move_rank: r.moveRank,
     chance: r.chance,
     raw_chance: r.rawChance,
+    likely_high: r.likelyHigh,
     p0: r.p0,
     p0_at: r.p0At,
     t_close: r.tClose,

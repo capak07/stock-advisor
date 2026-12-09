@@ -602,6 +602,13 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-table.xf-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk now ." "rk why why"; }
   .ch-table.xf-table td.xf-start { grid-area: start; text-align: left; }
 }
+/* The After-hours forecast's likely high, stacked: under the result, beside Price now while live. */
+@container ch-list (max-width: 759.98px) {
+  .ch-table.xf-table.ah-table tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk . high" "rk why why"; }
+  .ch-table.xf-table.ah-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk now high" "rk why why"; }
+}
+/* The After-hours table's extra column takes its room from Why, so it never scrolls sideways before it stacks. */
+.ch-table.ah-table .sw-why { min-width: 16ch; }
 /* Phone: the record's five values in three rows beside a wider name ("Biggest after-hours movers"). */
 @media (max-width: 767px) {
   .ch-rec.xf-rec tbody tr { grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); }

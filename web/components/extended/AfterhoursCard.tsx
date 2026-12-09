@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { K, toneOf } from '@/components/ListCells'
 import type { RefreshNow } from '@/components/useLiveNow'
-import { AH_EMPTY_LINE, AH_NOTES, AH_RECORD_LINE, checkLine, checkOf, type AhData } from '@/lib/afterhours-forecast'
+import { AH_EMPTY_LINE, AH_NOTES, AH_RECORD_LINE, checkLine, checkOf, likelyHighTally, type AhData } from '@/lib/afterhours-forecast'
 import { shareOf, tallyOf, type ForecastTally, type RecordGroup } from '@/lib/extended-forecast'
 import { fmtPct } from '@/lib/format'
 import { AfterhoursFold, AfterhoursNewest } from './AfterhoursList'
@@ -17,11 +17,21 @@ const GROUPS: { group: RecordGroup; label: string; testId: string }[] = [
 ]
 
 /** The data columns after the group's name. */
-const COLS = 5
+const COLS = 6
 
-/** One group's row: its settled nights and names, how many spiked (and the share), and the medians at 7:55 and of the
- * high, from P0. */
-function RecordRow({ label, testId, t }: { label: string; testId: string; t: ForecastTally }) {
+/** One group's row: its settled nights and names, how many spiked (and the share), the medians at 7:55 and of the
+ * high, from P0, and how many of the names with a likely high and a high reached it (`high`). */
+function RecordRow({
+  label,
+  testId,
+  t,
+  high,
+}: {
+  label: string
+  testId: string
+  t: ForecastTally
+  high: { reached: number; names: number }
+}) {
   const empty = t.nights === 0 ? 'Nothing settled yet' : t.names === 0 ? `No names on ${plural(t.nights, 'night')}` : null
   if (empty !== null) {
     return (
@@ -64,6 +74,16 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
           <span className={`num ${toneOf(t.medianHigh)}`.trimEnd()}>{fmtPct(t.medianHigh * 100)}</span>
         )}
       </td>
+      <td role="cell">
+        <K>Reached likely high</K>
+        {high.names === 0 ? (
+          <span className="num sub">—</span>
+        ) : (
+          <>
+            <span className="num">{high.reached}</span> <span className="ch-of">{`of ${high.names}`}</span>
+          </>
+        )}
+      </td>
     </tr>
   )
 }
@@ -72,9 +92,9 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
  * The record since the first forecast, as the Pre-market forecast's (components/extended/ForecastCard; lib/extended-
  * forecast tallyOf): the model's top 10 against the 10 biggest movers at 3:30 PM of the same nights, over settled nights
  * only (a night once none of its top 10 and movers is open: lib/extended-forecast inRecord): the nights and names, how
- * many spiked and their share, and the median 7:55 PM change and median high from the 4:10 PM price over the names that
- * traded from 4:10 PM on (the line under it says what is counted). Under it, the check on the first 20 nights (lib/afterhours-
- * forecast checkOf).
+ * many spiked and their share, the median 7:55 PM change and median high from the 4:10 PM price over the names that
+ * traded from 4:10 PM on, and how many reached their likely high (lib/afterhours-forecast likelyHighTally; the line
+ * under it says what is counted). Under it, the check on the first 20 nights (lib/afterhours-forecast checkOf).
  */
 function Record({ data }: { data: AhData }) {
   return (
@@ -100,11 +120,18 @@ function Record({ data }: { data: AhData }) {
             <th role="columnheader">Spiked</th>
             <th role="columnheader">Median at 7:55</th>
             <th role="columnheader">Median high</th>
+            <th role="columnheader">Reached likely high</th>
           </tr>
         </thead>
         <tbody role="rowgroup">
           {GROUPS.map(({ group, label, testId }) => (
-            <RecordRow key={group} label={label} testId={testId} t={tallyOf(data.history, data.allNights, group)} />
+            <RecordRow
+              key={group}
+              label={label}
+              testId={testId}
+              t={tallyOf(data.history, data.allNights, group)}
+              high={likelyHighTally(data.history, data.allNights, group)}
+            />
           ))}
         </tbody>
       </table>

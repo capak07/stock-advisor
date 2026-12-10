@@ -1,0 +1,217 @@
+import { expect, test, type Page } from '@playwright/test'
+import { E2E_NOW_COOKIE } from '../lib/clock'
+import { EMPTY_LINE, HEAD_LABEL, NOTES, PAGE_LINE, RECORD_LINE } from '../lib/movers'
+import { nyAt, resetData, seedMover, seedMoverBuild, sql } from './db'
+
+const list = (page: Page) => page.getByTestId('mv-list')
+const rows = (page: Page) => list(page).getByTestId('mv-row')
+const goneRows = (page: Page) => list(page).getByTestId('mv-gone-row')
+const folds = (page: Page) => page.getByTestId('mv-earlier')
+/** A record row's values as shown (the phone labels are hidden at this width). */
+const recordCells = (page: Page, id: string) => page.getByTestId('mv-record').getByTestId(id).getByRole('cell').allInnerTexts()
+/** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts). */
+const pinServerClock = (page: Page, at: Date) =>
+  page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
+const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
+
+test.beforeEach(resetData)
+
+/**
+ * Mon 2026-11-23 (the Yahoo stub's day): lists at 7:00 (1 listed), 7:30 (3 listed, 2 new) and 8:30 (2 listed, 1 new),
+ * the 8:00 list not built. ZM1 first on 7:30 at rank 1 and last on 8:30 at rank 1; ZM2 first on 8:30 at rank 2; NOPE
+ * (which the stub fails) first and last on 7:30 at rank 2; ZM3 first on 7:00 and last on 7:30 at rank 3.
+ */
+async function seedMorning(name?: string) {
+  await seedMoverBuild({ slot: '07:00', listed: 1, matched: 1, firstTime: 1 })
+  await seedMoverBuild({ slot: '07:30', listed: 3, matched: 3, firstTime: 2 })
+  await seedMoverBuild({ slot: '08:30', listed: 2, matched: 2, firstTime: 1 })
+  const named = name === undefined ? {} : { name }
+  await seedMover({
+    symbol: 'ZM1',
+    ...named,
+    firstSlot: '07:30',
+    lastSlot: '08:30',
+    lastRank: 1,
+    lastPrice: 104,
+    lastMove: 0.3,
+    slots: ['07:30', '08:30'],
+  })
+  await seedMover({ symbol: 'ZM2', name: name ?? 'Zm Two Inc', firstSlot: '08:30', firstRank: 2, slots: ['08:30'] })
+  await seedMover({ symbol: 'NOPE', name: name ?? 'Nope Corp', firstSlot: '07:30', firstRank: 2, slots: ['07:30'] })
+  await seedMover({ symbol: 'ZM3', name: name ?? 'Zm Three Ltd', firstSlot: '07:00', lastSlot: '07:30', lastRank: 3, slots: ['07:00', '07:30'] })
+}
+
+test('the menu opens Pre-market movers, right after Pre & after hours', async ({ page }) => {
+  await page.goto('/')
+  const sidebar = page.getByRole('complementary', { name: 'Main' })
+  const names = await sidebar.getByRole('link').allTextContents()
+  expect(names[names.indexOf('Pre & after hours') + 1]).toBe('Pre-market movers')
+  await sidebar.getByRole('link', { name: 'Pre-market movers' }).click()
+  await expect(page).toHaveURL(/\/movers$/)
+  await expect(sidebar.getByRole('link', { name: 'Pre-market movers' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'Pre-market movers', level: 1 })).toBeVisible()
+  await expect(page.getByText(HEAD_LABEL)).toBeVisible()
+  await expect(page.getByText(PAGE_LINE)).toBeVisible()
+  // nothing stored yet
+  await expect(page.getByTestId('mv-empty')).toHaveText(EMPTY_LINE)
+  await expect(list(page)).toHaveCount(0)
+})
+
+test('the newest list shows when each stock first appeared, the lists that ran and a live Price now', async ({ page }) => {
+  await pinServerClock(page, nyAt('2026-11-23', '08:40'))
+  await seedMorning()
+  await page.goto('/movers')
+
+  await expect(list(page).getByRole('heading', { name: 'Monday, Nov 23 · 8:30 AM list', level: 2 })).toBeVisible()
+  await expect(list(page).getByTestId('mv-listed')).toHaveText('2 listed · as of 8:31 AM · 3 of 5 lists so far')
+  await expect(list(page).getByTestId('mv-builds')).toHaveText('Lists: 7:00 · 1, 7:30 · 3 (2 new), 8:00 · not built, 8:30 · 2 (1 new)')
+  await expect(list(page).locator('table').first().getByRole('columnheader')).toHaveText([
+    '#',
+    'Stock',
+    'First listed',
+    'Move',
+    'Price now',
+    'Result',
+  ])
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['ZM1', 'ZM2'])
+
+  const zm1 = rows(page).first()
+  await expect(zm1.getByTestId('mv-first')).toContainText('7:30 AM list')
+  await expect(zm1.getByTestId('mv-first')).toContainText('US$100.00 · +25.0%')
+  await expect(zm1.getByTestId('mv-move')).toContainText('+30.0%')
+  await expect(zm1.getByTestId('mv-move')).toContainText('US$104.00 · 8:30 AM')
+  await expect(zm1.getByTestId('mv-sub')).toHaveText('Close US$80.00 · US$60K traded yesterday · 6 of the last 6 bars traded')
+  // the stub prices every stock at US$112 after a close of 100
+  await expect(zm1.getByTestId('mv-now')).toContainText('US$112.00')
+  await expect(zm1.getByTestId('mv-now-close')).toHaveText('+12.0% today')
+  await expect(zm1.getByTestId('mv-now-since')).toHaveText('+12.0% since first listed')
+  await expect(zm1.getByTestId('mv-now-since')).toHaveAttribute('title', 'Since the first-listed price')
+  await expect(zm1.getByTestId('mv-now-since')).toHaveClass(/\bgain\b/)
+  await expect(zm1.getByTestId('mv-result')).toContainText('Not settled yet')
+
+  // the stocks no longer on the 8:30 list, the latest-dropped first, then by rank
+  await expect(list(page).getByRole('heading', { name: 'No longer listed', level: 3 })).toBeVisible()
+  expect(await goneRows(page).locator('a.sym').allTextContents()).toEqual(['NOPE', 'ZM3'])
+  await expect(goneRows(page).nth(0).getByTestId('mv-move')).toContainText('last on the 7:30 list')
+  await expect(goneRows(page).nth(1).getByTestId('mv-move')).toContainText('last on the 7:30 list')
+  await expect(goneRows(page).nth(0).getByTestId('mv-now')).toHaveText(/No live price/)
+
+  await expect(list(page).getByTestId('mv-foot')).toHaveText('Yahoo answered for 5,412 of 5,588 stocks · the 8:00 list was not built.')
+  await expect(list(page).getByTestId('mv-partial')).toHaveCount(0)
+  await expect(list(page).getByTestId('mv-now-status')).toHaveText(
+    new RegExp(`^Live prices for 3 of 4, pre- and after-hours included\\. ${STATUS_TIME} Updates every minute\\.$`),
+  )
+  await expect(list(page).getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
+})
+
+test('a settled morning shows its results, the record counts from the first-listed price, and earlier mornings fold', async ({ page }) => {
+  const settledAt = '2026-11-23T21:40:00Z'
+  await seedMoverBuild({ slot: '07:00', listed: 4, matched: 4, firstTime: 4, settledAt })
+  const settled = { status: 'settled' as const, up30: false, up50: false }
+  await seedMover({ symbol: 'ZS1', ...settled, highChange: 0.5, closeChange: 0.045, up30: true, up50: true })
+  await seedMover({ symbol: 'ZS2', firstRank: 2, baseDollar: 900_000, ...settled, highChange: 0.25, closeChange: -0.125 })
+  await seedMover({ symbol: 'ZS3', firstRank: 3, status: 'void' })
+  await seedMover({ symbol: 'ZS4', firstRank: 4, status: 'no_price' })
+  const fri = { day: '2026-11-20' }
+  await seedMoverBuild({ ...fri, slot: '07:30', baseDay: '2026-11-19', listed: 2, matched: 2, firstTime: 2, settledAt: '2026-11-20T21:40:00Z' })
+  await seedMover({ ...fri, symbol: 'ZE1', firstSlot: '07:30', ...settled, highChange: 0.35, closeChange: 0.105, up30: true })
+  await seedMover({ ...fri, symbol: 'ZE2', firstSlot: '07:30', firstRank: 2, baseDollar: null, ...settled, highChange: 0.05, closeChange: -0.205 })
+  await page.goto('/movers')
+
+  const results = rows(page).locator('[data-testid="mv-result"]')
+  await expect(results).toHaveCount(4)
+  await expect(results.nth(0)).toContainText('Up 50%')
+  await expect(results.nth(0)).toContainText('close +4.5%')
+  await expect(results.nth(1)).toContainText('close −12.5%')
+  await expect(results.nth(1)).toContainText('high +25.0%')
+  await expect(results.nth(2)).toContainText('Void: split')
+  await expect(results.nth(3)).toContainText('No price')
+  // every stock settled: no Price now and no Refresh
+  await expect(page.getByTestId('mv-now')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
+
+  // ZS1, ZS2, ZE1 and ZE2 (void and no price left out); ZE2 has no volume, so it is in neither dollar row
+  expect(await recordCells(page, 'mv-record-all')).toEqual(['2', '4', '2 (50.0%)', '1', '−4.0%', '2 of 4'])
+  expect(await recordCells(page, 'mv-record-thin')).toEqual(['2', '2', '2 (100.0%)', '1', '+7.5%', '2 of 2'])
+  expect(await recordCells(page, 'mv-record-liquid')).toEqual(['2', '1', '0 (0.0%)', '0', '−12.5%', '0 of 1'])
+  // the top stock: rank 1 on each morning's first list, ZS1 and ZE1
+  expect(await recordCells(page, 'mv-record-top')).toEqual(['2', '2', '2 (100.0%)', '1', '+7.5%', '2 of 2'])
+  await expect(page.getByTestId('mv-record')).toContainText('since Nov 20')
+  await expect(page.getByTestId('mv-record-line')).toHaveText(RECORD_LINE)
+
+  await expect(folds(page)).toHaveCount(1)
+  const fold = folds(page).first()
+  await expect(fold.locator('summary')).toContainText('Friday, Nov 20')
+  await expect(fold.locator('summary')).toContainText('2 stocks · 1 up 30%+ · 0 up 50%+')
+  await expect(fold.locator('summary')).toContainText('median close −5.0%')
+  await expect(fold.getByTestId('mv-row').first()).toBeHidden()
+  await fold.locator('summary').click()
+  expect(await fold.getByTestId('mv-row').locator('a.sym').allTextContents()).toEqual(['ZE1', 'ZE2'])
+  await expect(fold.getByTestId('mv-result').nth(0)).toContainText('Up 30%')
+  await expect(fold.getByTestId('mv-now')).toHaveCount(0)
+
+  // the notes, folded
+  const notes = page.getByTestId('mv-notes')
+  await expect(notes.locator('summary')).toHaveText(`Notes${NOTES.length} notes`)
+  await expect(notes.locator('summary')).toContainText('6 notes')
+  await expect(notes.getByText(NOTES[0])).toBeHidden()
+  await notes.locator('summary').click()
+  for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()
+})
+
+test('when the lists cannot be read the page says so', async ({ page }) => {
+  await seedMoverBuild()
+  await seedMover()
+  await sql`revoke select on premarket_mover_builds from authenticated`
+  try {
+    await page.goto('/movers')
+    await expect(page.getByTestId('mv-error')).toHaveText(/^Pre-market movers could not load: permission denied for table premarket_mover_builds/)
+    await expect(list(page)).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Pre-market movers', level: 1 })).toBeVisible()
+    await expect(page.getByText(PAGE_LINE)).toBeVisible()
+  } finally {
+    await sql`grant select on premarket_mover_builds to authenticated`
+  }
+})
+
+test('nothing scrolls sideways at any width, and on a phone each stock is a block', async ({ page }) => {
+  // live (Price now shown), as in the newest-list test, with long names
+  await pinServerClock(page, nyAt('2026-11-23', '08:40'))
+  await seedMorning('A Rather Long Company Name Holdings Inc')
+  await page.goto('/movers')
+  await expect(rows(page).first().getByTestId('mv-now')).toContainText('US$112.00')
+
+  const overflows = () =>
+    page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await overflows()
+    // the document, the listed table and the no-longer-listed table
+    expect(sideways, `at ${width}px`).toHaveLength(3)
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
+  }
+
+  // on a phone each stock is a block: the stock beside its move, first listed under them beside the result, then
+  // Price now; the values are labelled
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const row of [rows(page).first(), goneRows(page).first()]) {
+    const stock = (await row.locator('td.ch-stock').boundingBox())!
+    const move = (await row.getByTestId('mv-move').boundingBox())!
+    const first = (await row.getByTestId('mv-first').boundingBox())!
+    const result = (await row.getByTestId('mv-result').boundingBox())!
+    const now = (await row.getByTestId('mv-now').boundingBox())!
+    expect(move.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
+    expect(Math.abs(move.y - stock.y)).toBeLessThan(2)
+    expect(first.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+    expect(result.x).toBeGreaterThanOrEqual(first.x + first.width - 1)
+    expect(Math.abs(result.y - first.y)).toBeLessThan(2)
+    expect(now.y).toBeGreaterThanOrEqual(first.y + first.height - 1)
+    await expect(row.locator('[data-testid="mv-move"] .ch-k')).toHaveText('Move')
+    await expect(row.locator('[data-testid="mv-first"] .ch-k')).toBeVisible()
+    await expect(row.locator('[data-testid="mv-first"] .ch-k')).toHaveText('First listed')
+    await expect(row.locator('[data-testid="mv-result"] .ch-k')).toHaveText('Result')
+    await expect(row.locator('[data-testid="mv-now"] .ch-k')).toBeVisible()
+  }
+})

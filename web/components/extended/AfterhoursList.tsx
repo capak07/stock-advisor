@@ -23,7 +23,7 @@ import {
   type AhRow,
 } from '@/lib/afterhours-forecast'
 import { NONE_SCORED_LINE, PARTIAL_LINE, chanceText, inRecord, nightTally, scoredLabel, shownRows } from '@/lib/extended-forecast'
-import { fmtPct, fmtPrice } from '@/lib/format'
+import { fmtPrice } from '@/lib/format'
 import { nowStatus, type NowQuote } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
@@ -65,8 +65,8 @@ function Result({ row }: { row: AhRow }) {
 /**
  * The Price now cell (lib/afterhours-forecast afterhoursNow): blank until the first prices arrive; "After hours over"
  * from 8:00 PM New York time (nothing asked of Yahoo); then the latest trade over its change from the close as a broker
- * shows it ("+12.0% after hours", components/extended/CloseLine) and its change from the 4:10 PM price, "No trade since
- * 4:10 PM", or "No live price" for a stock Yahoo didn't price.
+ * shows it ("+12.0% after hours", components/extended/CloseLine), "No trade since 4:10 PM", or "No live price" for a
+ * stock Yahoo didn't price.
  */
 function PriceNow({ row, now }: { row: AhRow; now: Now }) {
   const cell = afterhoursNow(row, now.quotes[row.symbol], { asked: now.asked.has(row.symbol), over: now.over, day: now.day })
@@ -84,9 +84,6 @@ function PriceNow({ row, now }: { row: AhRow; now: Now }) {
         <>
           <span className="num">{fmtPrice(cell.price, 'USD')}</span>
           <CloseLine quote={now.quotes[row.symbol]} at={now.at} testId="ah-now-close" />
-          <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the 4:10 PM price" data-testid="ah-now-since">
-            {`${fmtPct(cell.change * 100)} since 4:10`}
-          </div>
         </>
       )
   }

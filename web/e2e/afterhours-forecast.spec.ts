@@ -124,13 +124,12 @@ test('the newest night shows its 10 highest chances with a live Price now', asyn
     'Built at 4:19 PM · 18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.',
   )
 
-  // Price now: the latest after-hours trade, its change from the close as a broker shows it, and from the 4:10 PM price
+  // Price now: the latest after-hours trade and its change from the close as a broker shows it (no line for the change
+  // from the 4:10 PM price: the owner removed it, 2026-12-09)
   const now = card(page).getByTestId('ah-now')
-  await expect(now.nth(0)).toContainText('US$112.00')
+  await expect(now.nth(0)).toHaveText('Price nowUS$112.00+12.0% after hours')
   await expect(now.nth(0).getByTestId('ah-now-close')).toHaveText('+12.0% after hours')
-  await expect(now.nth(0).getByTestId('ah-now-since')).toHaveText('+10.9% since 4:10')
-  await expect(now.nth(0).getByTestId('ah-now-since')).toHaveAttribute('title', 'Since the 4:10 PM price')
-  await expect(now.nth(0).getByTestId('ah-now-since')).toHaveClass(/\bgain\b/)
+  await expect(card(page).getByTestId('ah-now-since')).toHaveCount(0)
   await expect(now.nth(8)).toHaveText(/No trade since 4:10 PM/)
   await expect(now.nth(9)).toHaveText(/No live price/)
   await expect(card(page).getByTestId('ah-now-status')).toHaveText(

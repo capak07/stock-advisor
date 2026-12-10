@@ -10,7 +10,7 @@ is the price by 4:10 PM and H the highest five-minute close from the 4:10 PM bar
 
 Training set: all 58 study nights T = 2026-09-15..2026-12-07 on the day's-volume universe; on each, the top 30 by the
 frozen M410 chance (the shipped afterhours_model m410-2026-12-10's ranks, ties by the bigger 4:10 move, then symbol),
-keeping the stocks with a trade from 4:10 PM: 1597 stock-days (143 without a trade left out). In sample, 50.3% of
+keeping the stocks with a trade from 4:10 PM: 1602 stock-days (138 without a trade left out). In sample, 50.1% of
 them reached their estimate.
 
 Inputs (INPUTS): the 16 M410 inputs (afterhours_model.FEATURES, same order) plus the M410 logit
@@ -22,7 +22,7 @@ gets that evening, as a fraction above P0 (0.049 is +4.9%). It is not clipped, s
 scikit-learn at runtime. Display only: an estimate is not a promise of any price, and nothing here orders anything.
 
 No estimate (None) for a stock well outside the tested range: when any input, the logit included, lies more than MARGIN
-(10%) of its range's width beyond the lowest or highest value on the 1597 training stock-days (LOWS, HIGHS: printed
+(10%) of its range's width beyond the lowest or highest value on the 1602 training stock-days (LOWS, HIGHS: printed
 on 2026-12-10 by the same training script, from the same training set). Added after the first live night
 (2026-12-09), when a stock down about 80% by 4:10 PM, far below the tested days' lowest -53.1%, got an estimate of
 +140%.
@@ -37,81 +37,81 @@ VERSION = "m410-high-2026-12-10"
 INPUTS = (*afterhours_model.FEATURES, "m410_logit")
 
 MEDIANS = (
-    0.01840870424516699,  # day_chg
-    -0.0013326425308285714,  # chg_30m
-    0.43616029822926355,  # range_pos
-    0.004474258477518353,  # gap_open
-    0.0012828940126662998,  # pre_move
-    3.7376696182833684,  # pre_n
-    1.5018493225070757e-08,  # prev_post_move
-    3.2188758248682006,  # prev_post_n
+    0.01849253745847059,  # day_chg
+    -0.0015103842002977526,  # chg_30m
+    0.43146631037352157,  # range_pos
+    0.0045394384406351115,  # gap_open
+    0.0006364158005963229,  # pre_move
+    3.7612001156935624,  # pre_n
+    6.857486332771805e-09,  # prev_post_move
+    3.258096538021482,  # prev_post_n
     4.248495242049359,  # reg_n
-    -0.273910668367863,  # log_price
-    13.700472568594083,  # log_dv
-    2.017630055760608,  # rel_dv
-    -0.0729067003719276,  # chg_5d
-    0.12189405517946315,  # vol_20
+    -0.26383535445239875,  # log_price
+    13.716189491531912,  # log_dv
+    2.0467525799805895,  # rel_dv
+    -0.07122387971653983,  # chg_5d
+    0.12185164135221817,  # vol_20
     0.0,  # rsplit_30
-    -0.021978924859319116,  # ah_move_410
+    -0.021727425353372767,  # ah_move_410
 )
 MEANS = (
-    0.06048677539888237,  # day_chg
-    6.0947044025352785e-05,  # chg_30m
-    0.4535633557777747,  # range_pos
-    0.062201374671736566,  # gap_open
-    0.062099022549959644,  # pre_move
-    3.5115675643448223,  # pre_n
-    0.03289081198565535,  # prev_post_move
-    2.8695177403127983,  # prev_post_n
-    4.185672784275207,  # reg_n
-    -0.17688324607029224,  # log_price
-    13.821840911767122,  # log_dv
-    2.3974541141790895,  # rel_dv
-    -0.10581768930938078,  # chg_5d
-    0.16351894103322123,  # vol_20
-    0.13775829680651222,  # rsplit_30
-    -0.031209503539696724,  # ah_move_410
-    -1.8455280177149933,  # m410_logit
+    0.057721850809701,  # day_chg
+    -0.0005217391053483206,  # chg_30m
+    0.45123482883997335,  # range_pos
+    0.061163548684569705,  # gap_open
+    0.06129729102162401,  # pre_move
+    3.5139331916624714,  # pre_n
+    0.03210500652863714,  # prev_post_move
+    2.873782444210869,  # prev_post_n
+    4.190409993628001,  # reg_n
+    -0.16967925276610396,  # log_price
+    13.851236224400408,  # log_dv
+    2.425995879378397,  # rel_dv
+    -0.10088644676903226,  # chg_5d
+    0.16264103070014016,  # vol_20
+    0.132334581772784,  # rsplit_30
+    -0.03084567398701906,  # ah_move_410
+    -1.8415103385751759,  # m410_logit
 )
 SCALES = (
-    0.3563020000772431,  # day_chg
-    0.04578892110308133,  # chg_30m
-    0.30196970099180154,  # range_pos
-    0.3014870751087967,  # gap_open
-    0.2943977845296589,  # pre_move
-    0.7750557528781415,  # pre_n
-    0.1420164769752923,  # prev_post_move
-    0.9940829936769578,  # prev_post_n
-    0.15158431519346338,  # reg_n
-    0.9247811491398533,  # log_price
-    2.4589885163309444,  # log_dv
-    2.631598002023379,  # rel_dv
-    0.578303410108116,  # chg_5d
-    0.14552808548268956,  # vol_20
-    0.3446461206331519,  # rsplit_30
-    0.0511666108327321,  # ah_move_410
-    0.8020094531509445,  # m410_logit
+    0.35893900618300784,  # day_chg
+    0.04554643549748596,  # chg_30m
+    0.302129488210105,  # range_pos
+    0.3015867144601125,  # gap_open
+    0.294804760000716,  # pre_move
+    0.7814463865569025,  # pre_n
+    0.14217068951638523,  # prev_post_move
+    1.0003755702442496,  # prev_post_n
+    0.1448229761400724,  # reg_n
+    0.9182817872347191,  # log_price
+    2.46355943865099,  # log_dv
+    2.6332390712223326,  # rel_dv
+    0.5785782598926992,  # chg_5d
+    0.14409657817528623,  # vol_20
+    0.3388541577726417,  # rsplit_30
+    0.051087594415563424,  # ah_move_410
+    0.8039984575174226,  # m410_logit
 )
 COEFS = (
-    0.005923156224913677,  # day_chg
-    -7.8240033023945e-05,  # chg_30m
-    -0.0035568477051806146,  # range_pos
-    -0.00532734999024787,  # gap_open
-    0.005302999612137727,  # pre_move
-    0.0004555521396149349,  # pre_n
-    0.004570678391896917,  # prev_post_move
-    -0.002720658122229328,  # prev_post_n
-    0.008780066716392185,  # reg_n
-    -0.002302861791636252,  # log_price
-    -0.007223039007223556,  # log_dv
-    0.002530421435165551,  # rel_dv
-    -0.00013447280651989808,  # chg_5d
-    -0.0029913995008403436,  # vol_20
-    0.002079738200154624,  # rsplit_30
-    -0.02175013161267722,  # ah_move_410
-    0.005780986141781481,  # m410_logit
+    0.00682475565912639,  # day_chg
+    0.0007127440138423516,  # chg_30m
+    -0.004294576861690624,  # range_pos
+    -0.007576627436550468,  # gap_open
+    0.006419495171800024,  # pre_move
+    0.0005021270270953731,  # pre_n
+    0.0044172221949750805,  # prev_post_move
+    -0.002491523779143694,  # prev_post_n
+    0.009406032333417183,  # reg_n
+    -0.0018725682354338075,  # log_price
+    -0.009536875844798941,  # log_dv
+    0.004455020206981602,  # rel_dv
+    0.00013154482239727936,  # chg_5d
+    -0.001994508181779777,  # vol_20
+    0.0016923075569619942,  # rsplit_30
+    -0.020381995891414588,  # ah_move_410
+    0.005683827959028696,  # m410_logit
 )
-INTERCEPT = 0.05041625753014817
+INTERCEPT = 0.051133608612741833
 
 # The tested range: each input's lowest and highest value on the training set (INPUTS order, the logit last;
 # non-finite values left out). An input more than MARGIN of its range's width beyond either end gives no
@@ -133,7 +133,7 @@ LOWS = (
     0.002413426216263038,  # vol_20
     0.0,  # rsplit_30
     -0.7570809260143794,  # ah_move_410
-    -3.353252424282147,  # m410_logit
+    -3.3748581537309597,  # m410_logit
 )
 HIGHS = (
     5.27738549964031,  # day_chg
@@ -152,7 +152,7 @@ HIGHS = (
     1.365016081295568,  # vol_20
     1.0,  # rsplit_30
     0.15205491105580762,  # ah_move_410
-    5.221792816070469,  # m410_logit
+    5.056330676181857,  # m410_logit
 )
 MARGIN = 0.10
 

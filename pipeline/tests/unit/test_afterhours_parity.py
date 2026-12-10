@@ -1,11 +1,13 @@
 """The after-hours forecast's rule computes the study's own numbers.
 
 tests/fixtures/extended/afterhours_parity.json was written by the local training script
-(pipeline/.cache/diag/extended_410_train.py) from the study's data (extended_410_confirm.py, model M410 without
-`earn`): real stock-days, each with Yahoo's 5-minute answer (all of T-1 and all of T, T's bars after 4:10 PM
-included), Yahoo's daily rows (yfinance, auto_adjust=False, actions=True) and the study's own inputs, shown values,
-chances and evening's result; and stock-days the study left out, with its reason. P0 is read as the live build reads
-it: the lists' Reading of the after-hours bars complete by 4:10 PM.
+(pipeline/.cache/diag/extended_410_sameday_train.py) from the study's data (extended_410_samedayvol_confirm2.py's
+universe, model M410 without `earn`): real stock-days, each with Yahoo's 5-minute answer (all of T-1 and all of T,
+T's bars after 4:10 PM included), Yahoo's daily rows (yfinance, auto_adjust=False, actions=True), T's
+regular-session share volume (the sum of Yahoo's hourly bars; null without a readable hourly answer) and the study's
+own inputs, shown values, chances and evening's result; and stock-days the study left out, with its reason. P0 and
+the day's volume are read as the live build reads them: the lists' Reading, its after-hours bars complete by 4:10 PM
+and its meta.regularMarketVolume.
 """
 
 import json
@@ -23,7 +25,7 @@ from advisor.extended.afterhours_rule import (
     score,
 )
 from advisor.extended.forecast_rule import DailyRow
-from advisor.extended.scan import post_window, reading
+from advisor.extended.scan import Reading, post_window, reading
 from advisor.models import ET
 from advisor.schedule import sessions_between
 
@@ -41,16 +43,19 @@ def _ids(case: dict) -> str:
     return f"{case['t']}-{case['symbol']}"
 
 
-def _p_ah(case: dict, t: date) -> float | None:  # the live reader of P0: the lists' Reading, cut at 4:10 PM
-    meta = {"regularMarketPrice": case["t_close"], "regularMarketTime": int(et(t, 16, 0).timestamp())}
-    return reading({"meta": meta, **case["spark"]}, t, post_window(t, et(t, 16, 10))).price
+def _quote(case: dict, t: date) -> Reading:  # the live reader: the lists' Reading, cut at 4:10 PM
+    meta = {"regularMarketPrice": case["t_close"], "regularMarketTime": int(et(t, 16, 0).timestamp()),
+            "regularMarketVolume": case["t_volume"]}
+    return reading({"meta": meta, **case["spark"]}, t, post_window(t, et(t, 16, 10)))
 
 
 def _scored(case: dict) -> Scored410 | str:
     t, prev = date.fromisoformat(case["t"]), date.fromisoformat(case["prev"])
     rows = [DailyRow(date.fromisoformat(d), c, v, s) for d, c, v, s in case["daily"]]
     day = intraday(case["spark"], t, prev, time.fromisoformat(case["prev_close"]))
-    return score(t, case["t_close"], _p_ah(case, t), day, rows, sessions_between(rows[0].day, max(t, rows[-1].day)))
+    quote = _quote(case, t)
+    return score(t, case["t_close"], quote.price, day, rows, sessions_between(rows[0].day, max(t, rows[-1].day)),
+                 quote.volume)
 
 
 def _near(mine: float | None, theirs: float | None, name: str) -> None:
@@ -68,7 +73,7 @@ def test_each_stock_days_inputs_and_chances_match_the_study_to_1e_9(case):
         assert got == expected["reason"]
         return
     assert isinstance(got, Scored410)
-    assert _p_ah(case, date.fromisoformat(case["t"])) == expected["p_ah"]
+    assert _quote(case, date.fromisoformat(case["t"])).price == expected["p_ah"]
     assert list(got.features) == list(afterhours_model.FEATURES)
     for name in afterhours_model.FEATURES:
         _near(got.features[name], expected["features"][name], name)
@@ -80,7 +85,7 @@ def test_each_stock_days_inputs_and_chances_match_the_study_to_1e_9(case):
 def test_each_stock_days_shown_values_match_the_studys(case):
     got = _scored(case)
     expected = case["expected"]
-    for name in ("p0", "day_change", "ah_move", "dollar_volume", "dollar_multiple"):
+    for name in ("p0", "day_change", "ah_move", "dollar_volume", "dollar_multiple", "day_dollar_volume"):
         _near(getattr(got, name), expected[name], name)
     assert got.has_ah is (expected["p_ah"] is not None)
 

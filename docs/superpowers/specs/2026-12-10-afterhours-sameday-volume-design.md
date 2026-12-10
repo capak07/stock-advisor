@@ -145,4 +145,19 @@ line. Everything else above is decided.
 
 ## The retrain's numbers (filled in by the build; the card quotes these and nothing else)
 
-_Task 2 pastes the M410 script's `CARD NUMBERS` block here; Task 3 adds the likely-high blocks._
+### M410 (m410-2026-12-10)
+
+```
+CARD NUMBERS (m410-2026-12-10)
+  days 58 (2026-09-15..2026-12-07)
+  stock-days 121,717, spikes 701 (base rate 0.576%); in on the day's volume alone: 9,202 stock-days, 213 spikes
+  fold A (test newer): model 86 vs plain 4:10 16 and plain 3:30 74
+  fold B (test older): model 58 vs plain 4:10 21 and plain 3:30 44
+  pooled top 10: 144 of 580 (24.8%); pooled 3:30 movers: 118 of 580 (20.3%)
+  ranks 1-3: 60 of 174 (34.5%); ranks 4-10: 84 of 406 (20.7%); ranks 11-30: 117 of 1,160
+  median highest close after 4:10 over P0: hits +19.1%; all top-10 names +6.7%
+  calibration top step: 60.0% on 25 out-of-fold stock-days (15 spikes)
+  for comparison, confirm2 (hourly close x volume): 121,819 stock-days, 702 spikes, 86 / 58, 144 of 580
+```
+
+_Task 3 adds the likely-high blocks._

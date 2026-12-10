@@ -1,11 +1,13 @@
 """The after-hours forecast's frozen model reproduces the training script's chances.
 
 tests/fixtures/extended/afterhours_parity.json was written by the local training script
-(pipeline/.cache/diag/extended_410_train.py) from the study's data (extended_410_confirm.py, model M410 without
-`earn`): real stock-days, each with Yahoo's 5-minute answer (all of T-1 and all of T), Yahoo's daily rows and the
-study's own inputs, chances (scikit-learn's, the shown one its IsotonicRegression.predict of the raw chance) and the
-evening's result. Mixed: spikes and not, with and without a 4:00/4:05 PM trade, no trade from 4:10 PM on, a missing
-rel_dv, an early-close T-1, and stock-days the study left out (no regular trade, band, split, check).
+(pipeline/.cache/diag/extended_410_sameday_train.py) from the study's data (extended_410_samedayvol_confirm2.py's
+universe, model M410 without `earn`): real stock-days, each with Yahoo's 5-minute answer (all of T-1 and all of T),
+Yahoo's daily rows, T's regular-session share volume from Yahoo's hourly bars and the study's own inputs, chances
+(scikit-learn's, the shown one its IsotonicRegression.predict of the raw chance) and the evening's result. Mixed:
+spikes and not, with and without a 4:00/4:05 PM trade, no trade from 4:10 PM on, a missing rel_dv, an early-close
+T-1, stock-days in on the day's volume alone, and stock-days the study left out (no regular trade, band, split,
+check).
 """
 
 import json
@@ -26,7 +28,7 @@ ORDER = ("day_chg", "chg_30m", "range_pos", "gap_open", "pre_move", "pre_n", "pr
 
 
 def test_the_model_is_m410_without_earn_trained_on_the_58_days():
-    assert m.VERSION == "m410-2026-12-09" and m.FEATURES == ORDER and "earn" not in m.FEATURES
+    assert m.VERSION == "m410-2026-12-10" and m.FEATURES == ORDER and "earn" not in m.FEATURES
     assert (m.TRAINED_FROM, m.TRAINED_THROUGH, m.DAYS) == ("2026-09-15", "2026-12-07", 58)
     assert len(m.MEDIANS) == len(m.MEANS) == len(m.SDS) == len(m.WEIGHTS) == 16 and all(sd > 0 for sd in m.SDS)
 
@@ -40,6 +42,12 @@ def test_the_fixture_is_the_shipped_models_and_mixed():
     assert any(r["spiked"] for r in results) and any(r["status"] == "no_trade" for r in results)
     assert any(c["expected"]["p_ah"] is None for c in KEPT) and any(c["prev_close"] == "13:00" for c in KEPT)
     assert any(c["expected"]["features"]["rel_dv"] is None for c in KEPT)
+    sameday = [c for c in KEPT if c["expected"]["dollar_volume"] < 250_000]
+    assert len(sameday) >= 4 and any(c["expected"]["result"]["spiked"] for c in sameday)
+    assert all(c["expected"]["day_dollar_volume"] >= 250_000 for c in sameday)
+    assert all("t_volume" in c for c in CASES) and any(c["t_volume"] is None for c in CASES)
+    labels = {c["label"] for c in CASES if not c["expected"]["kept"]}
+    assert "left out: band, both dollar volumes under $250,000" in labels
 
 
 @pytest.mark.parametrize("case", KEPT, ids=lambda c: f"{c['t']}-{c['symbol']}")

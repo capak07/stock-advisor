@@ -44,10 +44,10 @@ def test_the_fixture_is_the_shipped_models_and_mixed():
     assert any(c["expected"]["features"]["rel_dv"] is None for c in KEPT)
     sameday = [c for c in KEPT if c["expected"]["dollar_volume"] < 250_000]
     assert len(sameday) >= 4 and any(c["expected"]["result"]["spiked"] for c in sameday)
-    assert all(c["expected"]["day_dollar_volume"] >= 250_000 for c in sameday)
     assert all("t_volume" in c for c in CASES) and any(c["t_volume"] is None for c in CASES)
     labels = {c["label"] for c in CASES if not c["expected"]["kept"]}
     assert "left out: band, both dollar volumes under $250,000" in labels
+    assert "band: in only through a later split's factor" in labels
 
 
 @pytest.mark.parametrize("case", KEPT, ids=lambda c: f"{c['t']}-{c['symbol']}")

@@ -4,10 +4,11 @@ tests/fixtures/extended/afterhours_parity.json was written by the local training
 (pipeline/.cache/diag/extended_410_sameday_train.py) from the study's data (extended_410_samedayvol_confirm2.py's
 universe, model M410 without `earn`): real stock-days, each with Yahoo's 5-minute answer (all of T-1 and all of T,
 T's bars after 4:10 PM included), Yahoo's daily rows (yfinance, auto_adjust=False, actions=True), T's
-regular-session share volume (the sum of Yahoo's hourly bars; null without a readable hourly answer) and the study's
-own inputs, shown values, chances and evening's result; and stock-days the study left out, with its reason. P0 and
-the day's volume are read as the live build reads them: the lists' Reading, its after-hours bars complete by 4:10 PM
-and its meta.regularMarketVolume.
+regular-session share volume as traded (the sum of Yahoo's hourly bars; null without a readable hourly answer) and the
+study's own inputs, shown values, chances and evening's result; and stock-days the study left out, with its reason. P0
+and the day's volume are read as the live build reads them: the lists' Reading, its after-hours bars complete by
+4:10 PM and its meta.regularMarketVolume. The day's dollar volume is also checked against a reference the fixture does
+not compute for itself: T's own daily row (close x volume, both split-adjusted, so as-traded dollars).
 """
 
 import json
@@ -32,6 +33,8 @@ from advisor.schedule import sessions_between
 DOC = json.loads((Path(__file__).parents[1] / "fixtures" / "extended" / "afterhours_parity.json").read_text("utf-8"))
 CASES = DOC["cases"]
 KEPT = [c for c in CASES if c["expected"]["kept"]]
+SAMEDAY = [c for c in KEPT if c["expected"]["dollar_volume"] < 250_000]  # in on the day's volume alone
+THROUGH_SPLIT = [c for c in CASES if c["label"] == "band: in only through a later split's factor"]
 TOL = 1e-9
 
 
@@ -99,3 +102,26 @@ def test_each_stock_days_result_matches_the_studys(case):
         if name in want:
             assert got[name] == pytest.approx(want[name], rel=0, abs=TOL), name
     assert set(got) - {"end_price"} == set(want)
+
+
+@pytest.mark.parametrize("case", SAMEDAY, ids=_ids)
+def test_the_days_dollar_volume_is_on_the_basis_of_ts_own_daily_row(case):
+    """As traded, it is at most 2x T's daily row's dollars (no lower bound: the daily bar also holds the extended
+    hours, at times many times the regular session). On the split-adjusted close alone, a stock-day followed by a
+    reverse split would be 5x to 30x over it."""
+    (close, volume), = [(c, v) for d, c, v, _ in case["daily"] if d == case["t"]]
+    got = _scored(case)
+    assert isinstance(got, Scored410) and got.day_dollar_volume is not None
+    assert got.day_dollar_volume <= 2 * close * volume
+
+
+@pytest.mark.parametrize("case", THROUGH_SPLIT, ids=_ids)
+def test_a_stock_day_in_only_through_a_later_splits_factor_is_out(case):
+    t = date.fromisoformat(case["t"])
+    assert any(date.fromisoformat(d) > t and split for d, _, _, split in case["daily"])  # the rows hold the split
+    assert case["t_volume"] * case["t_close"] >= 250_000  # on the adjusted close alone it would have been in
+    assert _scored(case) == "band"
+
+
+def test_the_fixture_has_the_cases_that_tell_the_bases_apart():
+    assert len(SAMEDAY) >= 4 and THROUGH_SPLIT

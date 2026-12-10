@@ -18,6 +18,8 @@ once the next day's pre-market has started) still gets J's after-hours bars. Eac
   a 1:00 PM early close.
 - `recent`: the closes of the last RECENT of those bars, oldest first (the rule's confirmation).
 
+`traded_reading` also gives the starts of those bars, for a rule that asks which of the last few bars traded.
+
 Display only: nothing here places an order.
 """
 
@@ -92,6 +94,15 @@ def _positive(value: Any) -> float | None:
 
 def reading(resp: Mapping[str, Any], base_day: date, window: Window) -> Reading | None:
     """One symbol's spark response read for a list based on `base_day`; None when it has no base on that day."""
+    got = traded_reading(resp, base_day, window)
+    return None if got is None else got[0]
+
+
+def traded_reading(
+    resp: Mapping[str, Any], base_day: date, window: Window
+) -> tuple[Reading, tuple[datetime, ...]] | None:
+    """`reading`'s Reading with the starts (New York time, ascending) of the window's bars with a trade complete at
+    the cutoff: () with none, or when the closes are not lined up with their times. None without a base."""
     meta = resp.get("meta") or {}
     base = _positive(meta.get("regularMarketPrice"))
     stamp = _number(meta.get("regularMarketTime"))
@@ -112,7 +123,7 @@ def reading(resp: Mapping[str, Any], base_day: date, window: Window) -> Reading 
     stamps = resp.get("timestamp") or []
     closes = ((resp.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
     if len(closes) > len(stamps):
-        return found  # closes not lined up with their times: no price to trust
+        return found, ()  # closes not lined up with their times: no price to trust
     traded: dict[datetime, float] = {}
     for ts, close in zip(stamps, closes, strict=False):
         price, start = _positive(close), _number(ts)
@@ -125,10 +136,11 @@ def reading(resp: Mapping[str, Any], base_day: date, window: Window) -> Reading 
             continue  # the live tick off the 5-minute grid, or a bar still forming at the cutoff
         traded[begins] = price
     if not traded:
-        return found
+        return found, ()
     starts = sorted(traded)
-    return Reading(found.base_close, found.base_at, found.prev_close, found.volume, found.name,
-                   traded[starts[-1]], starts[-1] + BAR, len(starts), tuple(traded[s] for s in starts[-RECENT:]))
+    priced = Reading(found.base_close, found.base_at, found.prev_close, found.volume, found.name,
+                     traded[starts[-1]], starts[-1] + BAR, len(starts), tuple(traded[s] for s in starts[-RECENT:]))
+    return priced, tuple(starts)
 
 
 @dataclass(frozen=True)

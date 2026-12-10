@@ -500,7 +500,7 @@ test('the nav links to Picks', async ({ page }) => {
   await page.goto('/')
   const sidebar = page.getByRole('complementary', { name: 'Main' })
   // the brand, then every page in order
-  await expect(sidebar.getByRole('link')).toHaveText([/ADVISOR/, 'Today', 'Portfolio', 'Day trade', 'Runners', '+5% Chance', 'Model top 10', 'Spike watch', 'Pre & after hours', 'Picks', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings'])
+  await expect(sidebar.getByRole('link')).toHaveText([/ADVISOR/, 'Today', 'Portfolio', 'Day trade', 'Runners', '+5% Chance', 'Model top 10', 'Spike watch', 'Pre & after hours', 'Pre-market movers', 'Picks', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings'])
   await sidebar.getByRole('link', { name: 'Picks' }).click()
   await expect(page.getByRole('heading', { name: "Today's Picks", level: 1 })).toBeVisible()
   await expect(sidebar.getByRole('link', { name: 'Picks' })).toHaveAttribute('aria-current', 'page')

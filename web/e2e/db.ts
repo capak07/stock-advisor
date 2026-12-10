@@ -5,6 +5,7 @@ import type { AhNight, AhRow } from '../lib/afterhours-forecast'
 import type { ChancePick } from '../lib/chance'
 import type { ExtendedDay, ExtendedRow } from '../lib/extended'
 import type { ForecastNight, ForecastRow } from '../lib/extended-forecast'
+import type { MoverBuild, MoverRow, MoverSlot } from '../lib/movers'
 import type { SpikeDay, SpikeRow } from '../lib/spikes'
 import { weekStart, type Weekly5Pick } from '../lib/weekly5'
 import type { Backtest, BacktestReport, Runner } from '../lib/runners'
@@ -24,7 +25,7 @@ export async function resetData() {
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
             avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks,
             spike_watch, spike_days, spike_floats, extended_watch, extended_days, extended_forecast, extended_forecast_days,
-            afterhours_forecast, afterhours_forecast_days
+            afterhours_forecast, afterhours_forecast_days, premarket_movers, premarket_mover_builds
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -1153,6 +1154,120 @@ export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = 
     end_change: r.endChange,
     high_change: r.highChange,
     spiked: r.spiked,
+    status: r.status,
+  })}`
+}
+
+/** `slot` plus `minutes` on New York's clock ("07:00" plus 1 is "07:01"). */
+const slotPlus = (slot: MoverSlot, minutes: number): string => {
+  const total = Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3)) + minutes
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+/** One `premarket_mover_builds` row (a Pre-market movers list). Defaults: Mon 2026-11-23's 7:00 list (the Yahoo stub's
+ * bars are that day's; the base day Friday 2026-11-20), cutoff one minute after the slot in New York time, 5,412 of
+ * 5,588 stocks answered, 1 matched and listed, 1 first listed on it, nothing dropped, not partial, not settled. */
+export async function seedMoverBuild(over: Partial<MoverBuild> = {}) {
+  const day = over.day ?? '2026-11-23'
+  const slot = over.slot ?? '07:00'
+  const b: MoverBuild = {
+    day,
+    slot,
+    baseDay: '2026-11-20',
+    cutoff: nyAt(day, slotPlus(slot, 1)).toISOString(),
+    universe: 5588,
+    answered: 5412,
+    matched: 1,
+    droppedSplit: 0,
+    listed: 1,
+    firstTime: 1,
+    partial: false,
+    settledAt: null,
+    ...over,
+  }
+  await sql`insert into premarket_mover_builds ${sql({
+    day: b.day,
+    slot: b.slot,
+    base_day: b.baseDay,
+    cutoff: b.cutoff,
+    universe: b.universe,
+    answered: b.answered,
+    matched: b.matched,
+    dropped_split: b.droppedSplit,
+    listed: b.listed,
+    first_time: b.firstTime,
+    partial: b.partial,
+    settled_at: b.settledAt,
+  })}`
+}
+
+/** One `premarket_movers` row (its first build must be seeded before it). Defaults: ZM1 (a made-up stock), "Zm One Corp",
+ * on Mon 2026-11-23: closed at US$80 the session before with US$60,000 traded; first and last on the 7:00 list at rank
+ * 1, at US$100 (+25%) at 7:00 AM New York time with 6 of the last 6 bars traded; `slots` the first slot alone; open, no
+ * result. The last slot, rank, price, move and price time default to the first ones; each price time to its slot's
+ * time that day. */
+export async function seedMover(over: Partial<MoverRow> = {}) {
+  const day = over.day ?? '2026-11-23'
+  const firstSlot = over.firstSlot ?? '07:00'
+  const lastSlot = over.lastSlot ?? firstSlot
+  const firstRank = over.firstRank ?? 1
+  const firstPrice = over.firstPrice ?? 100
+  const firstMove = over.firstMove ?? 0.25
+  const r: MoverRow = {
+    day,
+    symbol: 'ZM1',
+    name: 'Zm One Corp',
+    baseClose: 80,
+    baseDollar: 60_000,
+    firstSlot,
+    firstRank,
+    firstPrice,
+    firstPriceAt: nyAt(day, firstSlot).toISOString(),
+    firstMove,
+    lastSlot,
+    lastRank: firstRank,
+    lastPrice: firstPrice,
+    lastPriceAt: nyAt(day, lastSlot).toISOString(),
+    lastMove: firstMove,
+    lastActive: 6,
+    slots: [firstSlot],
+    rOpen: null,
+    rHigh: null,
+    rLow: null,
+    rClose: null,
+    highChange: null,
+    closeChange: null,
+    up30: null,
+    up50: null,
+    status: 'open',
+    ...over,
+  }
+  await sql`insert into premarket_movers ${sql({
+    day: r.day,
+    symbol: r.symbol,
+    name: r.name,
+    base_close: r.baseClose,
+    base_dollar: r.baseDollar,
+    first_slot: r.firstSlot,
+    first_rank: r.firstRank,
+    first_price: r.firstPrice,
+    first_price_at: r.firstPriceAt,
+    first_move: r.firstMove,
+    last_slot: r.lastSlot,
+    last_rank: r.lastRank,
+    last_price: r.lastPrice,
+    last_price_at: r.lastPriceAt,
+    last_move: r.lastMove,
+    last_active: r.lastActive,
+    slots: r.slots,
+    r_open: r.rOpen,
+    r_high: r.rHigh,
+    r_low: r.rLow,
+    r_close: r.rClose,
+    high_change: r.highChange,
+    close_change: r.closeChange,
+    up30: r.up30,
+    up50: r.up50,
     status: r.status,
   })}`
 }

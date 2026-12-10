@@ -1,0 +1,36 @@
+name: movers
+
+# Pre-market movers (display only). advisor.movers.job settles every morning whose session closed at least 30 minutes
+# ago, then builds the list whose slot is open: 7:00, 7:30, 8:00, 8:30 or 9:00 AM ET, never from 9:15 AM ET.
+# Started only by supabase/manual/movers_dispatch_cron.sql (pg_cron calling GitHub's dispatch API), because GitHub's
+# own schedules arrive hours late here and a late pre-market list is no use. The job works out what is due on New
+# York time, so a start an hour off (the other DST offset), on a holiday or outside 7:00 to 9:15 builds nothing and
+# exits 0, and a slot already stored is never rebuilt. GitHub keeps only one pending run in a concurrency group, so a
+# newer pending start can replace an older one: correctness rests on the job's own check, not on the workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: movers
+  cancel-in-progress: false
+
+jobs:
+  movers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false  # this job never restores or saves a cache
+      - run: uv sync --locked --no-dev
+      - name: Settle, then build the list that is due
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run python -m advisor.movers.job

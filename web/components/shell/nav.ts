@@ -11,6 +11,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  Sunrise,
   Target,
   Wallet,
   type LucideIcon,
@@ -36,6 +37,8 @@ export interface NavItem {
  * 2026-12-07) follows +5% Chance; Spike watch (the morning watch list of cheap stocks whose tradable shares just
  * shrank, display only) follows Model top 10; Pre & after hours (owner 2026-12-07, display only; since 2026-12-09 the
  * two forecasts of the cheap stocks most likely to spike after the close and before the open) follows Spike watch.
+ * Pre-market movers (owner 2026-12-10, display only: the cheap US stocks already trading 10% or more above the
+ * last close before the open, listed at five times each morning) follows Pre & after hours.
  * Track record joins with live grading (Plan 4c).
  */
 export const NAV: readonly NavItem[] = [
@@ -47,6 +50,7 @@ export const NAV: readonly NavItem[] = [
   { href: '/chance-model', label: 'Model top 10', icon: ListOrdered, tab: false, group: 'more' },
   { href: '/spikes', label: 'Spike watch', icon: Flame, tab: false, group: 'more' },
   { href: '/extended', label: 'Pre & after hours', icon: MoonStar, tab: false, group: 'more' },
+  { href: '/movers', label: 'Pre-market movers', icon: Sunrise, tab: false, group: 'more' },
   { href: '/picks', label: 'Picks', icon: Sparkles, tab: true, group: 'main' },
   { href: '/history', label: 'History', icon: History, tab: false, group: 'more' },
   { href: '/invest', label: 'Invest', icon: PiggyBank, tab: false, group: 'more' },

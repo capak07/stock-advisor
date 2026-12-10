@@ -19,10 +19,12 @@ Build:
    source), for the answered stocks with a regular trade by the 3:25 PM bar and P0 in the $0.20-$20 band.
 3. Each stock is scored (afterhours_rule.score: the dollar-volume rule, no split T-5..T, the 15% checks; the inputs
    read T's bars through the 3:25 PM bar and the daily bars through T-1) and given its chance (afterhours_model). A
-   stock passes the dollar-volume rule when T-1's dollar volume is a finite number and either it or T's dollar
+   stock passes the dollar-volume rule when T-1's dollar volume is a finite number >= 0 and either it or T's dollar
    volume (the scan's `regularMarketVolume` x T's close; no usable volume: T-1 alone) is at least $250,000. The
    summary counts, beside `scored`, `sameday` (scored stocks whose T-1 dollar volume is under $250,000: in on T's
-   volume alone) and `no_day_volume` (stocks asked for daily bars whose answer has no usable volume); the night's
+   volume alone) and `no_day_volume` (stocks asked for daily bars whose answer has no usable volume, or a volume of
+   0: each traded by 3:25 PM, so 0 is Yahoo not answering; such a stock qualifies on T-1 alone), with one warning
+   line in the run's output when that is more than NO_DAY_VOLUME_WARN of the stocks asked; the night's
    `in_band` is still the scored stocks plus the split and check drops. Stored in one transaction: the CHANCE_TOP
    highest chances (chance_rank) and the MOVERS_TOP biggest movers at 3:30 PM (move_rank), one row per stock in
    either, each with P0 and its time and its likely high (afterhours_high, a fraction above P0; null when it cannot
@@ -115,6 +117,7 @@ CHANCE_TOP, MOVERS_TOP, CHECK_NIGHTS = 30, 10, 20
 MISSING = "tables missing: apply migration 0028"
 RAN_LATE = "the build ran past 4:45 PM"
 LOOK_BACK = 10  # sessions searched back for the latest 4:00 PM close
+NO_DAY_VOLUME_WARN = 0.05  # more than this share of the stocks asked without a usable day's volume: one warning
 
 
 @dataclass(frozen=True)
@@ -306,9 +309,13 @@ def build(
             scored[symbol] = got
     stored_rows = night_rows(night, {s: read[s][0] for s in scored}, scored, names)
     in_band = len(scored) + out["split"] + out["check"]
+    no_volume = sum(1 for symbol in asked if read[symbol][0].volume in (None, 0))  # 0: traded by 3:25, no answer
     summary.update(in_band=in_band, dropped={k: out[k] for k in ("split", "check", "error") if out[k]},
                    scored=len(scored), sameday=sum(1 for s in scored.values() if s.dollar_volume < DOLLAR_MIN),
-                   no_day_volume=sum(1 for symbol in asked if read[symbol][0].volume is None), partial=partial)
+                   no_day_volume=no_volume, partial=partial)
+    if no_volume > NO_DAY_VOLUME_WARN * len(asked):
+        log.warning("after-hours forecast: %d of the %d stocks asked (%.1f%%) had no usable day's volume; they were "
+                    "scored on T-1's dollar volume alone", no_volume, len(asked), 100 * no_volume / len(asked))
     if now() >= build_by:
         summary["failed"] = RAN_LATE
         return summary

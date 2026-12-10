@@ -214,14 +214,50 @@ def test_a_stock_is_in_on_the_days_volume_from_the_scans_own_answer(monkeypatch)
         "NOVOL": answer(2.0, regular(2.0), regularMarketVolume=None),     # no usable volume: T-1 only
         "NEG": answer(2.0, regular(2.0), regularMarketVolume=-5),         # the same
         "PREV": answer(2.0, regular(2.0), regularMarketVolume=None),      # in on T-1, with no volume on T
+        "ZERO": answer(2.0, regular(2.0), regularMarketVolume=0),         # traded by 3:25, so 0 is no answer
     }
-    rows = {"DAY": thin, "THIN": thin, "NOVOL": thin, "NEG": thin, "PREV": daily_rows(2.0)}
+    rows = {"DAY": thin, "THIN": thin, "NOVOL": thin, "NEG": thin, "PREV": daily_rows(2.0), "ZERO": thin}
     got, stored, _ = built(monkeypatch, answers, rows)
     assert set(stored) == {"DAY", "PREV"}
-    assert (got["asked_daily"], got["in_band"], got["scored"]) == (5, 2, 2)
-    assert (got["sameday"], got["no_day_volume"]) == (1, 3)
+    assert (got["asked_daily"], got["in_band"], got["scored"]) == (6, 2, 2)
+    assert (got["sameday"], got["no_day_volume"]) == (1, 4)
     assert (stored["DAY"]["dollar_volume"], stored["DAY"]["dollar_multiple"]) == (62_000.0, 1.0)  # still T-1's
     assert stored["PREV"]["dollar_volume"] == 2e6
+
+
+def test_a_volume_of_0_still_lets_a_stock_in_on_t_minus_1(monkeypatch):
+    got, stored, _ = built(monkeypatch, {"AAA": answer(2.0, regular(2.0), regularMarketVolume=0)},
+                           {"AAA": daily_rows(2.0)})
+    assert set(stored) == {"AAA"} and (got["scored"], got["no_day_volume"]) == (1, 1)
+
+
+def _no_volume_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records
+            if r.levelno == logging.WARNING and "usable day's volume" in r.getMessage()]
+
+
+def test_more_than_5_percent_of_the_asked_stocks_without_a_days_volume_logs_one_warning(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger=afterhours.log.name)
+    symbols = [f"S{k:02d}" for k in range(20)]
+    answers = {s: answer(2.0, regular(2.0)) for s in symbols}
+    answers["S00"] = answer(2.0, regular(2.0), regularMarketVolume=None)
+    answers["S01"] = answer(2.0, regular(2.0), regularMarketVolume=0)  # 2 of 20: 10%
+    got, stored, _ = built(monkeypatch, answers, {s: daily_rows(2.0) for s in symbols})
+    assert (got["asked_daily"], got["no_day_volume"], len(stored)) == (20, 2, 20)
+    assert set(got) == {"universe", "answered", "asked_daily", "daily_on_prev", "in_band", "dropped", "scored",
+                        "sameday", "no_day_volume", "partial", "built", "listed"}
+    assert _no_volume_warnings(caplog) == [
+        "after-hours forecast: 2 of the 20 stocks asked (10.0%) had no usable day's volume; they were scored on T-1's "
+        "dollar volume alone"]
+
+
+def test_5_percent_or_fewer_without_a_days_volume_logs_nothing(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING, logger=afterhours.log.name)
+    symbols = [f"S{k:02d}" for k in range(20)]
+    answers = {s: answer(2.0, regular(2.0)) for s in symbols}
+    answers["S00"] = answer(2.0, regular(2.0), regularMarketVolume=None)  # 1 of 20: 5%
+    got, _, _ = built(monkeypatch, answers, {s: daily_rows(2.0) for s in symbols})
+    assert got["no_day_volume"] == 1 and _no_volume_warnings(caplog) == []
 
 
 def test_a_split_on_t_in_the_daily_bars_drops_the_stock(monkeypatch):

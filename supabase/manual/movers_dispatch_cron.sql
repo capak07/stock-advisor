@@ -31,7 +31,8 @@ revoke all on function public.dispatch_movers_workflow() from public, anon, auth
 -- Why these lines (pg_cron runs in UTC; the job judges every start on New York time): 11:01, 11:31, 12:01, 12:31 and
 -- 13:01 UTC are 7:01 to 9:01 AM EDT; 12:01, 12:31, 13:01, 13:31 and 14:01 UTC are 7:01 to 9:01 AM EST. The starts an
 -- hour off land before 7:00 or after 9:15 and build nothing. 20:35 UTC is 4:35 PM EDT and 21:35 UTC is 4:35 PM EST;
--- the hour after each is the retry (5:35 PM), and 20:35 UTC in winter is 3:35 PM, when nothing is due.
+-- the hour after each is the retry (5:35 PM), and 20:35 UTC in winter is 3:35 PM, when nothing is due. In summer
+-- 22:35 UTC is 6:35 PM EDT, a second retry: harmless, since the settle does nothing once the day is settled.
 select cron.schedule('movers-dispatch-build', '1,31 11-13 * * 1-5', 'select public.dispatch_movers_workflow()');
 select cron.schedule('movers-dispatch-build-last', '1 14 * * 1-5', 'select public.dispatch_movers_workflow()');
 select cron.schedule('movers-dispatch-settle', '35 20,21,22 * * 1-5', 'select public.dispatch_movers_workflow()');

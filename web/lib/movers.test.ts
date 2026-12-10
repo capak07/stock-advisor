@@ -84,7 +84,8 @@ const M = morningsOf(
   ],
 )[0]
 const AT_840 = '2026-12-10T13:40:00Z' // 8:40 AM in New York
-const AT_915 = '2026-12-10T14:15:00Z'
+const AT_924 = '2026-12-10T14:24:00Z'
+const AT_925 = '2026-12-10T14:25:00Z'
 
 describe('a morning', () => {
   it('groups a morning: builds in slot order, the newest list, and the stocks no longer on it', () => {
@@ -102,13 +103,18 @@ describe('a morning', () => {
   it('says which lists ran', () => {
     expect(cardTitle(M)).toBe('Thursday, Dec 10 · 8:30 AM list')
     expect(headLabel(M, AT_840)).toBe('12 listed · as of 8:31 AM · 3 of 5 lists so far')
-    expect(headLabel(M, AT_915)).toBe('12 listed · as of 8:31 AM · 3 of 5 lists')
+    // the 9:00 slot ends at 9:15, and its list may still be stored for ten minutes after: "so far" until 9:25
+    expect(headLabel(M, AT_924)).toBe('12 listed · as of 8:31 AM · 3 of 5 lists so far')
+    expect(headLabel(M, AT_925)).toBe('12 listed · as of 8:31 AM · 3 of 5 lists')
     expect(buildsLine(M, AT_840)).toBe('7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built, 8:30 · 12 (5 new)')
-    expect(buildsLine(M, AT_915)).toBe('7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built, 8:30 · 12 (5 new), 9:00 · not built')
+    expect(buildsLine(M, AT_924)).toBe('7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built, 8:30 · 12 (5 new)')
+    expect(buildsLine(M, AT_925)).toBe('7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built, 8:30 · 12 (5 new), 9:00 · not built')
     expect(missedSlots(M, AT_840)).toEqual(['08:00'])
+    // a slot counts as missed ten minutes after its end: a build started late in its slot is stored a little after it
     const early = morningsOf([build(), build({ slot: '07:30', firstTime: 0 })], [])[0]
-    expect(missedSlots(early, '2026-12-10T13:29:00Z')).toEqual([]) // 8:29 AM: the 8:00 slot is still open
-    expect(missedSlots(early, '2026-12-10T13:30:00Z')).toEqual(['08:00'])
+    expect(missedSlots(early, '2026-12-10T13:30:00Z')).toEqual([]) // 8:30 AM: the 8:00 slot has just ended
+    expect(missedSlots(early, '2026-12-10T13:39:00Z')).toEqual([]) // 8:39 AM: its build may still be storing
+    expect(missedSlots(early, '2026-12-10T13:40:00Z')).toEqual(['08:00'])
     expect(missedSlots(early, '2026-12-11T05:00:00Z')).toEqual(['08:00', '08:30', '09:00'])
     expect(buildsLine(early, '2026-12-10T13:29:00Z')).toBe('7:00 · 6, 7:30 · 6') // nothing new at 7:30
     const late = morningsOf([build({ slot: '07:30' })], [])[0]
@@ -117,14 +123,15 @@ describe('a morning', () => {
 
   it('writes the foot line', () => {
     expect(footLine(M, AT_840)).toBe('Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 list was not built.')
-    expect(footLine(M, AT_915)).toBe(
+    expect(footLine(M, AT_924)).toBe('Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 list was not built.')
+    expect(footLine(M, AT_925)).toBe(
       'Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 and 9:00 lists were not built.',
     )
     const full = morningsOf(
       SLOTS.map((slot) => build({ slot })),
       [],
     )[0]
-    expect(footLine(full, AT_915)).toBe('Yahoo answered for 5,412 of 5,588 stocks.')
+    expect(footLine(full, AT_925)).toBe('Yahoo answered for 5,412 of 5,588 stocks.')
   })
 
   it('writes a stock’s cells', () => {

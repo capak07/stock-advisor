@@ -126,6 +126,12 @@ const slotEnd = (slot: MoverSlot): number => {
 /** No build starts from 9:15 AM: the morning is over then. */
 const MORNING_OVER = 9 * 60 + 15
 
+/**
+ * A build started late in its slot is stored a few minutes after the slot's end, so a slot's list counts as not built
+ * only this many minutes after that end (the 7:00 list from 7:40, the 9:00 list from 9:25).
+ */
+const STORE_GRACE = 10
+
 /** The mornings, newest first, each with its builds in slot order and its stocks. Stocks of a day with no build are left out. */
 export function morningsOf(builds: readonly MoverBuild[], rows: readonly MoverRow[]): MoverMorning[] {
   const byDay = new Map<string, MoverMorning>()
@@ -170,28 +176,30 @@ const weekdayOf = (day: string): string => weekday.format(new Date(`${day}T12:00
 /** "Thursday, Dec 10 · 8:30 AM list" */
 export const cardTitle = (m: MoverMorning): string => `${weekdayOf(m.day)}, ${shortDay(m.day)} · ${slotList(newestBuild(m).slot)}`
 
-/** Whether `now` is at or past 9:15 AM New York time on the morning's day, or on a later day. */
-const isOver = (m: MoverMorning, now: string): boolean => {
+/** Whether `now` is at or past `minutes` after midnight New York time on the morning's day, or on a later day. */
+const isPast = (m: MoverMorning, now: string, minutes: number): boolean => {
   const t = nyTime(now)
-  return t.day > m.day || (t.day === m.day && t.minutes >= MORNING_OVER)
+  return t.day > m.day || (t.day === m.day && t.minutes >= minutes)
 }
 
+/** Whether no list of the morning can still arrive: from 9:25 AM New York time (9:15 and the store grace). */
+const isOver = (m: MoverMorning, now: string): boolean => isPast(m, now, MORNING_OVER + STORE_GRACE)
+
 /**
- * The slots with no build that will never get one: a later slot has a build, or New York's time at `now` is at or
- * past the slot's end on the morning's day, or on a later day.
+ * The slots with no build that will never get one: a later slot has a build, or New York's time at `now` is at least
+ * ten minutes past the slot's end on the morning's day (STORE_GRACE), or on a later day.
  */
 export function missedSlots(m: MoverMorning, now: string): MoverSlot[] {
   const built = new Set<string>(m.builds.map((b) => b.slot))
   const newest = slotIndex(newestBuild(m).slot)
-  const t = nyTime(now)
   return SLOTS.filter((slot, i) => {
     if (built.has(slot)) return false
     if (i < newest) return true
-    return t.day > m.day || (t.day === m.day && t.minutes >= slotEnd(slot))
+    return isPast(m, now, slotEnd(slot) + STORE_GRACE)
   })
 }
 
-/** "12 listed · as of 8:31 AM · 3 of 5 lists so far" ("so far" until 9:15 AM). */
+/** "12 listed · as of 8:31 AM · 3 of 5 lists so far" ("so far" until 9:25 AM, while the 9:00 list may still come). */
 export const headLabel = (m: MoverMorning, now: string): string => {
   const newest = newestBuild(m)
   const so = isOver(m, now) ? '' : ' so far'

@@ -37,8 +37,10 @@ Same 58 days as the model (2026-09-15 to 12-07, the early close 11-27 left out),
   (5x to 30x too big). 1,666 of its stock-days were in only through a later split's factor, which no live build can
   see. confirm2 now multiplies the sum by the ratios of the splits dated after T (as the price band already did),
   and prints an integrity check: on the 6,057 covered stock-days with a later split, hourly volume x that factor
-  over T's daily bar volume falls outside 0.5-2 for 346 (345 under 0.5: the daily bar also holds the extended
-  hours), against 5,809 without the factor. Re-run on the corrected basis it is still **CONFIRMED** (every check in
+  over T's daily bar volume falls outside 0.5-2 for 346 (345 under 0.5: about 155 are four stocks whose daily
+  rows Yahoo had not adjusted for the split, left out by the 15% check either way; in the rest the daily bar also
+  holds the extended hours), against 5,809 without the factor. Re-run on the corrected basis it is still
+  **CONFIRMED** (every check in
   both folds). Old -> corrected: stock-days 121,819 -> 120,153 (1,666 left the universe, 24 of them spikes; none
   joined); spikes 702 -> 678; top-10 spikes a fold 86 and 58 -> 85 and 58, against the shipped model's 64 and 40,
   the plain 4:10 movers' 17 and 21 -> 17 and 22 and the plain 3:30 movers' 74 and 44 (unchanged); Brier skill

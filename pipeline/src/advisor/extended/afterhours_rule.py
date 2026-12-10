@@ -13,13 +13,14 @@ numbers), for one stock on one full session day T (a 4:00 PM close) and the sess
   after-hours bars from that close through the 7:55 PM bar.
 - Daily rows (`DailyRow`): Yahoo's daily bars with auto_adjust=False and actions=True, placed on the NYSE sessions,
   read through T-1; a row on T gives only T's split event. T's close is the scan's (`t_close`). Dollar volume =
-  Close x Volume. T's dollar volume = T's volume (`t_volume`, the scan's `meta.regularMarketVolume`) x T's close; a
-  volume that is missing, negative or not a finite number is no volume.
+  Close x Volume. T's dollar volume = T's volume as traded (`t_volume`, the scan's `meta.regularMarketVolume`) x T's
+  close x the ratios of the splits dated after T (1 in a build; a replay's split-adjusted close is so put back to
+  the price it traded at); a volume that is missing, negative or not a finite number is no volume.
 - P0, the price by 4:10: the last traded close of T's 4:00 and 4:05 PM bars (`p_ah`, the lists' Reading cut at
   4:10 PM), else T's close.
 - Left out, in the study's order (`score`): "no_trade" without a regular trade by the 3:25 PM bar; "band" when P0
   (x the ratios of the splits dated after T, which a build never has) is outside $0.20-$20.00 or the dollar volume
-  falls short (it passes when T-1's daily dollar volume is a finite number and either it is >= $250,000 or T's
+  falls short (it passes when T-1's daily dollar volume is a finite number >= 0 and either it is >= $250,000 or T's
   dollar volume is >= $250,000; a stock with no usable T-1 row stays out even with a busy day); "split" for a split
   event of any ratio dated T-5 through T (and T+1 when the rows hold it, which a build's never do: only the study's
   replay reaches it); "check" when T-1's daily close is more than 15% from T-1's last regular 5-minute close, or T's
@@ -107,7 +108,7 @@ class Scored410:
     ah_move: float | None  # P0 over T's close, minus one; None without an after-hours trade by 4:10
     dollar_volume: float  # T-1's close x T-1's volume (under DOLLAR_MIN, or 0, for a stock in on T's volume)
     dollar_multiple: float | None  # ... over its median of the 20 sessions through T-1
-    day_dollar_volume: float | None = None  # T's volume x T's close; None without a volume
+    day_dollar_volume: float | None = None  # T's volume x T's close, as traded; None without a volume
 
 
 def _minute(begins: datetime) -> int:
@@ -183,7 +184,10 @@ def score(t: date, t_close: float, p_ah: float | None, day: Day410, rows: Sequen
     applies, in the study's order).
 
     `t_close` is T's close (the scan's); `p_ah` the last traded close of T's 4:00 and 4:05 PM bars, None without one.
-    `t_volume` is T's share volume (the scan's); None, a negative or a non-finite value is no volume.
+    `t_volume` is T's share volume as traded (the scan's); None, a negative or a non-finite value is no volume. T's
+    dollar volume is `t_volume` x `t_close` x the ratios of the splits dated after T, so a replayed day's
+    split-adjusted close is un-adjusted to the price it traded at (a live build holds no later split: the factor is 1).
+    A T-1 dollar volume that is negative or not a finite number is no volume: the stock is out of the band.
     `sessions` are the NYSE sessions, ascending, from at least 31 before T through T (and any later row's day).
     """
     if day.reg_n == 0:
@@ -212,9 +216,10 @@ def score(t: date, t_close: float, p_ah: float | None, day: Day410, rows: Sequen
     after = math.prod(S[k] if S[k] > 0 else 1.0 for k in range(i + 1, n))
     dollars = dv(i - 1)
     known_volume = t_volume is not None and math.isfinite(t_volume) and t_volume >= 0
-    day_dollars = t_volume * t_close if known_volume else None
+    day_dollars = t_volume * t_close * after if known_volume else None
     busy = dollars >= DOLLAR_MIN or (day_dollars is not None and day_dollars >= DOLLAR_MIN)
-    if not (PRICE_MIN - TOLERANCE <= p0 * after <= PRICE_MAX + TOLERANCE and math.isfinite(dollars) and busy):
+    if not (PRICE_MIN - TOLERANCE <= p0 * after <= PRICE_MAX + TOLERANCE and math.isfinite(dollars) and dollars >= 0
+            and busy):
         return "band"
     if any(S[k] != 0 for k in range(max(i - SPLIT_BEFORE, 0), min(i + 2, n))):
         return "split"

@@ -180,6 +180,31 @@ def test_a_days_volume_that_is_not_a_volume_counts_as_none(bad):
     assert score(T, 2.80, 2.90, DAY, ROWS, SESSIONS, bad).day_dollar_volume is None
 
 
+T2 = date(2026, 12, 9)
+LOW_SPLIT = [*LOW, DailyRow(T2, 29.0, 1e5, 0.1)]  # a 1:10 reverse split on T+2: the rows before it are adjusted
+SPLIT_SESSIONS = sessions_between(SESSIONS[0], T2)
+
+
+@pytest.mark.parametrize("t_volume", [100_000.0, 890_000.0])
+def test_a_later_reverse_split_does_not_inflate_the_days_dollar_volume(t_volume):
+    # t_volume is as traded; T's adjusted close 2.80 is 0.28 as traded. 100,000 shares: $280,000 x 0.1 = $28,000;
+    # 890,000 shares: $249,200. Without the split's factor both would pass
+    assert score(T, 2.80, 2.90, DAY, LOW_SPLIT, SPLIT_SESSIONS, t_volume) == "band"
+
+
+def test_after_a_later_reverse_split_enough_as_traded_volume_still_lets_it_in():
+    got = score(T, 2.80, 2.90, DAY, LOW_SPLIT, SPLIT_SESSIONS, 900_000.0)  # $252,000 as traded
+    assert isinstance(got, Scored410)
+    assert got.day_dollar_volume == pytest.approx(252_000.0)
+    assert got.dollar_volume == 62_000.0
+
+
+@pytest.mark.parametrize("t_volume", [None, 7e6])
+def test_a_negative_t_minus_1_dollar_volume_is_no_volume(t_volume):
+    negative = with_row(ROWS, DailyRow(FRI, 2.00, -31_000.0))
+    assert score(T, 2.80, 2.90, DAY, negative, SESSIONS, t_volume) == "band"
+
+
 def test_the_price_band_the_split_and_the_15_percent_checks_still_apply_to_it():
     assert score(T, 2.80, 25.0, DAY, LOW, SESSIONS, 7e6) == "band"
     assert score(T, 2.80, 2.90, DAY, with_row(LOW, DailyRow(SESSIONS[-6], 2.0, 1e6, 2.0)), SESSIONS, 7e6) == "split"

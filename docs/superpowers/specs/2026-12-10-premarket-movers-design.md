@@ -84,7 +84,10 @@ So the page answers two questions:
 - It must be up 10% or more over the previous regular close.
 - It must have traded in most of the recent pre-market 5-minute bars. The exact numbers are my call (below).
 - **No dollar floor.** Thin stocks can slip in. The owner accepted that; the record will show how they do.
-- The universe is the same active US stock list the old job asks (about 5,600 stocks).
+- The universe is the same active US stock list the old job asks (about 5,600 stocks): the `symbols` table through
+  `repo.daytrade_listings`, active US stocks only. Checked 2026-12-10 (read-only): it held 5,588 active US stocks,
+  the same count as the local check's list, and CNEY was in it. A stock listed for the first time that morning is
+  missing until the `run` workflow refreshes `symbols`; that is accepted (rare, and the old list had the same gap).
 
 ### How often (Owner)
 
@@ -212,7 +215,10 @@ today's stock list. It is here so nobody expects the record to look good. No cho
 - **Yahoo trouble:** fewer than 20% of stocks answered: nothing is written and the run fails. Fewer than 80%: the
   list is stored and marked partial, and the page says so. These are the old job's limits.
 - **Before migration 0030:** the job exits 0 and says it skipped. The page says the lists are not set up yet.
-- **A failed build is not retried inside its slot.** The next build is at most 30 minutes away.
+- **No retry dispatch inside a slot** (scheduling only, no job rule). A failed build stores nothing, so an extra or
+  manual start while its slot is still open builds it as usual; there is no failed-attempt marker. Otherwise the
+  next build is at most 30 minutes away. *(Controller's call after the builder check: simplest, and a manual
+  re-run can recover a slot.)*
 
 ### 6. "First appeared" (Designer's call)
 
@@ -331,7 +337,9 @@ It matches the look of Pre & after hours and Spike watch: the same cold, dark, l
   - Settle: 4:35 PM New York time, both offsets, with a later retry.
 - **The job works in New York time** and decides for itself what is due. A start in the wrong hour (the other DST
   offset), on a holiday, or outside 7:00 to 9:15 builds nothing and exits 0.
-- **One run at a time** (a concurrency group). A queued run is not cancelled.
+- **One run at a time** (a concurrency group, `cancel-in-progress: false`). GitHub keeps only one pending run, so
+  a newer pending start can replace an older one; correctness rests on the job's own "what is due" check, not on
+  the workflow.
 - **It does not ride on the existing `extended` workflow.** *Reason:* that workflow's two forecast jobs would then
   start five more times each morning for nothing.
 

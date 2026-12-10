@@ -114,7 +114,7 @@ export const AH_DOLLAR_MIN = 250_000
 
 /** What the likely high is and its weak spots (the re-run likely-high study's numbers, on the retrained model). */
 export const AH_LIKELY_HIGH_NOTE =
-  "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +3.0% and +10.8%, the middle one +6.4%. Stocks that spiked reached theirs 96 in 100 times, the rest 36 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price."
+  "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +3.3% and +11.0%, the middle one +6.5%. Stocks that spiked reached theirs 96 in 100 times, the rest 34 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price."
 
 /** What qualifies a stock, and that the second way was added on the same 58 days (the day's-volume spec). */
 export const AH_RULE_NOTE =
@@ -125,15 +125,14 @@ export const AH_RULE_NOTE =
  * the likely high's after the high's, the rule's after the test's.
  */
 export const AH_NOTES: readonly string[] = [
-  'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 25 in 100 of the top 10 spiked (144 of 580), against 20 in 100 of the biggest movers at 3:30 (118 of 580) and fewer than 1 in 100 of all the stocks scored.',
-  'The lead over the 3:30 movers is modest: 86 spikes against 74 in one half and 58 against 44 in the other, of 290 names each.',
+  'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 25 in 100 of the top 10 spiked (143 of 580), against 20 in 100 of the biggest movers at 3:30 (118 of 580) and fewer than 1 in 100 of all the stocks scored.',
+  'The lead over the 3:30 movers is modest: 84 spikes against 74 in one half and 59 against 44 in the other, of 290 names each.',
   'By place, picks 1 to 3 spiked 34 in 100 times and picks 4 to 10 21 in 100.',
   'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 19% above the 4:10 PM price; over all top-10 stocks, 6.7%. That is the best price seen, not one anyone could be sure to get.',
   'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price; its tooltip shows it from the 4:00 PM close, as a broker shows it.',
   AH_LIKELY_HIGH_NOTE,
   'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
   AH_RULE_NOTE,
-  "The move in the first ten minutes after the close adds little: the day's trading does most of the work.",
   "The chance is the model's, adjusted on the test days.",
   "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
   'No list on a day the market closes at 1 PM. A list that cannot be finished by 4:45 PM is not shown.',

@@ -1,0 +1,118 @@
+"""Every SQL statement of the Pre-market movers job (tables premarket_mover_builds and premarket_movers, migration
+0030).
+
+Functions take an open autocommit connection; the caller holds the transaction. SQL names come only from the
+column tuples here, never from a caller's keys.
+"""
+
+from collections.abc import Mapping, Sequence
+from datetime import date
+from typing import Any
+
+import psycopg
+
+# Private on purpose: the Pre & after hours store is not edited, so its column check is shared from there.
+from advisor.extended.store import _checked
+
+# Every column the job sets when it stores a build's premarket_mover_builds row (first_time is set by insert_build).
+BUILD_COLUMNS = (
+    "day", "slot", "base_day", "cutoff", "universe", "answered", "matched", "dropped_split", "listed", "partial",
+)
+# One listed stock as a build read it. A new premarket_movers row takes rank, price, price_at and move as both its
+# first_* and its last_* columns, active as last_active, and the build's slot as first_slot, last_slot and slots.
+ROW_COLUMNS = (
+    "day", "symbol", "name", "base_close", "base_dollar", "rank", "price", "price_at", "move", "active",
+)
+# The columns the settle may change.
+SETTLE_FIELDS = (
+    "r_open", "r_high", "r_low", "r_close", "high_change", "close_change", "up30", "up50", "status",
+)
+
+_UPSERT_ROW = """
+insert into premarket_movers (day, symbol, name, base_close, base_dollar,
+    first_slot, first_rank, first_price, first_price_at, first_move,
+    last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots)
+values (%(day)s, %(symbol)s, %(name)s, %(base_close)s, %(base_dollar)s,
+    %(slot)s, %(rank)s, %(price)s, %(price_at)s, %(move)s,
+    %(slot)s, %(rank)s, %(price)s, %(price_at)s, %(move)s, %(active)s, array[%(slot)s::text])
+on conflict (day, symbol) do update set
+    last_slot = excluded.last_slot, last_rank = excluded.last_rank, last_price = excluded.last_price,
+    last_price_at = excluded.last_price_at, last_move = excluded.last_move, last_active = excluded.last_active,
+    slots = premarket_movers.slots || excluded.last_slot
+returning first_slot
+"""
+
+
+def build_stored(conn: psycopg.Connection, day: date, slot: str) -> bool:
+    """True once the build is stored (its premarket_mover_builds row, even for a build that listed nothing)."""
+    return conn.execute(
+        "select exists (select 1 from premarket_mover_builds where day = %s and slot = %s) as ok",
+        (day, slot),
+    ).fetchone()["ok"]
+
+
+def insert_build(conn: psycopg.Connection, build: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> int | None:
+    """Store a build once: its premarket_mover_builds row, then its stocks (a new row, or the last fields of the
+    day's row already there). None when the build row was already there (nothing is written then); otherwise how many
+    of `rows` are first listed on this build, which is also written to the build's first_time."""
+    cols = _checked(build, BUILD_COLUMNS, "premarket_mover_builds")
+    inserted = conn.execute(
+        f"insert into premarket_mover_builds ({', '.join(cols)}, first_time)"
+        f" values ({', '.join(['%s'] * len(cols))}, 0) on conflict (day, slot) do nothing",
+        [build[c] for c in cols],
+    ).rowcount
+    if inserted != 1:
+        return None
+    slot = build["slot"]
+    first_time = 0
+    for row in rows:
+        cols = _checked(row, ROW_COLUMNS, "premarket_movers")
+        # A slot is stored once, so a row listed by an older build never has this build's slot as its first_slot.
+        first_slot = conn.execute(_UPSERT_ROW, {**{c: row[c] for c in cols}, "slot": slot}).fetchone()["first_slot"]
+        first_time += first_slot == slot
+    conn.execute(
+        "update premarket_mover_builds set first_time = %s where day = %s and slot = %s",
+        (first_time, build["day"], slot),
+    )
+    return first_time
+
+
+def days_to_settle(conn: psycopg.Connection, through: date) -> list[date]:
+    """The days on or before `through` with a build not yet settled, oldest first."""
+    return [
+        r["day"]
+        for r in conn.execute(
+            "select distinct day from premarket_mover_builds where settled_at is null and day <= %s order by day",
+            (through,),
+        ).fetchall()
+    ]
+
+
+def open_rows(conn: psycopg.Connection, through: date) -> list[dict]:
+    """The open stocks of the days on or before `through`, each measured from its first-listed price with its first
+    build's base day: by day, then first slot, then first rank."""
+    return conn.execute(
+        "select m.id, m.symbol, m.day as result_day, b.base_day, m.first_price as price"
+        " from premarket_movers m join premarket_mover_builds b on b.day = m.day and b.slot = m.first_slot"
+        " where m.status = 'open' and m.day <= %s order by m.day, m.first_slot, m.first_rank",
+        (through,),
+    ).fetchall()
+
+
+def settle_row(conn: psycopg.Connection, id: int, **fields: Any) -> None:
+    cols = _checked(fields, SETTLE_FIELDS, "premarket_movers")
+    if not cols:
+        return
+    sets = ", ".join(f"{c} = %s" for c in cols)
+    conn.execute(f"update premarket_movers set {sets} where id = %s", (*(fields[c] for c in cols), id))
+
+
+def close_day(conn: psycopg.Connection, day: date) -> bool:
+    """Mark every build of the day not yet settled once none of the day's stocks is open. True when any was marked
+    now."""
+    return conn.execute(
+        "update premarket_mover_builds b set settled_at = now()"
+        " where b.day = %s and b.settled_at is null"
+        " and not exists (select 1 from premarket_movers m where m.day = b.day and m.status = 'open')",
+        (day,),
+    ).rowcount > 0

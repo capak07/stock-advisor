@@ -959,6 +959,59 @@ def test_extended_lists_keep_one_row_per_symbol_and_rank_and_go_with_their_day(d
     assert [r["session"] for r in db.execute("select session from extended_watch").fetchall()] == ["pre"]
 
 
+MOVER_BUILD = (
+    "insert into premarket_mover_builds (day, slot, base_day, cutoff, universe, answered, matched, listed, first_time)"
+    " values ('2026-12-08', '07:00', '2026-12-07', '2026-12-08 12:01+00', 5600, 5400, 6, 6, 6)"
+)
+MOVER_ROW = (
+    "insert into premarket_movers (day, symbol, base_close, first_slot, first_rank, first_price, first_price_at,"
+    " first_move, last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots)"
+    " values ('2026-12-08', %(symbol)s, 0.3124, %(slot)s, %(rank)s, 0.7751, '2026-12-08 12:30+00', 1.48,"
+    " %(slot)s, %(rank)s, 0.7751, '2026-12-08 12:30+00', 1.48, 6, array[%(slot)s::text])"
+)
+
+
+def test_premarket_mover_tables_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(MOVER_BUILD)
+        owned_db.execute(MOVER_ROW, {"symbol": "AAA", "slot": "07:00", "rank": 1})  # status defaults to 'open'
+        assert owned_db.execute("update premarket_movers set status = 'settled'").rowcount == 1
+        assert owned_db.execute("update premarket_mover_builds set settled_at = now()").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        for table in ("premarket_mover_builds", "premarket_movers"):
+            assert owned_db.execute(f"select count(*) as n from {table}").fetchone()["n"] == 1
+        assert owned_db.execute("update premarket_movers set status = 'void'").rowcount == 0
+        assert owned_db.execute("delete from premarket_movers").rowcount == 0
+        assert owned_db.execute("delete from premarket_mover_builds").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(MOVER_BUILD.replace("'07:00'", "'07:30'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from premarket_mover_builds").fetchall() == []
+        assert owned_db.execute("select * from premarket_movers").fetchall() == []
+    assert owned_db.execute("select status from premarket_movers").fetchone()["status"] == "settled"
+
+
+def test_a_mover_is_one_row_per_stock_per_day_and_goes_with_its_first_build(db):
+    db.execute(MOVER_BUILD)
+    db.execute(MOVER_ROW, {"symbol": "AAA", "slot": "07:00", "rank": 1})  # status defaults to 'open'
+    for symbol, slot, rank, error in [
+        ("AAA", "07:00", 2, psycopg.errors.UniqueViolation),  # one row per stock per day
+        ("BBB", "07:00", 31, psycopg.errors.CheckViolation),
+        ("BBB", "07:00", 0, psycopg.errors.CheckViolation),
+        ("BBB", "07:30", 1, psycopg.errors.ForeignKeyViolation),  # no 7:30 build that day
+    ]:
+        with pytest.raises(error):
+            db.execute(MOVER_ROW, {"symbol": symbol, "slot": slot, "rank": rank})
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("update premarket_movers set status = 'late'")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(MOVER_BUILD.replace("'07:00'", "'07:15'"))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute(MOVER_BUILD)  # one build per day and slot
+    db.execute("delete from premarket_mover_builds")
+    assert db.execute("select count(*) as n from premarket_movers").fetchone()["n"] == 0
+
+
 FORECAST_DAY = (
     "insert into extended_forecast_days (day, result_day, cutoff, universe, answered, in_band, scored, model_version)"
     " values ('2026-12-07', '2026-12-08', '2026-12-08 01:00+00', 5600, 5400, 1500, 1480, 'l2-2026-12-08')"

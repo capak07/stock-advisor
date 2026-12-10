@@ -7,6 +7,7 @@ import pytest
 
 from advisor.models import ET
 from advisor.movers import store
+from movers_data import builds, movers
 
 J, D = date(2026, 12, 7), date(2026, 12, 8)  # Monday, Tuesday
 
@@ -23,14 +24,6 @@ def build(slot: str, **over) -> dict:
 def stock(symbol: str, rank: int, price: float, **over) -> dict:
     return {"day": D, "symbol": symbol, "name": f"{symbol} Inc", "base_close": 2.0, "base_dollar": 60_000.0,
             "rank": rank, "price": price, "price_at": et(D, 7, 0), "move": price / 2.0 - 1, "active": 6, **over}
-
-
-def movers(db) -> dict[str, dict]:
-    return {r["symbol"]: r for r in db.execute("select * from premarket_movers").fetchall()}
-
-
-def builds(db) -> list[dict]:
-    return db.execute("select * from premarket_mover_builds order by day, slot").fetchall()
 
 
 def test_a_build_is_stored_once_with_its_stocks(db):

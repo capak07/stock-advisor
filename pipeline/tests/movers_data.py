@@ -1,4 +1,4 @@
-"""Pre-market movers: the made-up Yahoo spark answers the movers tests share.
+"""Pre-market movers: the made-up Yahoo spark answers and the table reads the movers tests share.
 
 J is the base session (a Monday) and D the listing morning (the Tuesday after it). An answer is one symbol's spark
 response in the shape Yahoo gives it (`meta`, `timestamp`, `indicators.quote[0].close`), with its base on J at
@@ -38,3 +38,13 @@ def every5(start: tuple[int, int], end: tuple[int, int], close: float) -> list[t
     """A bar every five minutes from `start` to `end`, both included, each closing at `close`."""
     first, last = start[0] * 60 + start[1], end[0] * 60 + end[1]
     return [(m // 60, m % 60, close) for m in range(first, last + 1, 5)]
+
+
+def movers(db) -> dict[str, dict]:
+    """Every premarket_movers row, by symbol."""
+    return {r["symbol"]: r for r in db.execute("select * from premarket_movers").fetchall()}
+
+
+def builds(db) -> list[dict]:
+    """Every premarket_mover_builds row, by day and slot."""
+    return db.execute("select * from premarket_mover_builds order by day, slot").fetchall()

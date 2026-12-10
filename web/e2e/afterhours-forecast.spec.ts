@@ -39,14 +39,16 @@ const CHANCES = [0.4, 0.364, 0.319, 0.273, 0.273, 0.225, 0.225, 0.225, 0.2, 0.18
 /**
  * Mon 2026-11-23's night (the Yahoo stub, e2e/yahoo-stub.mjs, trades a symbol starting AH from 4:00 to 5:00 PM that
  * day, 100 rising to 112 after a close of 100; any other symbol only that morning; NOPE fails): AH01 to AH08, ZH09 (no
- * trade since 4:10 PM), NOPE (no live price), and a mover outside the 30.
+ * trade since 4:10 PM), NOPE (no live price), and a mover outside the 30. The stock at `thinAt` (0-based), if any, traded
+ * US$62K the session before, 0.3× usual: it is in on the day's volume.
  */
 const MON = { day: '2026-11-23' }
-async function seedMonday(name: string | null = 'Zh One Corp') {
+async function seedMonday(name: string | null = 'Zh One Corp', thinAt: number | null = null) {
   await seedAhNight({ ...MON, cutoff: '2026-11-23T21:10:00Z', builtAt: '2026-11-23T21:19:00Z' })
   const symbols = ['AH01', 'AH02', 'AH03', 'AH04', 'AH05', 'AH06', 'AH07', 'AH08', 'ZH09', 'NOPE']
   for (const [i, symbol] of symbols.entries()) {
-    await seedAhRow({ ...MON, symbol, name, chanceRank: i + 1, chance: CHANCES[i], rawChance: CHANCES[i] + 0.1, p0: i === 0 ? 101 : 100, p0At: '2026-11-23T21:10:00Z', tClose: 100 })
+    const thin = i === thinAt ? { dollarVolume: 62_000, dollarMultiple: 0.3 } : {}
+    await seedAhRow({ ...MON, symbol, name, chanceRank: i + 1, chance: CHANCES[i], rawChance: CHANCES[i] + 0.1, p0: i === 0 ? 101 : 100, p0At: '2026-11-23T21:10:00Z', tClose: 100, ...thin })
   }
   await seedAhRow({ ...MON, symbol: 'ZHM', name: 'Zh Mover Inc', chanceRank: null, moveRank: 1, chance: 0.01 })
 }
@@ -99,7 +101,7 @@ test('with nothing stored the page shows both empty cards and its line', async (
 test('the newest night shows its 10 highest chances with a live Price now', async ({ page }) => {
   await pinServerClock(page, nyAt('2026-11-23', '17:02'))
   await page.clock.install()
-  await seedMonday()
+  await seedMonday('Zh One Corp', 1)
   const asks = countAsks(page)
   await page.goto('/extended')
 
@@ -115,6 +117,9 @@ test('the newest night shows its 10 highest chances with a live Price now', asyn
   const why = rows(page).first().getByTestId('ah-why')
   await expect(why).toContainText('Day +31.2% at 3:30 · after hours +3.1% by 4:10')
   await expect(why).toContainText('US$101.00 at 4:10 · prior session US$55.4M traded, 4.2× usual')
+  await expect(why).not.toContainText("in on the day's volume")
+  // the second stock traded US$62K the session before: it is in on the day's volume
+  await expect(rows(page).nth(1).getByTestId('ah-why')).toHaveText(/prior session US\$62K traded, 0\.3× usual · in on the day's volume$/)
   // the likely high from the 4:10 PM price; not settled, so nothing under it
   await expect(rows(page).first().getByTestId('ah-high')).toHaveText('Likely high+4.9%')
   // the 4:10 PM price is known from the build, so an open row shows it (101 over the 100 close)
@@ -336,12 +341,13 @@ test('when the after-hours forecast cannot be read the page says so and still sh
 test('nothing scrolls sideways at any width, and on a phone each stock is a block', async ({ page }) => {
   // live (Price now shown): Monday's night at 5:02 PM, as in the Price now test
   await pinServerClock(page, nyAt('2026-11-23', '17:02'))
-  await seedMonday('A Rather Long Company Name Holdings Inc')
+  // the first live row and the settled row in on the day's volume: the longest Why line
+  await seedMonday('A Rather Long Company Name Holdings Inc', 0)
   const fri = { day: '2026-11-20' }
   await seedAhNight({ ...fri, cutoff: '2026-11-20T21:10:00Z', builtAt: '2026-11-20T21:19:00Z', settledAt: '2026-11-21T01:35:00Z' })
   // the longest 4:10 PM price and result: the price, its time and change from the close; the word, the high and 7:55
   // its likely high +12.3%, which the high (+20.6%) reached
-  await seedAhRow({ ...fri, symbol: 'ZE1', p0: 0.5421, p0At: '2026-11-20T21:05:00Z', tClose: 0.399, likelyHigh: 0.123, status: 'settled', spiked: true, endChange: -0.123, highChange: 0.2062 })
+  await seedAhRow({ ...fri, symbol: 'ZE1', p0: 0.5421, p0At: '2026-11-20T21:05:00Z', tClose: 0.399, likelyHigh: 0.123, status: 'settled', spiked: true, endChange: -0.123, highChange: 0.2062, dollarVolume: 62_000, dollarMultiple: 0.3 })
   await page.goto('/extended')
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('ah-row').first()).toBeVisible()

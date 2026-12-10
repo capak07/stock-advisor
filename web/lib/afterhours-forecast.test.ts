@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AH_DOLLAR_MIN,
   AH_EMPTY_LINE,
   AH_LIKELY_HIGH_NOTE,
   AH_LINE,
@@ -8,6 +9,7 @@ import {
   AH_PAGE_LINE,
   AH_RECORD_LINE,
   AH_RESULT_LABEL,
+  AH_RULE_NOTE,
   CHECK_NIGHTS,
   afterHoursOver,
   afterhoursNow,
@@ -92,23 +94,27 @@ describe('the copy', () => {
     expect(CHECK_NIGHTS).toBe(20)
   })
 
-  it("has the study's nine notes, the high's and the likely high's, and never advises or promises", () => {
+  it("has twelve notes, the retrained model's numbers, the likely high's and the rule's, and never advises or promises", () => {
     expect(AH_NOTES).toEqual([
-      'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 18 in 100 of the top 10 spiked (104 of 580), against 15 in 100 of the biggest movers at 3:30 (86 of 580) and fewer than 1 in 100 of all the stocks scored.',
-      'The lead over the 3:30 movers is modest: 64 spikes against 54 in one half and 40 against 32 in the other, of 290 names each.',
-      'By place, picks 1 to 3 spiked 31 in 100 times and picks 4 to 10 12 in 100.',
-      'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 20% above the 4:10 PM price; over all top-10 stocks, 4.8%. That is the best price seen, not one anyone could be sure to get.',
+      'Tested on 58 days (Sep 15 to Dec 7, 2026; the 1 PM close on Nov 27 left out), each half trained on the other: 25 in 100 of the top 10 spiked (144 of 580), against 20 in 100 of the biggest movers at 3:30 (118 of 580) and fewer than 1 in 100 of all the stocks scored.',
+      'The lead over the 3:30 movers is modest: 86 spikes against 74 in one half and 58 against 44 in the other, of 290 names each.',
+      'By place, picks 1 to 3 spiked 34 in 100 times and picks 4 to 10 21 in 100.',
+      'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 19% above the 4:10 PM price; over all top-10 stocks, 6.7%. That is the best price seen, not one anyone could be sure to get.',
       'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price; its tooltip shows it from the 4:00 PM close, as a broker shows it.',
       AH_LIKELY_HIGH_NOTE,
       'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
+      AH_RULE_NOTE,
       "The move in the first ten minutes after the close adds little: the day's trading does most of the work.",
       "The chance is the model's, adjusted on the test days.",
       "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
       'No list on a day the market closes at 1 PM. A list that cannot be finished by 4:45 PM is not shown.',
     ])
-    expect(AH_NOTES).toHaveLength(11)
+    expect(AH_NOTES).toHaveLength(12)
     expect(AH_LIKELY_HIGH_NOTE).toBe(
-      "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +2.3% and +8.9%, the middle one +4.9%. Stocks that spiked reached theirs 98 in 100 times, the rest 39 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price.",
+      "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +3.0% and +10.8%, the middle one +6.4%. Stocks that spiked reached theirs 96 in 100 times, the rest 36 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price.",
+    )
+    expect(AH_RULE_NOTE).toBe(
+      'A stock qualifies with US$250K traded the session before, or in the day\'s own regular session ("in on the day\'s volume" under Why). The second way was added in December 2026 after a test on the same 58 days, not a new sample; the check after 20 nights started again with it.',
     )
     expect(AH_LIKELY_HIGH_NOTE).not.toMatch(/\b(buy|sell|should|will|target)\b/i)
     for (const line of [...AH_NOTES, AH_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
@@ -141,6 +147,18 @@ describe('the cells', () => {
     expect(ahWhyLines(row({ dayChange: null, ahMove: null }))[0]).toBe('No after-hours trade by 4:10')
     // an unknown multiple leaves its part out
     expect(ahWhyLines(row({ dollarMultiple: null }))[1]).toBe('US$2.30 at 4:10 · prior session US$55.4M traded')
+    // under US$250K the session before: it can only be in on the day's own volume
+    expect(ahWhyLines(row({ dollarVolume: 62_000, dollarMultiple: 0.3 }))[1]).toBe(
+      "US$2.30 at 4:10 · prior session US$62K traded, 0.3× usual · in on the day's volume",
+    )
+    expect(ahWhyLines(row({ dollarVolume: 0, dollarMultiple: 0 }))[1]).toBe(
+      "US$2.30 at 4:10 · prior session US$0 traded, 0.0× usual · in on the day's volume",
+    )
+    expect(ahWhyLines(row({ dollarVolume: 249_999, dollarMultiple: null }))[1]).toBe(
+      "US$2.30 at 4:10 · prior session US$250K traded · in on the day's volume",
+    )
+    expect(ahWhyLines(row({ dollarVolume: 250_000, dollarMultiple: null }))[1]).toBe('US$2.30 at 4:10 · prior session US$250K traded')
+    expect(AH_DOLLAR_MIN).toBe(250_000)
   })
 
   it('says when it was built, how many were dropped and how many Yahoo answered', () => {

@@ -50,7 +50,8 @@ const refresh = async (): Promise<NowResult> => ({ ok: true, message: 'Live pric
 const data = (over: Partial<AhData> = {}): AhData => ({ nights: [{ night: night(), rows: [row()] }], history: [], allNights: [], ...over })
 
 /** The text of markup, tags dropped, entities read. */
-const text = (html: string): string => html.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'").replaceAll('&amp;', '&')
+const text = (html: string): string =>
+  html.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&')
 
 /** Each table row's markup, in order. */
 const rowsOf = (html: string): string[] => html.split('data-testid="ah-row"').slice(1)
@@ -314,8 +315,8 @@ describe('AfterhoursCard', () => {
     expect(text(html)).toContain('Earlier forecasts')
     expect(text(html)).toContain('top 10 · from the 4:10 PM price')
     expect(html).toContain('data-testid="ah-notes"')
-    expect(AH_NOTES).toHaveLength(11)
-    expect(text(html)).toContain('11 notes')
+    expect(AH_NOTES).toHaveLength(12)
+    expect(text(html)).toContain('12 notes')
     for (const note of AH_NOTES) expect(text(html)).toContain(note)
   })
 })

@@ -40,9 +40,10 @@ it (on T itself none can be known, so no split check is asked). A row whose answ
 (one log line names the stock; counted under `settle_unreadable`), or, late, whose split check did not answer,
 waits; GIVE_UP sessions after T it is `no_price`. A night is marked settled once none of its rows is open.
 
-The check: over the first CHECK_NIGHTS (20) built nights, once all are complete, the model's top 10 must have caught
-MORE spikes than the movers' top 10 (a tie fails). The run that completes them states it once, under `check_20`
-(`model`, `movers`, `passed`).
+The check: over the first CHECK_NIGHTS (20) built nights of the running model (afterhours_model.VERSION; a night of
+another model takes no place, so a retrained model starts its own check), once all are complete, the model's top 10
+must have caught MORE spikes than the movers' top 10 (a tie fails). The run that completes them states it once, under
+`check_20` (`model`, `movers`, `passed`).
 
 A settle that fails all the same (a database error, a bug) is named under `settle_failed`; it never stops a build.
 
@@ -360,7 +361,8 @@ def settle(conn: psycopg.Connection, now_utc: datetime, spark: Spark, daily: Dai
     and, for the late rows answered, one `daily` call for their split events (an error is named under
     `settle_split_error`, and those rows wait). An answer that cannot be read is no answer for its rows (they wait,
     and count toward the give-up): one log line names the stock, and `settle_unreadable` counts them. Writes in one
-    transaction. The 20-night check is read before and after: `check_20` when it becomes ready in this run."""
+    transaction. The 20-night check (the running model's nights) is read before and after: `check_20` when it becomes
+    ready in this run."""
     through = settled_through(now_utc)
     nights = store.nights_to_settle(conn, through)
     rows = store.open_rows(conn, through)
@@ -427,13 +429,13 @@ def settle(conn: psycopg.Connection, now_utc: datetime, spark: Spark, daily: Dai
             counts[fields["status"]] += 1
         if unreadable:
             counts["settle_unreadable"] = len(unreadable)
-    before = store.check_counts(conn, CHECK_NIGHTS)
+    before = store.check_counts(conn, afterhours_model.VERSION, CHECK_NIGHTS)
     with conn.transaction():
         for row_id, fields in updates:
             store.settle_row(conn, row_id, **fields)
         for night in nights:
             counts["nights_settled"] += store.close_night(conn, night["day"])
-    after = store.check_counts(conn, CHECK_NIGHTS)
+    after = store.check_counts(conn, afterhours_model.VERSION, CHECK_NIGHTS)
     if _check_ready(after) and not _check_ready(before):
         counts["check_20"] = {"model": after["model"], "movers": after["movers"],
                               "passed": after["model"] > after["movers"]}

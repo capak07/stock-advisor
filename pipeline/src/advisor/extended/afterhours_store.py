@@ -106,15 +106,17 @@ def close_night(conn: psycopg.Connection, day: date) -> bool:
     ).rowcount == 1
 
 
-def check_counts(conn: psycopg.Connection, nights: int = 20) -> dict:
-    """The 20-night check's counts over the first `nights` built nights by day (a missed marker takes no place).
+def check_counts(conn: psycopg.Connection, model_version: str, nights: int = 20) -> dict:
+    """The 20-night check's counts over the first `nights` built nights by day of the model `model_version` (a missed
+    marker and a night of another model take no place), so a retrained model starts its own check.
 
     nights: how many there are. complete: how many are complete, a night being complete when it is settled, or when
     it has a row in the model's top 10 or the movers' top 10 and none of those rows is open. model / movers: the rows
     that spiked among chance ranks 1-10 / move ranks 1-10 of those nights."""
     return conn.execute(
         "with first as ("
-        "  select day, settled_at from afterhours_forecast_days where not missed order by day limit %s"
+        "  select day, settled_at from afterhours_forecast_days where not missed and model_version = %s"
+        "  order by day limit %s"
         "), top as ("
         "  select f.day, f.status, f.spiked,"
         "    coalesce(f.chance_rank <= 10, false) as model, coalesce(f.move_rank <= 10, false) as mover"
@@ -127,5 +129,5 @@ def check_counts(conn: psycopg.Connection, nights: int = 20) -> dict:
         "        and not exists (select 1 from top t where t.day = n.day and t.status = 'open')))::int as complete,"
         "  (select count(*) from top where model and spiked)::int as model,"
         "  (select count(*) from top where mover and spiked)::int as movers",
-        (nights,),
+        (model_version, nights),
     ).fetchone()

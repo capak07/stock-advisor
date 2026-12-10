@@ -62,6 +62,8 @@ def count_rows(db) -> int:
 
 NO_CHECK = {"nights": 0, "complete": 0, "model": 0, "movers": 0}
 
+EARLIER = "m410-2026-12-09"
+
 
 def test_a_night_is_stored_once(db):
     assert store.night_stored(db, T) is False
@@ -95,7 +97,7 @@ def test_a_missed_marker_goes_in_once_and_is_never_a_night_to_settle(db):
     assert store.nights_to_settle(db, T1) == []
     assert store.open_rows(db, T1) == []
     assert store.close_night(db, T) is False and nights(db)[0]["settled_at"] is None
-    assert store.check_counts(db) == NO_CHECK
+    assert store.check_counts(db, VERSION) == NO_CHECK
 
     # a built night is never marked missed
     assert store.insert_night(db, night(T1), [row("AAA", 1, day=T1)]) == 1
@@ -170,13 +172,25 @@ def test_the_check_counts_the_first_20_built_nights(db):
     # nights 1-20 (the 21st is not read): night 6 has an open #1, night 8 has no rows and is not settled;
     # night 3's open rank-25 row does not hold it back.
     # model: AAA on 18 nights (not 6, not 8) + BBB on the 10 odd nights 1..19 (k even); movers: BBB's 10
-    assert store.check_counts(db) == {"nights": 20, "complete": 18, "model": 28, "movers": 10}
+    assert store.check_counts(db, VERSION) == {"nights": 20, "complete": 18, "model": 28, "movers": 10}
 
     assert store.close_night(db, days[7]) is True  # no rows: settled at once
-    assert store.check_counts(db)["complete"] == 19
+    assert store.check_counts(db, VERSION)["complete"] == 19
     store.settle_row(db, ids(db, days[5])["AAA"], spiked=True, status="settled")
-    assert store.check_counts(db) == {"nights": 20, "complete": 20, "model": 29, "movers": 10}
-    assert store.check_counts(db, nights=21) == {"nights": 21, "complete": 21, "model": 31, "movers": 11}
+    assert store.check_counts(db, VERSION) == {"nights": 20, "complete": 20, "model": 29, "movers": 10}
+    assert store.check_counts(db, VERSION, nights=21) == {"nights": 21, "complete": 21, "model": 31, "movers": 11}
+
+
+def test_the_check_counts_only_the_nights_of_the_given_model(db):
+    for day in (date(2026, 12, 9), date(2026, 12, 10)):  # the earlier model: a spike in both top 10s each night
+        store.insert_night(db, night(day, model_version=EARLIER), [row("OLD", 1, 1, day=day)])
+        store.settle_row(db, ids(db, day)["OLD"], spiked=True, status="settled")
+    new = date(2026, 12, 11)
+    store.insert_night(db, night(new), [row("NEW", 1, day=new), row("OPEN", 2, day=new)])
+    store.settle_row(db, ids(db, new)["NEW"], spiked=True, status="settled")
+    assert store.check_counts(db, VERSION) == {"nights": 1, "complete": 0, "model": 1, "movers": 0}
+    assert store.check_counts(db, EARLIER) == {"nights": 2, "complete": 2, "model": 2, "movers": 2}
+    assert store.check_counts(db, "no-such-model") == NO_CHECK
 
 
 # --- the job ---
@@ -406,6 +420,14 @@ def test_a_late_settle_voids_a_split_and_gives_up_after_5_sessions(db):
 def test_the_20_night_check_is_stated_once(db):
     universe(db)
     before_t = [d for d in SESSIONS if d < T][-19:]  # 19 complete nights, Friday the last
+    for day in [d for d in SESSIONS if d < before_t[0]][-2:]:  # 2 complete nights of the earlier model: no place
+        db.execute("insert into afterhours_forecast_days (day, cutoff, model_version, settled_at)"
+                   " values (%s, %s, %s, now())", (day, et(day, 16, 10), EARLIER))
+        db.execute(
+            "insert into afterhours_forecast (day, symbol, chance_rank, move_rank, chance, raw_chance, p0, p0_at,"
+            " t_close, dollar_volume, spiked, status) values"
+            " (%(d)s, 'XXX', 1, null, 0.3, 0.3, 1, %(at)s, 1, 1000000, true, 'settled')",
+            {"d": day, "at": et(day, 16, 10)})
     for day in before_t:
         db.execute("insert into afterhours_forecast_days (day, cutoff, model_version, settled_at)"
                    " values (%s, %s, %s, now())", (day, et(day, 16, 10), VERSION))
@@ -417,7 +439,7 @@ def test_the_20_night_check_is_stated_once(db):
             {"d": day, "at": et(day, 16, 10)})
     calls = Calls()
     assert "check_20" not in run(db, et(T, 16, 11), calls)  # the 20th night, built: not complete yet
-    assert store.check_counts(db) == {"nights": 20, "complete": 19, "model": 19, "movers": 19}
+    assert store.check_counts(db, VERSION) == {"nights": 20, "complete": 19, "model": 19, "movers": 19}
 
     calls.settle_answers = SETTLE
     got = run(db, et(T, 20, 30), calls)

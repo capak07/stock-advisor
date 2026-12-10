@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Supabase } from '../supabase/server'
 
 vi.mock('server-only', () => ({}))
-const { loadMovers } = await import('./movers')
+const { loadMovers, loadNewestList } = await import('./movers')
 
 type Answer = { data: unknown; error: { code?: string; message: string } | null }
 
@@ -202,5 +202,31 @@ describe('loadMovers', () => {
       up50: true,
       status: 'settled',
     })
+  })
+})
+
+describe('loadNewestList', () => {
+  it('reads one row, the newest day and slot, with its two columns', async () => {
+    const { client, calls } = fakeClient({ premarket_mover_builds: [{ data: [{ day: '2026-12-10', slot: '08:00' }], error: null }] })
+    await expect(loadNewestList(client)).resolves.toEqual({ day: '2026-12-10', slot: '08:00' })
+    expect(calls.map((c) => [c.method, c.args])).toEqual([
+      ['select', ['day, slot']],
+      ['order', ['day', { ascending: false }]],
+      ['order', ['slot', { ascending: false }]],
+      ['limit', [1]],
+    ])
+  })
+
+  it('is null with no row, a missing table or any other error: the page then stays as it is', async () => {
+    const { client } = fakeClient({
+      premarket_mover_builds: [
+        { data: [], error: null },
+        { data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.premarket_mover_builds' in the schema cache" } },
+        { data: null, error: { code: '42501', message: 'permission denied for table premarket_mover_builds' } },
+      ],
+    })
+    await expect(loadNewestList(client)).resolves.toBeNull()
+    await expect(loadNewestList(client)).resolves.toBeNull()
+    await expect(loadNewestList(client)).resolves.toBeNull()
   })
 })

@@ -1,5 +1,14 @@
 import 'server-only'
-import { isMissingMovers, morningsOf, type MoverBuild, type MoverRow, type MoverSlot, type MoverStatus, type MoversData } from '../movers'
+import {
+  isMissingMovers,
+  morningsOf,
+  type MoverBuild,
+  type MoverListKey,
+  type MoverRow,
+  type MoverSlot,
+  type MoverStatus,
+  type MoversData,
+} from '../movers'
 import type { Supabase } from '../supabase/server'
 import { fetchAll } from './fetch'
 
@@ -135,4 +144,19 @@ export async function loadMovers(supabase: Supabase): Promise<MoversData | null>
     ),
   ])
   return { mornings: morningsOf((builds as BuildDb[]).map(toBuild), (rows as RowDb[]).map(toRow)) }
+}
+
+/**
+ * The newest list stored, for the live-price action: one row of `premarket_mover_builds`, its day and slot. Null with
+ * no row, a missing table or any error: the page then stays as it is.
+ */
+export async function loadNewestList(supabase: Supabase): Promise<MoverListKey | null> {
+  const { data, error } = await supabase
+    .from('premarket_mover_builds')
+    .select('day, slot')
+    .order('day', { ascending: false })
+    .order('slot', { ascending: false })
+    .limit(1)
+  const row = (data as { day: string; slot: string }[] | null)?.[0]
+  return error || !row ? null : { day: row.day, slot: row.slot }
 }

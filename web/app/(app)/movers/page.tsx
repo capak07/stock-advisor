@@ -5,7 +5,7 @@ import { MoversRecord } from '@/components/movers/MoversRecord'
 import { ownerClient } from '@/lib/auth'
 import { serverNow } from '@/lib/data/clock'
 import { loadMovers } from '@/lib/data/movers'
-import { EARLIER, EMPTY_LINE, HEAD_LABEL, NOTES, NOT_SET_UP_LINE, PAGE_LINE, TITLE, type MoversData } from '@/lib/movers'
+import { EARLIER, EMPTY_LINE, HEAD_LABEL, NOTES, NOT_SET_UP_LINE, PAGE_LINE, TITLE, listKey, type MoversData } from '@/lib/movers'
 import { refreshMoversNow } from './actions'
 
 export const metadata: Metadata = { title: TITLE }
@@ -45,9 +45,11 @@ function LineCard({ line, testId }: { line: string; testId: string }) {
  * 8:30 and 9:00 AM New York time, keeping each stock's first-listed price for good, and settles each on that day's
  * regular-session high and close (lib/movers.ts). Laid out as Spike watch: the head, then the newest morning with a
  * live Price now while any of its stocks is open (the server action `refreshMoversNow`), the record since the first
- * morning, the earlier mornings each folded to one line, and the notes folded. Before migration 0030 is applied the
- * page says the lists are not set up yet; with nothing stored, when the first list comes; if the lists cannot be read,
- * it says so instead of failing. Display only: rule matches, not picks; nothing is ordered.
+ * morning, the earlier mornings each folded to one line, and the notes folded. An open page shows a newer list once
+ * one is stored: the live-price action names the newest list and the card re-renders the page from the server when it
+ * is another one (components/movers/MoversList). Before migration 0030 is applied the page says the lists are not set
+ * up yet; with nothing stored, when the first list comes; if the lists cannot be read, it says so instead of failing.
+ * Display only: rule matches, not picks; nothing is ordered.
  */
 export default async function MoversPage() {
   const supabase = await ownerClient()
@@ -81,7 +83,9 @@ export default async function MoversPage() {
       {data !== null && newest === undefined && <LineCard line={EMPTY_LINE} testId="mv-empty" />}
       {data !== null && newest !== undefined && (
         <>
-          <MoversList morning={newest} now={now} refresh={refreshMoversNow} />
+          {/* keyed by its list: a newer list (MoversList re-renders the page when one is stored) starts afresh, and its
+              stocks are priced at once */}
+          <MoversList key={`${listKey(newest).day} ${listKey(newest).slot}`} morning={newest} now={now} refresh={refreshMoversNow} />
           <MoversRecord mornings={data.mornings} />
           {earlier.length > 0 && (
             <section className="card card-pad enter" aria-labelledby="mv-earlier-h">

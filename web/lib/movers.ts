@@ -10,7 +10,7 @@
 import { etClock, nyTime } from './daytrade'
 import { shortDay } from './dates'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
-import type { NowQuote } from './spikes-now'
+import type { NowQuote, NowResult } from './spikes-now'
 
 export const SLOTS = ['07:00', '07:30', '08:00', '08:30', '09:00'] as const
 export type MoverSlot = (typeof SLOTS)[number]
@@ -387,6 +387,58 @@ export function morningSummary(m: MoverMorning): {
     up50: rows.filter((r) => r.up50 === true).length,
     medianClose: median(rows.map((r) => r.closeChange)),
   }
+}
+
+/** A stored list: its day and slot. */
+export interface MoverListKey {
+  day: string
+  slot: string
+}
+
+/** The live-price action's answer (app/(app)/movers/actions.ts): the prices, and the newest list stored (null: none read). */
+export type MoversNowResult = NowResult & { newest: MoverListKey | null }
+
+/** The live-price action: the prices of `symbols` (none: only the newest list) for the morning of `day`. */
+export type MoversRefresh = (symbols: string[], day: string) => Promise<MoversNowResult>
+
+/** The list a page shows: the morning's day and its newest build's slot. */
+export const listKey = (m: MoverMorning): MoverListKey => ({ day: m.day, slot: newestBuild(m).slot })
+
+/** Whether the newest list stored is another list than the one shown. Nothing read (null) never is. */
+export const isOtherList = (shown: MoverListKey, newest: MoverListKey | null): boolean =>
+  newest !== null && (newest.day !== shown.day || newest.slot !== shown.slot)
+
+/**
+ * The live-price action, watched: after each answer `reload` (the router's refresh: the page re-renders from the
+ * server) runs when the answer names another newest list than `shown`, and always when `takeClick` says this ask came
+ * from a Refresh click, even if the action failed. The answer, or the failure, goes on unchanged.
+ */
+export function watchNewest(refresh: MoversRefresh, shown: MoverListKey, reload: () => void, takeClick: () => boolean): MoversRefresh {
+  return async (symbols, day) => {
+    const clicked = takeClick()
+    let newest: MoverListKey | null = null
+    try {
+      const answer = await refresh(symbols, day)
+      newest = answer.newest
+      return answer
+    } finally {
+      if (clicked || isOtherList(shown, newest)) reload()
+    }
+  }
+}
+
+/** 7:00 AM and 9:30 AM, in minutes after midnight: a new list can be stored between them. */
+const LISTS_FROM = 7 * 60
+const LISTS_UNTIL = 9 * 60 + 30
+
+/**
+ * Whether a newer list than the morning of `day` can be stored at `now` (ISO): 7:00 to 9:30 AM New York time on a
+ * weekday, that day or a later one (a tab left open overnight). The page then asks for the newest list every minute
+ * when no live price is asked.
+ */
+export function listsMayChange(day: string, now: string): boolean {
+  const t = nyTime(now)
+  return t.day >= day && t.weekday !== 'Sat' && t.weekday !== 'Sun' && t.minutes >= LISTS_FROM && t.minutes < LISTS_UNTIL
 }
 
 /** The tables are missing (migration 0030 not applied yet): the page says the lists are not set up yet. */

@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MoversFold, MoversList } from './MoversList'
-import { NONE_LISTED_LINE, PARTIAL_LINE, morningsOf, type MoverBuild, type MoverRow } from '@/lib/movers'
-import type { NowResult } from '@/lib/spikes-now'
+import { NONE_LISTED_LINE, PARTIAL_LINE, morningsOf, type MoverBuild, type MoverRow, type MoversNowResult } from '@/lib/movers'
+
+// The card re-renders the page through the router when a newer list is stored (lib/movers watchNewest); rendering it
+// never does.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 
 /** A made-up build: Thu 2026-12-10's 7:00 list (cutoff 7:01 AM New York), 6 listed, not partial, not settled. */
 const build = (over: Partial<MoverBuild> = {}): MoverBuild => ({
@@ -67,7 +70,15 @@ const M = morningsOf(
 )[0]
 const AT_840 = '2026-12-10T13:40:00Z' // 8:40 AM in New York
 
-const refresh = async (): Promise<NowResult> => ({ ok: true, message: 'Live prices for 0 of 0.', quotes: {}, at: 0, updates: null, next: null })
+const refresh = async (): Promise<MoversNowResult> => ({
+  ok: true,
+  message: 'Live prices for 0 of 0.',
+  quotes: {},
+  at: 0,
+  updates: null,
+  next: null,
+  newest: null,
+})
 
 /** The text of markup, tags dropped, entities read. */
 const text = (html: string): string => html.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'").replaceAll('&amp;', '&')

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   NOTES,
   SLOTS,
@@ -9,8 +9,11 @@ import {
   goneRows,
   headLabel,
   isMissingMovers,
+  isOtherList,
   isSettled,
+  listKey,
   listedRows,
+  listsMayChange,
   missedSlots,
   morningSummary,
   morningsOf,
@@ -21,8 +24,11 @@ import {
   resultCell,
   sinceLabel,
   stockSub,
+  watchNewest,
   type MoverBuild,
+  type MoverListKey,
   type MoverRow,
+  type MoversNowResult,
 } from './movers'
 
 const build = (over: Partial<MoverBuild> = {}): MoverBuild => ({
@@ -239,5 +245,71 @@ describe('the record and earlier mornings', () => {
       'Display only. A list of moves already happening, not a forecast.',
     ]
     phrases.forEach((phrase, i) => expect(NOTES[i]).toContain(phrase))
+  })
+})
+
+describe('the newest list', () => {
+  const shown: MoverListKey = { day: '2026-12-10', slot: '07:00' }
+  const answer = (newest: MoverListKey | null): MoversNowResult => ({
+    ok: false,
+    message: 'No listed stocks to price.',
+    quotes: {},
+    at: 0,
+    updates: null,
+    next: null,
+    newest,
+  })
+
+  it('keys the shown list by its day and newest slot, and tells another newest list from it', () => {
+    expect(listKey(M)).toEqual({ day: '2026-12-10', slot: '08:30' })
+    expect(isOtherList(shown, { day: '2026-12-10', slot: '07:00' })).toBe(false)
+    expect(isOtherList(shown, { day: '2026-12-10', slot: '07:30' })).toBe(true)
+    expect(isOtherList(shown, { day: '2026-12-11', slot: '07:00' })).toBe(true)
+    expect(isOtherList(shown, null)).toBe(false) // nothing read (no table, no row, an error): keep the page
+  })
+
+  it('re-renders the page when the action names a newer list, and always after a Refresh click', async () => {
+    let clicked = false
+    const reload = vi.fn()
+    const takeClick = () => {
+      const was = clicked
+      clicked = false
+      return was
+    }
+    const ask = async (newest: MoverListKey | null) => {
+      const refresh = vi.fn(async () => answer(newest))
+      const got = await watchNewest(refresh, shown, reload, takeClick)(['ZCN'], '2026-12-10')
+      expect(refresh).toHaveBeenCalledWith(['ZCN'], '2026-12-10')
+      expect(got.newest).toEqual(newest) // the answer goes on to the live prices unchanged
+    }
+
+    await ask({ day: '2026-12-10', slot: '07:00' })
+    await ask(null)
+    expect(reload).not.toHaveBeenCalled()
+    await ask({ day: '2026-12-10', slot: '07:30' })
+    expect(reload).toHaveBeenCalledTimes(1)
+    clicked = true
+    await ask({ day: '2026-12-10', slot: '07:00' }) // the same list, but a click: the page reloads anyway, once
+    expect(reload).toHaveBeenCalledTimes(2)
+    await ask({ day: '2026-12-10', slot: '07:00' })
+    expect(reload).toHaveBeenCalledTimes(2)
+
+    // a click whose action fails still reloads the page, and the failure goes on to the live prices
+    clicked = true
+    const failing = watchNewest(async () => Promise.reject(new Error('offline')), shown, reload, takeClick)
+    await expect(failing([], '2026-12-10')).rejects.toThrow('offline')
+    expect(reload).toHaveBeenCalledTimes(3)
+  })
+
+  it('looks for a newer list between 7:00 and 9:30 AM New York time on a weekday, from the shown morning on', () => {
+    const day = '2026-12-10'
+    expect(listsMayChange(day, '2026-12-10T11:59:00Z')).toBe(false) // 6:59 AM
+    expect(listsMayChange(day, '2026-12-10T12:00:00Z')).toBe(true) // 7:00 AM
+    expect(listsMayChange(day, '2026-12-10T14:29:00Z')).toBe(true) // 9:29 AM
+    expect(listsMayChange(day, '2026-12-10T14:30:00Z')).toBe(false) // 9:30 AM
+    expect(listsMayChange(day, '2026-12-11T12:30:00Z')).toBe(true) // Friday 7:30 AM: a tab left open overnight
+    expect(listsMayChange(day, '2026-12-12T12:30:00Z')).toBe(false) // Saturday
+    expect(listsMayChange(day, '2026-12-09T12:30:00Z')).toBe(false) // a day before the shown morning
+    expect(listsMayChange('2026-07-01', '2026-07-01T11:00:00Z')).toBe(true) // 7:00 AM EDT
   })
 })

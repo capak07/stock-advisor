@@ -104,6 +104,29 @@ test('the newest list shows when each stock first appeared, the lists that ran a
   await expect(list(page).getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
 })
 
+test('Refresh loads a list stored after the page opened', async ({ page }) => {
+  await pinServerClock(page, nyAt('2026-11-23', '07:10'))
+  await seedMoverBuild()
+  await seedMover({ symbol: 'ZM3', name: 'Zm Three Ltd' })
+  await page.goto('/movers')
+  await expect(list(page).getByRole('heading', { name: 'Monday, Nov 23 · 7:00 AM list', level: 2 })).toBeVisible()
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['ZM3'])
+  await expect(list(page).getByTestId('mv-now-status')).toBeVisible() // the first live prices are in
+
+  // the 7:30 list is stored while the page is open: ZM1 is new on it, ZM3 is no longer listed
+  await pinServerClock(page, nyAt('2026-11-23', '07:40'))
+  await seedMoverBuild({ slot: '07:30', listed: 1, matched: 1, firstTime: 1 })
+  await seedMover({ symbol: 'ZM1', firstSlot: '07:30' })
+  await list(page).getByRole('button', { name: 'Refresh live prices' }).click()
+
+  await expect(list(page).getByRole('heading', { name: 'Monday, Nov 23 · 7:30 AM list', level: 2 })).toBeVisible()
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['ZM1'])
+  expect(await goneRows(page).locator('a.sym').allTextContents()).toEqual(['ZM3'])
+  await expect(list(page).getByTestId('mv-listed')).toHaveText('1 listed · as of 7:31 AM · 2 of 5 lists so far')
+  // the new list's stocks are priced at once
+  await expect(rows(page).first().getByTestId('mv-now')).toContainText('US$112.00')
+})
+
 test('a settled morning shows its results, the record counts from the first-listed price, and earlier mornings fold', async ({ page }) => {
   const settledAt = '2026-11-23T21:40:00Z'
   await seedMoverBuild({ slot: '07:00', listed: 4, matched: 4, firstTime: 4, settledAt })

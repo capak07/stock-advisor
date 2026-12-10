@@ -2,10 +2,11 @@
 
 import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
-import { Fragment } from 'react'
+import { useRouter } from 'next/navigation'
+import { Fragment, startTransition, useEffect, useEffectEvent, useRef } from 'react'
 import { K, dayTitle, toneOf } from '@/components/ListCells'
 import { CloseLine } from '@/components/extended/CloseLine'
-import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
+import { useLiveNow } from '@/components/useLiveNow'
 import { fmtPct, fmtPrice } from '@/lib/format'
 import {
   NONE_LISTED_LINE,
@@ -16,15 +17,19 @@ import {
   footLine,
   goneRows,
   headLabel,
+  listKey,
   listedRows,
+  listsMayChange,
   morningSummary,
   moveSub,
   moverNow,
   newestBuild,
   resultCell,
   stockSub,
+  watchNewest,
   type MoverMorning,
   type MoverRow,
+  type MoversRefresh,
 } from '@/lib/movers'
 import { nowStatus, type NowQuote } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
@@ -240,6 +245,9 @@ function Body({ morning, now, live, labelledBy }: { morning: MoverMorning; now: 
 
 const idOf = (morning: MoverMorning) => `mv-${morning.day}-h`
 
+/** How often, in ms, the page asks for the newest list when no live price is asked (lib/movers listsMayChange). */
+const NEWEST_EVERY = 60_000
+
 /**
  * The newest morning, a card: its day and newest list, how many that list holds, its time and how many lists ran (at
  * `now`, the server's time, ISO); the lists line; the stocks on the newest list in rank order, each with its line
@@ -248,13 +256,56 @@ const idOf = (morning: MoverMorning) => `mv-${morning.day}-h`
  * any stock of the morning is open, with `refresh` (the page passes the server action `refreshMoversNow`), a Price now
  * column and a Refresh button: each stock's latest trade, pre- and after-hours included, and its change since the
  * first-listed price, asked when the page opens, every minute from 4:00 AM to 8:00 PM New York time that day and on
- * Refresh, never stored (components/useLiveNow). Display only: nothing is ordered.
+ * Refresh, never stored (components/useLiveNow).
+ * The page is a server render, so each answer also names the newest list stored, and when that is another list than
+ * this card's the page re-renders from the server (`router.refresh`); a Refresh click always re-renders it. When no
+ * live price is asked (no stock open, or the prices' updates are over), the page asks for the newest list alone every
+ * minute while the tab is in view, from 7:00 to 9:30 AM New York time on a weekday (lib/movers listsMayChange).
+ * Display only: nothing is ordered.
  */
-export function MoversList({ morning, now, refresh }: { morning: MoverMorning; now: string; refresh?: RefreshNow }) {
+export function MoversList({ morning, now, refresh }: { morning: MoverMorning; now: string; refresh?: MoversRefresh }) {
   const id = idOf(morning)
   const open = morning.rows.some((r) => r.status === 'open')
   const symbols = [...listedRows(morning), ...goneRows(morning)].map((r) => r.symbol)
-  const { live, result, pending, ask, quotes, asked } = useLiveNow(open ? refresh : undefined, symbols, morning.day)
+  const router = useRouter()
+  const clicked = useRef(false)
+  const takeClick = () => {
+    const was = clicked.current
+    clicked.current = false
+    return was
+  }
+  const shown = listKey(morning)
+  const watched: MoversRefresh | undefined =
+    refresh && ((wanted, day) => watchNewest(refresh, shown, () => router.refresh(), takeClick)(wanted, day))
+  const { live, result, pending, ask, quotes, asked } = useLiveNow(open ? watched : undefined, symbols, morning.day)
+  const onRefresh = () => {
+    clicked.current = true
+    ask()
+  }
+
+  // no live price is asked: ask for the newest list alone, every minute and when the tab comes back into view
+  const polling = refresh !== undefined && !(live && result !== null && result.next !== null)
+  const look = useEffectEvent(() => {
+    if (!watched || document.visibilityState !== 'visible' || !listsMayChange(morning.day, new Date().toISOString())) return
+    startTransition(async () => {
+      try {
+        await watched([], morning.day)
+      } catch {
+        // the network or the server: the next minute asks again
+      }
+    })
+  })
+  useEffect(() => {
+    if (!polling) return
+    const timer = window.setInterval(() => look(), NEWEST_EVERY)
+    const onShow = () => look()
+    document.addEventListener('visibilitychange', onShow)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onShow)
+    }
+  }, [polling])
+
   return (
     <section className="card card-pad enter" aria-labelledby={id} data-testid="mv-list">
       <div className="section-head ch-head">
@@ -269,7 +320,7 @@ export function MoversList({ morning, now, refresh }: { morning: MoverMorning; n
               className="btn btn-secondary btn-sm"
               aria-label={pending ? 'Refreshing live prices' : 'Refresh live prices'}
               disabled={pending}
-              onClick={ask}
+              onClick={onRefresh}
             >
               <RefreshCw className={pending ? 'sw-spin' : undefined} />
               Refresh

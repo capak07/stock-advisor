@@ -8,6 +8,7 @@ import {
   checkLine,
   checkOf,
   countedFromLine,
+  fromClose,
   likelyHighTally,
   liveNights,
   recordLabel,
@@ -104,7 +105,8 @@ function RecordRow({
  * the Pre-market forecast's (components/extended/ForecastCard; lib/extended-forecast tallyOf): the model's top 10 against
  * the 10 biggest movers at 3:30 PM of the same nights, over settled nights only (a night once none of its top 10 and
  * movers is open: lib/extended-forecast inRecord): the nights and names, how many spiked and their share, the median
- * 7:55 PM change and median high from the 4:10 PM price over the names that traded from 4:10 PM on, and how many reached
+ * 7:55 PM change and median high from the 4:00 PM close (lib/afterhours-forecast fromClose) over the names that traded
+ * from 4:10 PM on, and how many reached
  * their likely high (lib/afterhours-forecast likelyHighTally; the line under it says what is counted). Under it, the
  * check on the first 20 of those nights (lib/afterhours-forecast checkOf) and, when earlier nights are left out, from
  * when it counts (countedFromLine). Its label is "since the first forecast" while every night is the live model's.
@@ -146,7 +148,7 @@ function Record({ data }: { data: AhData }) {
               key={group}
               label={label}
               testId={testId}
-              t={tallyOf(history, nights, group)}
+              t={tallyOf(history.map(fromClose), nights, group)}
               high={likelyHighTally(history, nights, group)}
             />
           ))}
@@ -218,7 +220,7 @@ export function AfterhoursCard({ data, refresh }: { data: AhData; refresh?: Refr
         <div className="xf-part">
           <div className="section-head ch-head">
             <h3 id="ah-earlier-h">Earlier forecasts</h3>
-            <span className="label">top 10 · from the 4:10 PM price</span>
+            <span className="label">top 10 · from the 4 PM close</span>
           </div>
           {earlier.slice(0, EARLIER).map(({ night, rows }) => (
             <AfterhoursFold key={night.day} night={night} rows={rows} />

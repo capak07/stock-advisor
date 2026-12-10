@@ -1028,7 +1028,7 @@ export async function seedForecastNight(over: Partial<ForecastNight> = {}) {
 
 /** One `extended_forecast` row. Defaults: ZF1 (a made-up stock), chance rank 1 on Mon 2026-12-07's night at 22.5% (the
  * model's own 30.1%, never shown): closed at US$2.23 (+31.2%, US$55.4M traded, 4.2x usual), +18.3% after hours on 12
- * five-minute bars, not settled. */
+ * five-minute bars (its 8 PM price US$2.6381, the 7:55 PM bar), not settled. */
 export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?: number } = {}) {
   const r: ForecastRow & { rawChance: number } = {
     day: '2026-12-07',
@@ -1044,6 +1044,8 @@ export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?:
     dollarMultiple: 4.2,
     ahMove: 0.183,
     ahBars: 12,
+    ahPrice: 2.6381,
+    ahAt: '2026-12-08T00:55:00Z',
     rPrice: null,
     rAt: null,
     endChange: null,
@@ -1066,6 +1068,8 @@ export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?:
     dollar_multiple: r.dollarMultiple,
     ah_move: r.ahMove,
     ah_bars: r.ahBars,
+    ah_price: r.ahPrice,
+    ah_at: r.ahAt,
     r_price: r.rPrice,
     r_at: r.rAt,
     end_change: r.endChange,

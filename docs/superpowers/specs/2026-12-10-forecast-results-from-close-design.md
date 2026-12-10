@@ -14,8 +14,8 @@ should show after market ends which is 4pm and the pre should show after after h
 
 1. **Pre-market forecast rows run from 8 PM.** The base is the 8 PM price: the last after-hours trade by 8 PM (the
    stored `ah_price`, at `ah_at`), or T's close when the stock had no after-hours trade.
-   - The start column becomes "8 PM price": that price, its time (the after-hours trade's bar end, or the session's
-     close time when it is T's close), and its change from T's close.
+   - The start column becomes "8 PM price": that price, its New York time (the after-hours trade's bar end) and its
+     change from T's close; with no after-hours trade, T's close, marked "close · no after-hours trade".
    - The result column becomes "From 8 PM": the high and the 9:25 change against the 8 PM price, computed from the
      stored numbers (R raised by the stored high, and the stored end, over the base).
 2. **After-hours forecast rows run from the 4 PM close.** The base is T's close.
@@ -60,9 +60,12 @@ A row that mixes bases. Any wording that suggests the chance now means a move fr
 ## Edge cases
 
 - No after-hours trade (`ah_bars` 0 or `ah_price` null): the base is T's close.
-- An unknown part (a null price, a base of 0 or less): that number is left out, as today.
+- An unknown part (a null price, a base of 0 or less): that number is left out, as today; a settled row with no number
+  left shows a dash, never a word.
 - No pre-market trade, a split, no price, not settled: the row keeps its label; no numbers.
-- Live rows' Price now column is unchanged.
+- Price now (built): on the Pre-market forecast its second line is the change since the 8 PM price ("+6.7% since
+  8 PM"), so the row reads from one base; the After-hours forecast's is unchanged (its change from the close, as a
+  broker shows it).
 
 ## Left to the builder
 

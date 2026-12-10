@@ -39,6 +39,8 @@ type RowDb = {
   dollar_multiple: unknown
   ah_move: unknown
   ah_bars: number
+  ah_price: unknown
+  ah_at: string | null
   r_price: unknown
   r_at: string | null
   end_change: unknown
@@ -51,7 +53,7 @@ const NIGHT_COLUMNS = 'day, result_day, cutoff, universe, answered, in_band, sco
 
 /** Never `raw_chance`: the card shows the calibrated chance only. */
 const ROW_COLUMNS =
-  'day, symbol, name, chance_rank, move_rank, chance, t_close, day_change, dollar_volume, dollar_multiple, ah_move, ah_bars, r_price, r_at, end_change, high_change, spiked, status'
+  'day, symbol, name, chance_rank, move_rank, chance, t_close, day_change, dollar_volume, dollar_multiple, ah_move, ah_bars, ah_price, ah_at, r_price, r_at, end_change, high_change, spiked, status'
 
 /** The rows the card and its record read: a night's 10 highest chances and its movers (ranks 11-30 alone are left out). */
 const SHOWN_OR_MOVER = `chance_rank.lte.${TOP},move_rank.not.is.null`
@@ -81,6 +83,8 @@ const toRow = (r: RowDb): ForecastRow => ({
   dollarMultiple: num(r.dollar_multiple),
   ahMove: num(r.ah_move),
   ahBars: int(r.ah_bars),
+  ahPrice: num(r.ah_price),
+  ahAt: r.ah_at ?? null,
   rPrice: num(r.r_price),
   rAt: r.r_at ?? null,
   endChange: num(r.end_change),

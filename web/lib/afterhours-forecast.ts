@@ -9,10 +9,12 @@
  * middle estimate of its after-hours high from P0 (advisor/extended/afterhours_high.py), stored with the night. A
  * forecast, not a promise: nothing is ordered. The record and the check count only the nights of the model that built
  * the newest night (liveNights): the nights before the list's rules last changed are left out of them, and the card
- * says so.
+ * says so. The rows, the likely high and the record's medians are shown from T's 4:00 PM close (owner 2026-12-10), the
+ * spike count still from P0.
  * Spec: docs/superpowers/specs/2026-12-09-afterhours-forecast-design.md, for the likely high
- * docs/superpowers/specs/2026-12-09-afterhours-likely-high-design.md and, for the day's own volume and the live
- * model's nights, docs/superpowers/specs/2026-12-10-afterhours-sameday-volume-design.md
+ * docs/superpowers/specs/2026-12-09-afterhours-likely-high-design.md, for the day's own volume and the live
+ * model's nights docs/superpowers/specs/2026-12-10-afterhours-sameday-volume-design.md and, for the close as the
+ * rows' base, docs/superpowers/specs/2026-12-10-forecast-results-from-close-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
@@ -21,6 +23,7 @@ import {
   TOP,
   footLine,
   inRecord,
+  rebase,
   settledCell,
   startCell,
   type ForecastStatus,
@@ -107,14 +110,14 @@ export const AH_EMPTY_LINE = 'The first forecast is built at 4:10 PM New York ti
 export const AH_OVER_LINE = 'After hours over.'
 
 export const AH_RECORD_LINE =
-  'Settled nights only, each from the 4:10 PM price. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:10 PM price, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:10 PM price, over the same names. Reached likely high: the names whose high got to their likely high, over the names that have both.'
+  'Settled nights only. Spiked counts spikes from the 4:10 PM price, as the chance does. A stock with no trade from 4:10 PM on counts as no spike; one that split is left out, and so is one Yahoo never priced. Median at 7:55: the last after-hours price against the 4:00 PM close, over the names that traded from 4:10 PM on. Median high: the highest close from 4:10 PM on against the 4:00 PM close, over the same names. Reached likely high: the names whose high got to their likely high, over the names that have both.'
 
 /** A stock qualifies with this much traded (US$) the session before, or in the day's own regular session. */
 export const AH_DOLLAR_MIN = 250_000
 
 /** What the likely high is and its weak spots (the re-run likely-high study's numbers, on the retrained model). */
 export const AH_LIKELY_HIGH_NOTE =
-  "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +3.3% and +11.0%, the middle one +6.5%. Stocks that spiked reached theirs 96 in 100 times, the rest 34 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price."
+  "Likely high is the model's middle estimate of the high, made from the 4:10 PM price and shown from the 4:00 PM close: in testing, about half went higher and half did not. The estimates are narrow: from the 4:10 PM price, 8 in 10 were between +3.3% and +11.0%, the middle one +6.5%. Stocks that spiked reached theirs 96 in 100 times, the rest 34 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price."
 
 /** What qualifies a stock, and that the second way was added on the same 58 days (the day's-volume spec). */
 export const AH_RULE_NOTE =
@@ -129,7 +132,7 @@ export const AH_NOTES: readonly string[] = [
   'The lead over the 3:30 movers is modest: 84 spikes against 74 in one half and 59 against 44 in the other, of 290 names each.',
   'By place, picks 1 to 3 spiked 34 in 100 times and picks 4 to 10 21 in 100.',
   'A spike is not a gain. On a spike, the highest five-minute close after 4:10 PM was typically 19% above the 4:10 PM price; over all top-10 stocks, 6.7%. That is the best price seen, not one anyone could be sure to get.',
-  'The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar, shown from the 4:10 PM price; its tooltip shows it from the 4:00 PM close, as a broker shows it.',
+  'The rows show the high and the 7:55 price from the 4:00 PM close. The high is the highest five-minute close from 4:10 PM through the 7:55 PM bar; a move between 4:00 and 4:10 PM, before the list, is not in it.',
   AH_LIKELY_HIGH_NOTE,
   'The test that confirmed the model re-used the same 58 days it was found on, not a new sample. The check after 20 nights is the test on new days.',
   AH_RULE_NOTE,
@@ -187,20 +190,25 @@ export const AH_RESULT_LABEL: Record<AhResult['kind'], string> = {
   open: 'Not settled yet',
 }
 
-/** "7:55 +4.1%": the last after-hours price against the 4:10 PM price. */
+/** "7:55 +4.1%": the last after-hours price against the 4:00 PM close. */
 export const ahEndLine = (end: number): string => `7:55 ${fmtPct(end * 100)}`
 
 /** A row's 4:10 PM price cell (lib/extended-forecast startCell): P0 is known from the build, so every row has one. */
 export const p0Cell = (row: AhRow): StartCell => startCell(row.p0, row.p0At, row.tClose)
 
-/** A row's From 4:10 PM cell once settled (lib/extended-forecast settledCell); null for the other results. */
+/** A row's From the 4 PM close cell once settled (lib/extended-forecast settledCell); null for the other results. */
 export const ahResultCell = (row: AhRow): SettledCell | null =>
   row.status !== 'settled'
     ? null
-    : settledCell(
-        { spiked: row.spiked === true, start: row.p0, end: row.endChange, high: row.highChange, tClose: row.tClose, day: row.day },
-        ahEndLine,
-      )
+    : settledCell({ start: row.p0, end: row.endChange, high: row.highChange, base: row.tClose }, ahEndLine)
+
+/** A row as the record's medians read it: its 7:55 change and high against the 4:00 PM close, as the rows show them
+ * (the likely high and the spike stay as stored: `reachedLikelyHigh` compares them on P0). */
+export const fromClose = (row: AhRow): AhRow => ({
+  ...row,
+  endChange: rebase(row.p0, row.endChange, row.tClose),
+  highChange: rebase(row.p0, row.highChange, row.tClose),
+})
 
 // ---------- Price now ----------
 
@@ -254,9 +262,12 @@ function rowsByNight(rows: AhRow[]): Map<string, AhRow[]> {
 
 // ---------- The likely high ----------
 
-/** "+4.9%": the likely high over the 4:10 PM price, as it is (it may be negative); "—" without one. */
-export const likelyHighText = (row: Pick<AhRow, 'likelyHigh'>): string =>
-  row.likelyHigh === null ? '—' : fmtPct(row.likelyHigh * 100)
+/** "+4.9%": the likely high (stored over the 4:10 PM price) against the 4:00 PM close, as the row's high is shown (it
+ * may be negative); "—" without one. */
+export const likelyHighText = (row: Pick<AhRow, 'likelyHigh' | 'p0' | 'tClose'>): string => {
+  const shown = rebase(row.p0, row.likelyHigh, row.tClose)
+  return shown === null ? '—' : fmtPct(shown * 100)
+}
 
 /** Once settled, whether the stored high (over P0) got to the likely high; null when not settled or either is
  * unknown. */

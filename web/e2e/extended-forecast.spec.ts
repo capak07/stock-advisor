@@ -52,27 +52,33 @@ test("the forecast sits under the after-hours forecast, the page's line names bo
   await seedExtendedDay()
   await seedExtendedRow()
   await seedForecastNight({ settledAt: '2026-12-09T00:35:00Z' })
-  await seedForecastRow({ status: 'settled', spiked: false, rPrice: 2.6, rAt: '2026-12-08T09:05:00Z', endChange: -0.006 })
+  // the first trade at the 8 PM price: the 9:25 change reads as stored
+  await seedForecastRow({ status: 'settled', spiked: false, rPrice: 2.6381, rAt: '2026-12-08T09:05:00Z', endChange: -0.006 })
   await page.goto('/extended')
   await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
   const afterhours = (await page.getByTestId('ah-card').boundingBox())!
   const forecast = (await card(page).boundingBox())!
   expect(afterhours.y + afterhours.height).toBeLessThanOrEqual(forecast.y)
   await expectNoMoversLists(page)
-  // settled: the result carries the answer, with no Price now
-  await expect(rows(page).first().getByTestId('xf-result')).toContainText('No spike')
+  // settled: the result carries the 9:25 change from 8 PM, with no spike word and no Price now
   await expect(rows(page).first().getByTestId('xf-result')).toContainText('9:25 −0.6%')
+  await expect(rows(page).first().getByTestId('xf-result')).not.toContainText('No spike')
   await expect(card(page).getByTestId('xf-now')).toHaveCount(0)
 })
 
-test('a settled stock shows its first trade in its own column, and the result from it as Spike watch does', async ({ page }) => {
+test('a settled stock shows its 8 PM price in its own column, and the high and 9:25 from it', async ({ page }) => {
   // real settled rows' numbers (the night of Tue 2026-12-08, made-up symbols)
   const tue = { day: '2026-12-08' }
   await seedForecastNight({ ...tue, resultDay: '2026-12-09', cutoff: '2026-12-09T01:00:00Z', settledAt: '2026-12-09T15:00:00Z' })
+  // no after-hours trade: its 8 PM price is the close
   await seedForecastRow({
     ...tue,
     symbol: 'ZAU',
     tClose: 0.399,
+    ahMove: null,
+    ahBars: 0,
+    ahPrice: null,
+    ahAt: null,
     rPrice: 0.5421,
     rAt: '2026-12-09T09:05:00Z',
     endChange: 0.00184467810367095,
@@ -85,6 +91,8 @@ test('a settled stock shows its first trade in its own column, and the result fr
     symbol: 'ZFC',
     chanceRank: 2,
     tClose: 0.871,
+    ahPrice: 0.88,
+    ahAt: '2026-12-09T00:55:00Z',
     rPrice: 0.8536,
     rAt: '2026-12-09T09:15:00Z',
     endChange: -0.033,
@@ -98,28 +106,27 @@ test('a settled stock shows its first trade in its own column, and the result fr
     'Stock',
     'Why',
     'Chance',
-    'First trade',
-    'From the first trade',
+    '8 PM price',
+    'From 8 PM',
   ])
 
-  // the first trade, its time and its change from the 0.399 close (each cell's text starts with its phone label, hidden
-  // at this width)
+  // the 8 PM price: the close, said so (each cell's text starts with its phone label, hidden at this width)
   const first = rows(page).nth(0)
   await expect(first.getByTestId('xf-first').locator('.ch-k')).toBeHidden()
-  await expect(first.getByTestId('xf-first')).toHaveText('First tradeUS$0.54214:05 AM · +35.9% from close')
-  // the word, the high from the first trade (its tooltip from the close, 0.5421 x 1.2062 / 0.399) and 9:25
+  await expect(first.getByTestId('xf-first')).toHaveText('8 PM priceUS$0.3990close · no after-hours trade')
+  // the high and 9:25 from 8 PM (0.5421 x 1.2062 and 0.5421 x 1.0018, over 0.399): no word, no tooltip
   const result = first.getByTestId('xf-result')
-  await expect(result).toHaveText('From the first tradeSpikedhigh +20.6%9:25 +0.2%')
-  await expect(result.getByTestId('xf-result-high')).toHaveText('high +20.6%')
-  await expect(result.getByTestId('xf-result-high')).toHaveAttribute('title', "+63.9% from Dec 8's close")
-  await expect(result.locator('.gain')).toHaveText(['Spiked', '9:25 +0.2%'])
+  await expect(result).toHaveText('From 8 PMhigh +63.9%9:25 +36.1%')
+  await expect(result.getByTestId('xf-result-high')).toHaveText('high +63.9%')
+  await expect(result.getByTestId('xf-result-high')).not.toHaveAttribute('title')
+  await expect(result.locator('.gain')).toHaveText(['9:25 +36.1%'])
 
+  // an after-hours trade at 7:55 PM above the first pre-market trade: 0.8536 x 1.008 and 0.8536 x 0.967, over 0.88
   const second = rows(page).nth(1)
-  await expect(second.getByTestId('xf-first')).toHaveText('First tradeUS$0.85364:15 AM · −2.0% from close')
-  await expect(second.getByTestId('xf-result')).toHaveText('From the first tradeNo spikehigh +0.8%9:25 −3.3%')
-  await expect(second.getByTestId('xf-result-high')).toHaveAttribute('title', "−1.2% from Dec 8's close")
+  await expect(second.getByTestId('xf-first')).toHaveText('8 PM priceUS$0.88007:55 PM · +1.0% from close')
+  await expect(second.getByTestId('xf-result')).toHaveText('From 8 PMhigh −2.2%9:25 −6.2%')
   await expect(second.getByTestId('xf-result').locator('.gain')).toHaveCount(0)
-  await expect(second.getByTestId('xf-result').locator('.loss')).toHaveText(['9:25 −3.3%'])
+  await expect(second.getByTestId('xf-result').locator('.loss')).toHaveText(['9:25 −6.2%'])
 })
 
 test("the newest night shows its 10 highest chances, and before 4:00 AM on the result day Price now waits", async ({ page }) => {
@@ -141,8 +148,8 @@ test("the newest night shows its 10 highest chances, and before 4:00 AM on the r
   const why = rows(page).first().getByTestId('xf-why')
   await expect(why).toContainText('After hours · +18.3% · 12 five-minute bars traded')
   await expect(why).toContainText('Close US$2.23 · day +31.2% · US$55.4M traded, 4.2× usual')
-  // no first trade until it is settled: a dash
-  await expect(rows(page).first().getByTestId('xf-first')).toHaveText('First trade—')
+  // the 8 PM price is known from the build, so an open row shows it
+  await expect(rows(page).first().getByTestId('xf-first')).toHaveText('8 PM priceUS$2.647:55 PM · +18.3% from close')
   await expect(rows(page).first().getByTestId('xf-result')).toHaveText(/Not settled yet/)
   await expect(card(page).getByTestId('xf-foot')).toHaveText('18 dropped for a recent split or a close that did not match · Yahoo answered for 5,412 of 5,588 stocks.')
 
@@ -155,16 +162,30 @@ test("the newest night shows its 10 highest chances, and before 4:00 AM on the r
   await expect.poll(asks).toBe(2)
 })
 
-test('Price now from 4:00 AM on the result day: the latest trade, and its change from the first pre-market trade once known', async ({ page }) => {
+test('Price now from 4:00 AM on the result day: the latest trade, and its change from the 8 PM price', async ({ page }) => {
   // the Yahoo stub (e2e/yahoo-stub.mjs) prices every stock at US$112 from its 5-minute bars of Mon 2026-11-23, 9:30 to
   // 10:30 AM New York (no pre-market bar), and fails NOPE; so the night is Friday's, for Monday's pre-market
   await pinServerClock(page, nyAt('2026-11-23', '08:30'))
   await page.clock.install()
   const fri = { day: '2026-11-20' }
   await seedForecastNight({ ...fri, resultDay: '2026-11-23', cutoff: '2026-11-21T01:00:00Z', scored: 3, inBand: 3 })
-  await seedForecastRow({ ...fri, symbol: 'ZF1' })
-  // settled already (its R stored) while the others wait: its change runs from the stored R
-  await seedForecastRow({ ...fri, symbol: 'ZF2', chanceRank: 2, status: 'settled', spiked: false, rPrice: 100, rAt: '2026-11-23T09:05:00Z', endChange: 0.02 })
+  // no after-hours trade: 8 PM is the 100 close
+  await seedForecastRow({ ...fri, symbol: 'ZF1', tClose: 100, ahMove: null, ahBars: 0, ahPrice: null, ahAt: null })
+  // settled already (its R stored) while the others wait: its change runs from its 8 PM price, 105
+  await seedForecastRow({
+    ...fri,
+    symbol: 'ZF2',
+    chanceRank: 2,
+    tClose: 100,
+    ahMove: 0.05,
+    ahPrice: 105,
+    ahAt: '2026-11-21T00:55:00Z',
+    status: 'settled',
+    spiked: false,
+    rPrice: 100,
+    rAt: '2026-11-23T09:05:00Z',
+    endChange: 0.02,
+  })
   await seedForecastRow({ ...fri, symbol: 'NOPE', name: null, chanceRank: 3 })
   const asks = countAsks(page)
   await page.goto('/extended')
@@ -172,10 +193,10 @@ test('Price now from 4:00 AM on the result day: the latest trade, and its change
   await expect(card(page).getByRole('heading', { name: "Friday, Nov 20 · for Monday's pre-market" })).toBeVisible()
   const now = card(page).getByTestId('xf-now')
   await expect(now.nth(0)).toContainText('US$112.00')
-  await expect(now.nth(0)).not.toContainText('since first trade')
+  await expect(now.nth(0).getByTestId('xf-now-since')).toHaveText('+12.0% since 8 PM')
   await expect(now.nth(1)).toContainText('US$112.00')
   await expect(now.nth(1).getByTestId('xf-now-close')).toHaveText('+12.0% today')
-  await expect(now.nth(1).getByTestId('xf-now-since')).toHaveText('+12.0% since first trade')
+  await expect(now.nth(1).getByTestId('xf-now-since')).toHaveText('+6.7% since 8 PM')
   await expect(now.nth(1).getByTestId('xf-now-since')).toHaveClass(/\bgain\b/)
   await expect(now.nth(2)).toHaveText(/No live price/)
   await expect(card(page).getByTestId('xf-now-status')).toHaveText(
@@ -209,23 +230,25 @@ test('the record counts settled nights, the movers by move rank, and earlier nig
   await pinServerClock(page, nyAt('2026-12-07', '21:00'))
   await seedForecastNight()
   await seedForecastRow({ moveRank: 1 })
+  // Friday's first trades at their 8 PM prices, so their changes read as stored; Thursday's ZB1 from its 8 PM price, 4
   const fri = { day: '2026-12-04' }
   await seedForecastNight({ ...fri, resultDay: '2026-12-07', cutoff: '2026-12-05T01:00:00Z', settledAt: '2026-12-08T00:35:00Z' })
-  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, rPrice: 2, endChange: 0.041, highChange: 0.12 })
-  await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, rPrice: 2, endChange: -0.12, highChange: 0.01 })
+  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 2, status: 'settled', spiked: true, ahPrice: 2, rPrice: 2, endChange: 0.041, highChange: 0.12 })
+  await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'settled', spiked: false, ahPrice: 2, rPrice: 2, endChange: -0.12, highChange: 0.01 })
   await seedForecastRow({ ...fri, symbol: 'ZA3', chanceRank: 3, status: 'no_trade', spiked: false })
   await seedForecastRow({ ...fri, symbol: 'ZA4', chanceRank: 4, status: 'void' })
   await seedForecastRow({ ...fri, symbol: 'ZA5', chanceRank: 5, status: 'no_price' })
   // movers outside the shown 10: one not in the 30, one ranked 25th
-  await seedForecastRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, rPrice: 1, endChange: 0.35, highChange: 0.5 })
-  await seedForecastRow({ ...fri, symbol: 'ZM3', chanceRank: 25, moveRank: 3, status: 'settled', spiked: false, rPrice: 1, endChange: 0.06, highChange: 0.2 })
+  await seedForecastRow({ ...fri, symbol: 'ZM1', chanceRank: null, moveRank: 1, status: 'settled', spiked: true, ahPrice: 1, rPrice: 1, endChange: 0.35, highChange: 0.5 })
+  await seedForecastRow({ ...fri, symbol: 'ZM3', chanceRank: 25, moveRank: 3, status: 'settled', spiked: false, ahPrice: 1, rPrice: 1, endChange: 0.06, highChange: 0.2 })
   const thu = { day: '2026-12-03' }
   await seedForecastNight({ ...thu, resultDay: '2026-12-04', cutoff: '2026-12-04T01:00:00Z', settledAt: '2026-12-05T00:35:00Z' })
-  await seedForecastRow({ ...thu, symbol: 'ZB1', status: 'settled', spiked: true, rPrice: 3, endChange: 0.2, highChange: 0.3 })
+  await seedForecastRow({ ...thu, symbol: 'ZB1', status: 'settled', spiked: true, ahPrice: 4, rPrice: 3, endChange: 0.2, highChange: 0.3 })
 
   await page.goto('/extended')
-  // model: ZA1-ZA3 and ZB1 (void and no price out), 2 spiked, median 9:25 and median high over ZA1, ZA2, ZB1
-  expect(await recordCells(page, 'xf-record-model')).toEqual(['2', '4', '2 (50.0%)', '+4.1%', '+12.0%'])
+  // model: ZA1-ZA3 and ZB1 (void and no price out), 2 spiked (as stored), median 9:25 and median high over ZA1, ZA2 and
+  // ZB1 from 8 PM: ZB1's 3 x 1.2 and 3 x 1.3 over 4 are −10.0% and −2.5%
+  expect(await recordCells(page, 'xf-record-model')).toEqual(['2', '4', '2 (50.0%)', '−10.0%', '+1.0%'])
   // movers: ZA1, ZM1 and ZM3, whatever their chance rank; the open night's mover is not counted
   expect(await recordCells(page, 'xf-record-movers')).toEqual(['2', '3', '2 (66.7%)', '+6.0%', '+20.0%'])
   await expect(card(page).getByTestId('xf-record').getByRole('columnheader').last()).toHaveText('Median high')
@@ -237,10 +260,8 @@ test('the record counts settled nights, the movers by move rank, and earlier nig
   await folds(page).nth(0).locator('summary').click()
   const results = folds(page).nth(0).getByTestId('xf-result')
   expect(await folds(page).nth(0).locator('a.sym').allTextContents()).toEqual(['ZA1', 'ZA2', 'ZA3', 'ZA4', 'ZA5'])
-  await expect(results.nth(0)).toContainText('Spiked')
-  await expect(results.nth(0)).toContainText('9:25 +4.1%')
-  await expect(results.nth(1)).toContainText('No spike')
-  await expect(results.nth(1)).toContainText('9:25 −12.0%')
+  await expect(results.nth(0)).toHaveText('From 8 PMhigh +12.0%9:25 +4.1%')
+  await expect(results.nth(1)).toHaveText('From 8 PMhigh +1.0%9:25 −12.0%')
   await expect(results.nth(2)).toContainText('No pre-market trade')
   await expect(results.nth(3)).toContainText('Void: split')
   await expect(results.nth(4)).toContainText('No price')
@@ -261,7 +282,7 @@ test('a night enters the record once its top 10 and movers are settled, though i
   // Friday's night is not marked settled: its 27th (not shown, not a mover) waits for a price
   const fri = { day: '2026-12-04' }
   await seedForecastNight({ ...fri, resultDay: '2026-12-07', cutoff: '2026-12-05T01:00:00Z' })
-  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 1, status: 'settled', spiked: true, rPrice: 2, endChange: 0.041 })
+  await seedForecastRow({ ...fri, symbol: 'ZA1', moveRank: 1, status: 'settled', spiked: true, ahPrice: 2, rPrice: 2, endChange: 0.041 })
   await seedForecastRow({ ...fri, symbol: 'ZA2', chanceRank: 2, status: 'no_trade', spiked: false })
   await seedForecastRow({ ...fri, symbol: 'Z27', chanceRank: 27 })
 
@@ -314,18 +335,23 @@ test('when the forecast cannot be read the page says so and still shows the afte
 test('nothing scrolls sideways at any width, and on a phone each forecast stock is a block', async ({ page }) => {
   // live (Price now shown): Friday's night on Monday morning, as in the Price now test
   await pinServerClock(page, nyAt('2026-11-23', '08:30'))
-  const fri = { day: '2026-11-20' }
-  await seedForecastNight({ ...fri, resultDay: '2026-11-23', cutoff: '2026-11-21T01:00:00Z' })
+  // each 8 PM price US$101.50 (the 7:55 PM bar), so Price now shows its change since 8 PM too
+  const fri = { day: '2026-11-20', tClose: 100, ahPrice: 101.5, ahAt: '2026-11-21T00:55:00Z' }
+  await seedForecastNight({ day: fri.day, resultDay: '2026-11-23', cutoff: '2026-11-21T01:00:00Z' })
   for (let i = 0; i < 10; i += 1) {
     await seedForecastRow({ ...fri, symbol: `ZW${String(i).padStart(2, '0')}`, name: 'A Rather Long Company Name Holdings Inc', chanceRank: i + 1, chance: CHANCES[i] })
   }
   const thu = { day: '2026-11-19' }
   await seedForecastNight({ ...thu, resultDay: '2026-11-20', cutoff: '2026-11-20T01:00:00Z', settledAt: '2026-11-21T00:35:00Z' })
-  // the longest first trade and result: the trade, its time and change from the close; the word, the high and 9:25
+  // the longest 8 PM price and result: the close with no after-hours trade; the high and 9:25 from it
   await seedForecastRow({
     ...thu,
     symbol: 'ZE1',
     tClose: 0.399,
+    ahMove: null,
+    ahBars: 0,
+    ahPrice: null,
+    ahAt: null,
     status: 'settled',
     spiked: true,
     rPrice: 0.5421,
@@ -349,7 +375,7 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
     expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
   }
 
-  // on a phone each stock is a block: the stock beside its chance, the first trade beside the result from it under
+  // on a phone each stock is a block: the stock beside its chance, the 8 PM price beside the result from it under
   // them, then Price now, why across the bottom; the values are labelled
   await page.setViewportSize({ width: 390, height: 844 })
   const first = rows(page).first()
@@ -368,13 +394,14 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
   expect(why.y).toBeGreaterThanOrEqual(now.y + now.height - 1)
   await expect(first.locator('[data-testid="xf-chance"] .ch-k')).toHaveText('Chance')
   await expect(first.locator('[data-testid="xf-first"] .ch-k')).toBeVisible()
-  await expect(first.locator('[data-testid="xf-first"] .ch-k')).toHaveText('First trade')
-  await expect(first.locator('[data-testid="xf-result"] .ch-k')).toHaveText('From the first trade')
+  await expect(first.locator('[data-testid="xf-first"] .ch-k')).toHaveText('8 PM price')
+  await expect(first.locator('[data-testid="xf-result"] .ch-k')).toHaveText('From 8 PM')
   await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
-  // the settled stock in the opened fold: its first trade and its result, each under its label
+  // the settled stock in the opened fold: its 8 PM price and its result, each under its label (0.5421 x 1.2062 and
+  // 0.5421 x 0.877, over the 0.399 close)
   const settled = folds(page).first().getByTestId('xf-row').first()
-  await expect(settled.getByTestId('xf-first')).toHaveText('First tradeUS$0.54214:05 AM · +35.9% from close')
-  await expect(settled.getByTestId('xf-result')).toHaveText('From the first tradeSpikedhigh +20.6%9:25 −12.3%')
+  await expect(settled.getByTestId('xf-first')).toHaveText('8 PM priceUS$0.3990close · no after-hours trade')
+  await expect(settled.getByTestId('xf-result')).toHaveText('From 8 PMhigh +63.9%9:25 +19.2%')
   const settledStart = (await settled.getByTestId('xf-first').boundingBox())!
   const settledResult = (await settled.getByTestId('xf-result').boundingBox())!
   expect(Math.abs(settledResult.y - settledStart.y)).toBeLessThan(2)

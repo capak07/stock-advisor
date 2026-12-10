@@ -4,8 +4,10 @@
  * after-hours trading and stores the 30 highest chances and the 10 biggest after-hours movers; once the next session's
  * (T+1's) pre-market is over it settles each from the first pre-market trade (R): spiked when 2 of 3 traded five-minute
  * bars after R closed 10% or more above it. The card shows the 10 highest chances, the record of those against the
- * movers, the earlier nights folded and the notes. A forecast, not a promise: nothing is ordered.
- * Spec: docs/superpowers/specs/2026-12-08-premarket-forecast-design.md
+ * movers, the earlier nights folded and the notes. A forecast, not a promise: nothing is ordered. The rows and the
+ * record's medians show the high and the 9:25 price from the 8 PM price (owner 2026-12-10), the spike count still from R.
+ * Specs: docs/superpowers/specs/2026-12-08-premarket-forecast-design.md,
+ * docs/superpowers/specs/2026-12-10-forecast-results-from-close-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
@@ -52,6 +54,9 @@ export interface ForecastRow {
   /** The last after-hours close by 7:55 PM over T's close (null: no after-hours trade), and the bars that traded. */
   ahMove: number | null
   ahBars: number
+  /** That last after-hours close and the end of its bar: the 8 PM price (null: no after-hours trade). */
+  ahPrice: number | null
+  ahAt: string | null
   /** R: the first pre-market trade on the result day (a bar's close) and the end of its bar; stored at settle. */
   rPrice: number | null
   rAt: string | null
@@ -92,15 +97,15 @@ export const NONE_SCORED_LINE = 'No stock could be scored that night.'
 export const PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks: this forecast is partial.'
 
 export const RECORD_LINE =
-  'Settled nights only, each from the first pre-market trade. A stock with no pre-market trade counts as no spike; one that split that morning is left out, and so is one Yahoo never priced. Median at 9:25: the last pre-market price against the first pre-market trade, over the names that traded before the open. Median high: the highest pre-market close against the first pre-market trade, over the same names.'
+  'Settled nights only. Spiked counts spikes from the first pre-market trade, as the chance does. A stock with no pre-market trade counts as no spike; one that split that morning is left out, and so is one Yahoo never priced. Median at 9:25: the last pre-market price against the 8 PM price, over the names that traded before the open. Median high: the highest pre-market close against the 8 PM price, over the same names.'
 
 /** The card's limits, one line each (the design's notes and the calibration check). */
 export const NOTES: readonly string[] = [
   'Tested on 58 nights (Sep 15 to Dec 4, 2026), each half trained on the other: 26 in 100 of the top 10 spiked, against 19 in 100 of the biggest after-hours movers; in one half only just (65 to 63).',
   "Its top 3 did no better than the movers' top 3 (24 against 30 in 100): its edge was in picks 4 to 10.",
   'A spike is not a gain: the typical top-10 stock was 0.6% below its first pre-market trade at 9:25 AM.',
-  'Results run from the first pre-market trade, because about 30 in 100 spikes counted from 8 PM had already happened by then.',
-  'The high is the highest five-minute close in the pre-market from the first trade on, shown from that trade; its tooltip shows it from the last regular close, as a broker shows it.',
+  'The chance is for a spike counted from the first pre-market trade, because about 30 in 100 spikes counted from 8 PM had already happened by then.',
+  'The rows show the high and the 9:25 price from the 8 PM price: the last after-hours trade by 8 PM, or the close when there was none. The high is the highest five-minute close in the pre-market from the first trade on. Yahoo has no trades between 8 PM and 4 AM.',
   "The chance is the model's, adjusted on the test nights.",
   'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
   "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
@@ -175,19 +180,24 @@ export const RESULT_LABEL: Record<ForecastResult['kind'], string> = {
   open: 'Not settled yet',
 }
 
-/** "9:25 +4.1%": the last pre-market price against R. */
+/** "9:25 +4.1%": the last pre-market price against the 8 PM price. */
 export const endLine = (end: number): string => `9:25 ${fmtPct(end * 100)}`
 
 /**
- * The high over T's close, as a broker shows it: the start price (R here, P0 on the After-hours forecast) raised by the
- * high over it, against T's close (a fraction); null when a part is unknown.
+ * A stored change re-based, as a broker shows it: the price it was stored from (`start`: R here, P0 on the After-hours
+ * forecast) raised by the change, against `base` (the 8 PM price here, T's close there), a fraction; null when a part
+ * is unknown or a price is not positive.
  */
-export const highOverClose = (start: number | null, high: number | null, tClose: number): number | null =>
-  start === null || high === null || !(start > 0) || !(tClose > 0) ? null : (start * (1 + high)) / tClose - 1
+export const rebase = (start: number | null, change: number | null, base: number): number | null =>
+  start === null || change === null || !(start > 0) || !(base > 0) ? null : (start * (1 + change)) / base - 1
+
+/** The 8 PM price the rows run from: the last after-hours trade by 8 PM, or T's close without one. */
+export const eightPm = (row: Pick<ForecastRow, 'ahPrice' | 'tClose'>): number =>
+  row.ahPrice !== null && row.ahPrice > 0 ? row.ahPrice : row.tClose
 
 /**
- * The column of the price a result runs from (First trade here, 4:10 PM price on the After-hours forecast), as Spike
- * watch's Pre-market: the price, over its New York time and its change from T's close ("4:05 AM · +35.9% from close").
+ * The column of the price a result runs from (8 PM price here, 4:10 PM price on the After-hours forecast), as Spike
+ * watch's Pre-market: the price, over its New York time and its change from T's close ("6:55 PM · +84.7% from close").
  */
 export interface StartCell {
   /** "US$0.5421" */
@@ -205,51 +215,47 @@ export const startCell = (start: number, at: string | null, tClose: number): Sta
   change: tClose > 0 ? `${fmtPct((start / tClose - 1) * 100)} from close` : null,
 })
 
-/** A row's First trade cell: R once settled; null without one (not settled, no pre-market trade, void, no price). */
-export const firstTradeCell = (row: ForecastRow): StartCell | null =>
-  row.rPrice === null ? null : startCell(row.rPrice, row.rAt, row.tClose)
+/**
+ * A row's 8 PM price cell: the last after-hours trade by 8 PM over its New York time and its change from T's close;
+ * without one, T's close, so marked. Known from the build, so every row has one.
+ */
+export const eightPmCell = (row: ForecastRow): StartCell =>
+  row.ahPrice !== null && row.ahPrice > 0
+    ? startCell(row.ahPrice, row.ahAt, row.tClose)
+    : { price: fmtPrice(row.tClose, 'USD'), at: null, change: 'close · no after-hours trade' }
 
 /**
  * A settled result as its column reads it down, the column's head naming the price it runs from (as Spike watch's
- * "From the open"): the word, then the high over the start price and the end change, each left out when unknown.
+ * "From the open"): the high and the end change against that price, each left out when unknown. No spike word (owner
+ * 2026-12-10): the record still counts spikes, as the chance predicts them.
  */
 export interface SettledCell {
-  /** "Spiked" or "No spike" (both cards' words). */
-  word: string
-  spiked: boolean
-  /** "high +20.6%": the highest close over the start price. */
+  /** "high +9.7%": the highest close against the base. */
   high: string | null
-  /** Its tooltip: the high over T's close as a broker shows it ("+63.9% from Dec 8's close"); null without a part. */
-  highTitle: string | null
-  /** "9:25 +0.2%" (`endText`), and the change it is toned by. */
+  /** "9:25 −12.3%" (`endText`), and the change it is toned by. */
   end: string | null
   endChange: number | null
 }
 
-/** A settled row's cell from its start price (R, or P0 on the After-hours forecast), T's close and T (`day`). */
+/** A settled row's cell: its high and end, stored from `start` (R, or P0 on the After-hours forecast), against `base`. */
 export function settledCell(
-  s: { spiked: boolean; start: number | null; end: number | null; high: number | null; tClose: number; day: string },
+  s: { start: number | null; end: number | null; high: number | null; base: number },
   endText: (end: number) => string,
 ): SettledCell {
-  const close = highOverClose(s.start, s.high, s.tClose)
+  const high = rebase(s.start, s.high, s.base)
+  const end = rebase(s.start, s.end, s.base)
   return {
-    word: RESULT_LABEL[s.spiked ? 'spiked' : 'no_spike'],
-    spiked: s.spiked,
-    high: s.high === null ? null : `high ${fmtPct(s.high * 100)}`,
-    highTitle: close === null ? null : `${fmtPct(close * 100)} from ${shortDay(s.day)}'s close`,
-    end: s.end === null ? null : endText(s.end),
-    endChange: s.end,
+    high: high === null ? null : `high ${fmtPct(high * 100)}`,
+    end: end === null ? null : endText(end),
+    endChange: end,
   }
 }
 
-/** A row's From the first trade cell once settled; null for the other results, which show their label. */
+/** A row's From 8 PM cell once settled; null for the other results, which show their label. */
 export const resultCell = (row: ForecastRow): SettledCell | null =>
   row.status !== 'settled'
     ? null
-    : settledCell(
-        { spiked: row.spiked === true, start: row.rPrice, end: row.endChange, high: row.highChange, tClose: row.tClose, day: row.day },
-        endLine,
-      )
+    : settledCell({ start: row.rPrice, end: row.endChange, high: row.highChange, base: eightPm(row) }, endLine)
 
 /** The quiet line under a night: the stocks in the band dropped before scoring, and how many Yahoo answered. */
 export function footLine(night: Pick<ForecastNight, 'inBand' | 'scored' | 'answered' | 'universe'>): string {
@@ -292,14 +298,13 @@ export type ForecastNow =
   | { kind: 'no_trade_yet' }
   /** ... and the pre-market is over (from 9:30 AM on the result day): "No pre-market trade". */
   | { kind: 'no_trade' }
-  /** The latest trade, and its change from R when R is known (stored, or the chart's first pre-market trade). */
+  /** The latest trade, and its change from the 8 PM price (`eightPm`). */
   | { kind: 'price'; price: number; change: number | null }
 
 /**
  * A row's Price now from its live quote, answered at `at` (ISO, the server's time): the latest trade from 4:00 AM on
- * `resultDay`, and its change from R: the stored R once settled, else the first pre-market trade of the result day the
- * chart gave (lib/extended-now.ts), else none (only the latest trade is shown). Without a trade since 4:00 AM, no
- * pre-market trade yet, or none at all once the pre-market is over (9:30 AM).
+ * `resultDay`, and its change from the 8 PM price (`eightPm`). Without a trade since 4:00 AM, no pre-market trade yet,
+ * or none at all once the pre-market is over (9:30 AM).
  */
 export function forecastNow(
   row: ForecastRow,
@@ -310,9 +315,8 @@ export function forecastNow(
   if (waiting) return { kind: 'wait' }
   if (!quote) return { kind: 'none' }
   if (!sincePremarketOpen(quote.at, resultDay)) return { kind: premarketOver(at, resultDay) ? 'no_trade' : 'no_trade_yet' }
-  const first = quote.firstPremarket
-  const r = row.rPrice ?? (first && nyTime(first.at).day === resultDay ? first.price : null)
-  return { kind: 'price', price: quote.price, change: r !== null && r > 0 ? quote.price / r - 1 : null }
+  const base = eightPm(row)
+  return { kind: 'price', price: quote.price, change: base > 0 ? quote.price / base - 1 : null }
 }
 
 // ---------- The record ----------
@@ -344,13 +348,21 @@ export interface ForecastTally {
   /** Names counted: settled and no pre-market trade (void and no price left out). */
   names: number
   spiked: number
-  /** The median 9:25 change from R, a fraction, over the names that traded before the open; null with none. */
+  /** The median end change (as the rows read it: `fromEightPm`, or the After-hours forecast's `fromClose`), a fraction,
+   * over the names that traded; null with none. */
   median: number | null
   /** How many names that median covers. */
   traded: number
-  /** The median high from R (the highest close against it), a fraction, over the settled names with one; null with none. */
+  /** The median high, on the same base, over the settled names with one; null with none. */
   medianHigh: number | null
 }
+
+/** A row as the record reads it: its 9:25 change and high against the 8 PM price, as the rows show them. */
+export const fromEightPm = (row: ForecastRow): ForecastRow => ({
+  ...row,
+  endChange: rebase(row.rPrice, row.endChange, eightPm(row)),
+  highChange: rebase(row.rPrice, row.highChange, eightPm(row)),
+})
 
 function tallyRows(rows: TallyRow[], nights: number): ForecastTally {
   const names = rows.filter(counted)

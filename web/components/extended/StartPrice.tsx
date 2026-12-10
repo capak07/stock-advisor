@@ -1,7 +1,7 @@
 import type { StartCell } from '@/lib/extended-forecast'
 
 /**
- * The price a forecast's result runs from (both cards: First trade, 4:10 PM price), as Spike watch's Pre-market: the
+ * A forecast's start price (both cards: 8 PM price, 4:10 PM price), as Spike watch's Pre-market: the
  * price over its New York time and its change from T's close ("4:05 AM · +35.9% from close", lib/extended-forecast
  * startCell). That line breaks only between its two parts (styles/pages.css `.xf-start-sub`), so a narrow column never
  * scrolls sideways.

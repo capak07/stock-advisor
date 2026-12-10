@@ -14,7 +14,7 @@ import {
   afterHoursLine,
   chanceText,
   closeLine,
-  firstTradeCell,
+  eightPmCell,
   footLine,
   forecastNow,
   forecastTitle,
@@ -42,32 +42,22 @@ interface Now {
 }
 
 /**
- * The First trade cell (components/extended/StartPrice): the first pre-market trade (R) over its New York time and its
- * change from T's close; a muted dash until R is stored (it is, once settled).
- */
-function FirstTrade({ row }: { row: ForecastRow }) {
-  const cell = firstTradeCell(row)
-  return cell === null ? <span className="num sub">—</span> : <StartPrice cell={cell} />
-}
-
-/**
- * A row's result from the first pre-market trade (R), its column's head naming R, as Spike watch's: "Spiked" or "No
- * spike", over the high from R (its tooltip the high from T's close, as a broker shows it) and the 9:25 change; or why
- * it has none.
+ * A row's result from the 8 PM price (lib/extended-forecast eightPm), its column's head naming it: the high and the 9:25
+ * change against it, no spike word (owner 2026-12-10); or why it has none.
  */
 function Result({ row }: { row: ForecastRow }) {
   const cell = resultCell(row)
   if (cell === null) return <span className="sub">{RESULT_LABEL[resultOf(row).kind]}</span>
+  if (cell.high === null && cell.end === null) return <span className="num sub">—</span>
   return (
     <>
-      <span className={cell.spiked ? 'num gain' : 'num'}>{cell.word}</span>
       {cell.high !== null && (
-        <div className="sub num" title={cell.highTitle ?? undefined} data-testid="xf-result-high">
+        <div className="num" data-testid="xf-result-high">
           {cell.high}
         </div>
       )}
       {cell.end !== null && cell.endChange !== null && (
-        <div className={`sub num ${toneOf(cell.endChange)}`.trimEnd()} title="The last pre-market price against the first pre-market trade">
+        <div className={`sub num ${toneOf(cell.endChange)}`.trimEnd()} title="The last pre-market price against the 8 PM price">
           {cell.end}
         </div>
       )}
@@ -78,8 +68,8 @@ function Result({ row }: { row: ForecastRow }) {
 /**
  * The Price now cell (lib/extended-forecast forecastNow): blank until the first prices arrive; a dash before 4:00 AM on
  * the result day; then the latest trade over its change from the close as a broker shows it ("+8.0% pre-market",
- * components/extended/CloseLine) and its change from the first pre-market trade when that is known, "No pre-market
- * trade yet" ("No pre-market trade" from 9:30 AM), or "No live price" for a stock Yahoo didn't price.
+ * components/extended/CloseLine) and its change from the 8 PM price, "No pre-market trade yet" ("No pre-market trade"
+ * from 9:30 AM), or "No live price" for a stock Yahoo didn't price.
  */
 function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
   const cell = forecastNow(row, now.quotes[row.symbol], {
@@ -110,8 +100,8 @@ function PriceNow({ row, now }: { row: ForecastRow; now: Now }) {
           <span className="num">{fmtPrice(cell.price, 'USD')}</span>
           <CloseLine quote={now.quotes[row.symbol]} at={now.at} testId="xf-now-close" />
           {cell.change !== null && (
-            <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the first pre-market trade" data-testid="xf-now-since">
-              {`${fmtPct(cell.change * 100)} since first trade`}
+            <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="Since the 8 PM price" data-testid="xf-now-since">
+              {`${fmtPct(cell.change * 100)} since 8 PM`}
             </div>
           )}
         </>
@@ -144,8 +134,8 @@ function Row({ row, now }: { row: ForecastRow; now: Now | null }) {
         <span className="num ch-move">{chanceText(row.chance)}</span>
       </td>
       <td role="cell" className="xf-start r" data-testid="xf-first">
-        <K>First trade</K>
-        <FirstTrade row={row} />
+        <K>8 PM price</K>
+        <StartPrice cell={eightPmCell(row)} />
       </td>
       {now && (
         <td role="cell" className="ch-now r" data-testid="xf-now">
@@ -154,7 +144,7 @@ function Row({ row, now }: { row: ForecastRow; now: Now | null }) {
         </td>
       )}
       <td role="cell" className="ch-result r" data-testid="xf-result">
-        <K>From the first trade</K>
+        <K>From 8 PM</K>
         <Result row={row} />
       </td>
     </tr>
@@ -162,7 +152,7 @@ function Row({ row, now }: { row: ForecastRow; now: Now | null }) {
 }
 
 /**
- * A night's table: its 10 highest chances in chance-rank order, the first pre-market trade and the result from it,
+ * A night's table: its 10 highest chances in chance-rank order, the 8 PM price and the result from it,
  * with `now` (the newest night, while its stocks are not all settled) a Price now column between them. The lists'
  * markup and styles (styles/pages.css `.ch-table.sw-table`, `.xf-table` for the start column): where it has less room
  * than its columns need, each row becomes a stacked block, each value under its label (K).
@@ -180,7 +170,7 @@ function ForecastTable({ shown, labelledBy, now }: { shown: ForecastRow[]; label
               Chance
             </th>
             <th role="columnheader" className="r">
-              First trade
+              8 PM price
             </th>
             {now && (
               <th role="columnheader" className="r">
@@ -188,7 +178,7 @@ function ForecastTable({ shown, labelledBy, now }: { shown: ForecastRow[]; label
               </th>
             )}
             <th role="columnheader" className="r">
-              From the first trade
+              From 8 PM
             </th>
           </tr>
         </thead>
@@ -227,9 +217,9 @@ function Foot({ night, shown }: { night: ForecastNight; shown: number }) {
  * The newest night, the top of the Pre-market forecast card: the night and the morning it is for, how many it shows of
  * those scored and its time, the line, the 10 highest chances (each stock's place, symbol and name, why: its
  * after-hours move and bars traded over T's close, day change and dollar volume with its multiple of the usual; the
- * chance; the first pre-market trade and the result from it) and the foot line. While its stocks are not all settled,
+ * chance; the 8 PM price and the result from it) and the foot line. While its stocks are not all settled,
  * with `refresh` (the page passes the server action `refreshForecastNow`), a Price now column: from 4:00 AM New York
- * time on the result day each stock's latest trade and its change from the first pre-market trade, asked when the page
+ * time on the result day each stock's latest trade and its change from the 8 PM price, asked when the page
  * opens, every minute to 8:00 PM and on Refresh (components/useLiveNow); before 4:00 AM a dash and the time it starts.
  * Display only: nothing is ordered.
  */

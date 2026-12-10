@@ -5,6 +5,7 @@ import {
   EMPTY_LINE,
   NOTES,
   RECORD_LINE,
+  fromEightPm,
   shareOf,
   tallyOf,
   type ForecastData,
@@ -80,7 +81,8 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: For
  * The record since the first forecast, a small table as the lists' (lib/extended-forecast tallyOf): the model's top 10
  * against the 10 biggest after-hours movers of the same nights, over settled nights only (a night once none of its top
  * 10 and movers is open, whatever its ranks 11 to 30: lib/extended-forecast inRecord): the nights and names, how
- * many spiked and their share, and the median 9:25 change and median high from the first pre-market trade over the
+ * many spiked (from the first pre-market trade) and their share, and the median 9:25 change and median high from the
+ * 8 PM price (lib/extended-forecast fromEightPm) over the
  * names that traded before the open (the line under it says what is counted).
  */
 function Record({ data }: { data: ForecastData }) {
@@ -111,7 +113,7 @@ function Record({ data }: { data: ForecastData }) {
         </thead>
         <tbody role="rowgroup">
           {GROUPS.map(({ group, label, testId }) => (
-            <RecordRow key={group} label={label} testId={testId} t={tallyOf(data.history, data.allNights, group)} />
+            <RecordRow key={group} label={label} testId={testId} t={tallyOf(data.history.map(fromEightPm), data.allNights, group)} />
           ))}
         </tbody>
       </table>
@@ -172,7 +174,7 @@ export function ForecastCard({ data, refresh }: { data: ForecastData; refresh?: 
         <div className="xf-part">
           <div className="section-head ch-head">
             <h3 id="xf-earlier-h">Earlier forecasts</h3>
-            <span className="label">top 10 · from the first pre-market trade</span>
+            <span className="label">top 10 · from the 8 PM price</span>
           </div>
           {earlier.slice(0, EARLIER).map(({ night, rows }) => (
             <ForecastFold key={night.day} night={night} rows={rows} />

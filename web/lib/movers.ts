@@ -1,0 +1,389 @@
+/**
+ * Pre-market movers (owner 2026-12-10): a display-only page of the US stocks that closed between US$0.20 and US$20 the
+ * session before and trade 10% or more above that close before the open. Each trading morning the pipeline
+ * (advisor/movers) builds up to five lists, at 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time, keeps each stock's
+ * first-listed price for good, and settles each stock on that day's regular-session high and close. Rule matches, not
+ * picks, and not a forecast: nothing is ordered.
+ * Spec: docs/superpowers/specs/2026-12-10-premarket-movers-design.md
+ */
+
+import { etClock, nyTime } from './daytrade'
+import { shortDay } from './dates'
+import { fmtPct, fmtPrice, fmtUsdShort } from './format'
+import type { NowQuote } from './spikes-now'
+
+export const SLOTS = ['07:00', '07:30', '08:00', '08:30', '09:00'] as const
+export type MoverSlot = (typeof SLOTS)[number]
+export type MoverStatus = 'open' | 'settled' | 'void' | 'no_price'
+
+/** One build (`premarket_mover_builds`): a slot's list and the counts behind it. */
+export interface MoverBuild {
+  /** The session day, New York. */
+  day: string
+  slot: MoverSlot
+  /** The session before: moves are measured from its close. */
+  baseDay: string
+  /** When the scan started (ISO): prices are the last trades in bars complete by then. */
+  cutoff: string
+  universe: number
+  answered: number
+  /** Passed the rule, before the split drop and the cap of 30. */
+  matched: number
+  droppedSplit: number
+  listed: number
+  /** Of those listed, how many were first listed on this build. */
+  firstTime: number
+  partial: boolean
+  /** Set on every build of the day once none of its stocks is open. */
+  settledAt: string | null
+}
+
+/** One stock on one morning (`premarket_movers`). Moves and changes are fractions: 1.48 is +148%. */
+export interface MoverRow {
+  day: string
+  symbol: string
+  name: string | null
+  /** The previous regular close. */
+  baseClose: number
+  /** US$ traded the session before; null when Yahoo gave no volume. Shown, never a rule. */
+  baseDollar: number | null
+  /** The build that first listed it, and its rank, price and move then: kept for good. */
+  firstSlot: MoverSlot
+  firstRank: number
+  firstPrice: number
+  firstPriceAt: string
+  firstMove: number
+  /** The newest build that listed it. */
+  lastSlot: MoverSlot
+  lastRank: number
+  lastPrice: number
+  /** The end of the five-minute bar the last price came from (ISO). */
+  lastPriceAt: string
+  lastMove: number
+  /** Of the last 6 five-minute bars at that build, how many had a trade. */
+  lastActive: number
+  /** Every build that listed it, in order. */
+  slots: MoverSlot[]
+  rOpen: number | null
+  rHigh: number | null
+  rLow: number | null
+  rClose: number | null
+  /** The regular session's high over the first-listed price, minus one. */
+  highChange: number | null
+  closeChange: number | null
+  up30: boolean | null
+  up50: boolean | null
+  status: MoverStatus
+}
+
+/** One morning: at least one build, in slot order, and every stock listed that morning. */
+export interface MoverMorning {
+  day: string
+  builds: MoverBuild[]
+  rows: MoverRow[]
+}
+
+/** Every morning stored, newest first. */
+export interface MoversData {
+  mornings: MoverMorning[]
+}
+
+export const HEAD_LABEL = 'Under $20 · up 10% or more before the open'
+export const TITLE = 'Pre-market movers'
+export const PAGE_LINE =
+  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed at 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time. Rule matches, not picks; nothing is ordered."
+export const EMPTY_LINE = 'The first list comes at 7:00 AM New York time on the next trading day.'
+export const NOT_SET_UP_LINE = 'The lists are not set up yet.'
+export const NONE_LISTED_LINE = 'No stock matched on this list.'
+export const PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks: this list is partial.'
+export const RECORD_LINE =
+  "Counted from each stock's price when it first made the list to that day's regular-session high and close. A stock counts once a morning."
+/** The record's dollar rows split at this many US$ traded the session before. */
+export const THIN_BELOW = 250_000
+/** The earlier mornings shown, folded, under the newest. */
+export const EARLIER = 6
+
+export const NOTES = [
+  'Listed: US stocks that closed between US$0.20 and US$20 the session before and now trade 10% or more above that close, with a trade in at least 5 of the last 6 five-minute bars and 2 of the last 3 traded bars 10% or more above it. Each list keeps the 30 biggest moves. Lists are built at 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time and arrive a few minutes later; a list not built in its half hour is never built afterwards.',
+  "The price is Yahoo's last trade in a finished five-minute bar when the list was built. Yahoo can be a little late.",
+  'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
+  'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
+  "Results run from the price when a stock first made a list to that day's regular-session high and close. A stock that split in between is void.",
+  'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
+] as const
+
+const slotIndex = (slot: string): number => SLOTS.indexOf(slot as MoverSlot)
+
+/** Minutes after midnight in New York: "07:30" is 450. */
+const slotMinutes = (slot: MoverSlot): number => Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3))
+
+/** A slot is open until the next slot's time; the 9:00 slot until 9:15. */
+const slotEnd = (slot: MoverSlot): number => {
+  const next = SLOTS[slotIndex(slot) + 1]
+  return next === undefined ? 9 * 60 + 15 : slotMinutes(next)
+}
+
+/** No build starts from 9:15 AM: the morning is over then. */
+const MORNING_OVER = 9 * 60 + 15
+
+/** The mornings, newest first, each with its builds in slot order and its stocks. Stocks of a day with no build are left out. */
+export function morningsOf(builds: readonly MoverBuild[], rows: readonly MoverRow[]): MoverMorning[] {
+  const byDay = new Map<string, MoverMorning>()
+  for (const b of builds) {
+    const morning = byDay.get(b.day) ?? { day: b.day, builds: [], rows: [] }
+    morning.builds.push(b)
+    byDay.set(b.day, morning)
+  }
+  for (const r of rows) byDay.get(r.day)?.rows.push(r)
+  const mornings = [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
+  for (const m of mornings) m.builds.sort((a, b) => slotIndex(a.slot) - slotIndex(b.slot))
+  return mornings
+}
+
+export const newestBuild = (m: MoverMorning): MoverBuild => m.builds[m.builds.length - 1]
+
+/** The stocks on the newest list, by their rank on it. */
+export const listedRows = (m: MoverMorning): MoverRow[] => {
+  const slot = newestBuild(m).slot
+  return m.rows.filter((r) => r.lastSlot === slot).sort((a, b) => a.lastRank - b.lastRank)
+}
+
+/** The stocks no longer on the newest list: the latest-dropped first, then by their rank on their last list. */
+export const goneRows = (m: MoverMorning): MoverRow[] => {
+  const slot = newestBuild(m).slot
+  return m.rows
+    .filter((r) => r.lastSlot !== slot)
+    .sort((a, b) => slotIndex(b.lastSlot) - slotIndex(a.lastSlot) || a.lastRank - b.lastRank || (a.symbol < b.symbol ? -1 : 1))
+}
+
+/** "7:30" */
+export const slotClock = (slot: MoverSlot): string => `${Number(slot.slice(0, 2))}:${slot.slice(3)}`
+
+/** "7:30 AM list" */
+export const slotList = (slot: MoverSlot): string => `${slotClock(slot)} AM list`
+
+const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'America/New_York' })
+
+/** "Thursday" for "2026-12-10" (noon UTC is the same day in New York). */
+const weekdayOf = (day: string): string => weekday.format(new Date(`${day}T12:00:00Z`))
+
+/** "Thursday, Dec 10 · 8:30 AM list" */
+export const cardTitle = (m: MoverMorning): string => `${weekdayOf(m.day)}, ${shortDay(m.day)} · ${slotList(newestBuild(m).slot)}`
+
+/** Whether `now` is at or past 9:15 AM New York time on the morning's day, or on a later day. */
+const isOver = (m: MoverMorning, now: string): boolean => {
+  const t = nyTime(now)
+  return t.day > m.day || (t.day === m.day && t.minutes >= MORNING_OVER)
+}
+
+/**
+ * The slots with no build that will never get one: a later slot has a build, or New York's time at `now` is at or
+ * past the slot's end on the morning's day, or on a later day.
+ */
+export function missedSlots(m: MoverMorning, now: string): MoverSlot[] {
+  const built = new Set<string>(m.builds.map((b) => b.slot))
+  const newest = slotIndex(newestBuild(m).slot)
+  const t = nyTime(now)
+  return SLOTS.filter((slot, i) => {
+    if (built.has(slot)) return false
+    if (i < newest) return true
+    return t.day > m.day || (t.day === m.day && t.minutes >= slotEnd(slot))
+  })
+}
+
+/** "12 listed · as of 8:31 AM · 3 of 5 lists so far" ("so far" until 9:15 AM). */
+export const headLabel = (m: MoverMorning, now: string): string => {
+  const newest = newestBuild(m)
+  const so = isOver(m, now) ? '' : ' so far'
+  return `${newest.listed} listed · as of ${etClock(newest.cutoff)} · ${m.builds.length} of ${SLOTS.length} lists${so}`
+}
+
+/** "7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built": the built and missed slots; slots still to come are left out. */
+export function buildsLine(m: MoverMorning, now: string): string {
+  const missed = new Set<string>(missedSlots(m, now))
+  const first = m.builds[0]
+  const parts: string[] = []
+  for (const slot of SLOTS) {
+    const b = m.builds.find((x) => x.slot === slot)
+    if (b) {
+      const fresh = b !== first && b.firstTime > 0 ? ` (${b.firstTime} new)` : ''
+      parts.push(`${slotClock(slot)} · ${b.listed}${fresh}`)
+    } else if (missed.has(slot)) {
+      parts.push(`${slotClock(slot)} · not built`)
+    }
+  }
+  return parts.join(', ')
+}
+
+/** "7:00", "7:00 and 8:00", "7:00, 8:00 and 9:00" */
+const andList = (items: readonly string[]): string =>
+  items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+
+/** "Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 list was not built." */
+export function footLine(m: MoverMorning, now: string): string {
+  const newest = newestBuild(m)
+  const parts = [`Yahoo answered for ${newest.answered.toLocaleString('en-US')} of ${newest.universe.toLocaleString('en-US')} stocks`]
+  if (newest.droppedSplit > 0) parts.push(`${newest.droppedSplit} dropped for a split`)
+  const missed = missedSlots(m, now)
+  if (missed.length > 0) {
+    const clocks = andList(missed.map(slotClock))
+    parts.push(missed.length === 1 ? `the ${clocks} list was not built` : `the ${clocks} lists were not built`)
+  }
+  return `${parts.join(' · ')}.`
+}
+
+const usd = (value: number): string => fmtPrice(value, 'USD')
+
+/** Fractions as percents: 1.4811 is "+148.1%". */
+const pct = (fraction: number): string => fmtPct(fraction * 100)
+
+/** "Close US$0.3124 · US$63K traded yesterday · 6 of the last 6 bars traded"; no dollar part without a volume. */
+export const stockSub = (row: MoverRow): string =>
+  [
+    `Close ${usd(row.baseClose)}`,
+    ...(row.baseDollar === null ? [] : [`${fmtUsdShort(row.baseDollar)} traded yesterday`]),
+    `${row.lastActive} of the last 6 bars traded`,
+  ].join(' · ')
+
+/** "7:30 AM list", with "US$0.7751 · +148.1%" under it. */
+export const firstListed = (row: MoverRow): { list: string; sub: string } => ({
+  list: slotList(row.firstSlot),
+  sub: `${usd(row.firstPrice)} · ${pct(row.firstMove)}`,
+})
+
+/** Under the move: "US$0.9500 · 8:30 AM" on the newest list; "US$0.9500 · last on the 7:30 list" when no longer on it. */
+export const moveSub = (row: MoverRow, listed: boolean): string =>
+  listed ? `${usd(row.lastPrice)} · ${etClock(row.lastPriceAt)}` : `${usd(row.lastPrice)} · last on the ${slotClock(row.lastSlot)} list`
+
+export type ResultCell =
+  | { kind: 'text'; text: 'Not settled yet' | 'No price' | 'Void: split' }
+  | { kind: 'up'; word: 'Up 50%' | 'Up 30%'; close: string; closeChange: number }
+  | { kind: 'close'; close: string; closeChange: number; high: string | null }
+
+/** The Result cell: a text until settled; then "Up 50%" or "Up 30%" over the close, or the close over the high. */
+export function resultCell(row: MoverRow): ResultCell {
+  if (row.status === 'open') return { kind: 'text', text: 'Not settled yet' }
+  if (row.status === 'void') return { kind: 'text', text: 'Void: split' }
+  if (row.status === 'no_price' || row.closeChange === null) return { kind: 'text', text: 'No price' }
+  const close = `close ${pct(row.closeChange)}`
+  if (row.up50) return { kind: 'up', word: 'Up 50%', close, closeChange: row.closeChange }
+  if (row.up30) return { kind: 'up', word: 'Up 30%', close, closeChange: row.closeChange }
+  return { kind: 'close', close, closeChange: row.closeChange, high: row.highChange === null ? null : `high ${pct(row.highChange)}` }
+}
+
+export type MoverNow = { kind: 'blank' | 'none' | 'stale' } | { kind: 'price'; price: number; since: number }
+
+/** Yahoo's `at` is a bar's start and `lastPriceAt` its end: a quote more than this before the listing is older than it. */
+const STALE_MS = 5 * 60_000
+
+/**
+ * Price now: blank until asked; "No live price" (none) without a quote; "No trade since listed" (stale) for a quote
+ * older than the listing's own bar; otherwise the price and its change since first listed.
+ */
+export function moverNow(row: MoverRow, quote: NowQuote | undefined, asked: boolean): MoverNow {
+  if (!asked) return { kind: 'blank' }
+  if (!quote) return { kind: 'none' }
+  if (Date.parse(quote.at) < Date.parse(row.lastPriceAt) - STALE_MS) return { kind: 'stale' }
+  return { kind: 'price', price: quote.price, since: quote.price / row.firstPrice - 1 }
+}
+
+export type RecordGroup = 'all' | 'thin' | 'liquid' | 'top'
+
+export const RECORD_ROWS: readonly { group: RecordGroup; label: string; testId: string }[] = [
+  { group: 'all', label: 'All listed stocks', testId: 'mv-record-all' },
+  { group: 'thin', label: 'Traded under US$250,000 the day before', testId: 'mv-record-thin' },
+  { group: 'liquid', label: 'Traded US$250,000 or more the day before', testId: 'mv-record-liquid' },
+  { group: 'top', label: 'Top stock', testId: 'mv-record-top' },
+]
+
+export interface MoverTally {
+  /** Settled mornings: the same in every row. */
+  mornings: number
+  stocks: number
+  up30: number
+  up50: number
+  medianClose: number | null
+  closedUp: number
+}
+
+/** A morning is settled once every build has `settledAt`. */
+export const isSettled = (m: MoverMorning): boolean => m.builds.every((b) => b.settledAt !== null)
+
+/** The stocks with a result: settled and with a close (void and no-price stocks are left out). */
+const counted = (rows: readonly MoverRow[]): (MoverRow & { closeChange: number })[] =>
+  rows.filter((r): r is MoverRow & { closeChange: number } => r.status === 'settled' && r.closeChange !== null)
+
+const median = (values: readonly number[]): number | null => {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/** The morning's top stock: rank 1 on the earliest list that first listed any of its stocks. Picked before any result. */
+const topRow = (m: MoverMorning): MoverRow | undefined => {
+  if (m.rows.length === 0) return undefined
+  const earliest = Math.min(...m.rows.map((r) => slotIndex(r.firstSlot)))
+  return m.rows.find((r) => slotIndex(r.firstSlot) === earliest && r.firstRank === 1)
+}
+
+const inGroup = (m: MoverMorning, group: RecordGroup): MoverRow[] => {
+  switch (group) {
+    case 'all':
+      return m.rows
+    case 'thin':
+      return m.rows.filter((r) => r.baseDollar !== null && r.baseDollar < THIN_BELOW)
+    case 'liquid':
+      return m.rows.filter((r) => r.baseDollar !== null && r.baseDollar >= THIN_BELOW)
+    case 'top': {
+      const top = topRow(m)
+      return top ? [top] : []
+    }
+  }
+}
+
+/** One record row: the settled stocks of the settled mornings in the group. */
+export function recordOf(mornings: readonly MoverMorning[], group: RecordGroup): MoverTally {
+  const settled = mornings.filter(isSettled)
+  const rows = settled.flatMap((m) => counted(inGroup(m, group)))
+  return {
+    mornings: settled.length,
+    stocks: rows.length,
+    up30: rows.filter((r) => r.up30 === true).length,
+    up50: rows.filter((r) => r.up50 === true).length,
+    medianClose: median(rows.map((r) => r.closeChange)),
+    closedUp: rows.filter((r) => r.closeChange > 0).length,
+  }
+}
+
+/** "since Dec 7": the first morning stored; null with none. */
+export const sinceLabel = (mornings: readonly MoverMorning[]): string | null => {
+  if (mornings.length === 0) return null
+  const first = mornings.reduce((a, b) => (b.day < a ? b.day : a), mornings[0].day)
+  return `since ${shortDay(first)}`
+}
+
+/** An earlier morning folded: every stock listed, and the counts and median over the settled ones. */
+export function morningSummary(m: MoverMorning): {
+  stocks: number
+  settled: boolean
+  up30: number
+  up50: number
+  medianClose: number | null
+} {
+  const rows = counted(m.rows)
+  return {
+    stocks: m.rows.length,
+    settled: isSettled(m),
+    up30: rows.filter((r) => r.up30 === true).length,
+    up50: rows.filter((r) => r.up50 === true).length,
+    medianClose: median(rows.map((r) => r.closeChange)),
+  }
+}
+
+/** The tables are missing (migration 0030 not applied yet): the page says the lists are not set up yet. */
+export function isMissingMovers(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return (code === '42P01' || code === 'PGRST205') && typeof message === 'string' && message.includes('premarket_mover')
+}

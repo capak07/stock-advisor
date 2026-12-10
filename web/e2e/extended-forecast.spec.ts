@@ -129,6 +129,35 @@ test('a settled stock shows its 8 PM price in its own column, and the high and 9
   await expect(second.getByTestId('xf-result').locator('.loss')).toHaveText(['9:25 −6.2%'])
 })
 
+test('an overnight high above the pre-market one shows as the high from 8 PM, with the time of its bar', async ({ page }) => {
+  // TOPP's numbers (a made-up symbol): 8 PM US$0.7923, the first pre-market trade US$0.869 never passed, and Blue
+  // Ocean's highest five-minute close US$0.9541 in the bar ending 8:35 PM
+  await seedForecastNight({ day: '2026-12-09', resultDay: '2026-12-10', cutoff: '2026-12-10T01:00:00Z', settledAt: '2026-12-10T15:00:00Z' })
+  await seedForecastRow({
+    day: '2026-12-09',
+    symbol: 'ZTP',
+    tClose: 0.429,
+    ahMove: 0.8468531468531468,
+    ahBars: 36,
+    ahPrice: 0.7923,
+    ahAt: '2026-12-09T23:55:00Z',
+    rPrice: 0.869,
+    rAt: '2026-12-10T09:05:00Z',
+    endChange: -0.200690448791715,
+    highChange: 0,
+    overnightHigh: 0.9541,
+    overnightHighAt: '2026-12-10T01:35:00Z',
+    spiked: false,
+    status: 'settled',
+  })
+  await page.goto('/extended')
+  const result = rows(page).first().getByTestId('xf-result')
+  await expect(result).toHaveText('From 8 PMhigh +20.4% · 8:35 PM9:25 −12.3%')
+  await expect(result.getByTestId('xf-result-high')).toHaveText('high +20.4% · 8:35 PM')
+  // the record's median high counts it: (0.9541 / 0.7923 - 1), the only name
+  expect(await recordCells(page, 'xf-record-model')).toEqual(['1', '1', '0 (0.0%)', '−12.3%', '+20.4%'])
+})
+
 test("the newest night shows its 10 highest chances, and before 4:00 AM on the result day Price now waits", async ({ page }) => {
   await pinServerClock(page, nyAt('2026-12-07', '21:00'))
   await page.clock.install()
@@ -343,7 +372,8 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
   }
   const thu = { day: '2026-11-19' }
   await seedForecastNight({ ...thu, resultDay: '2026-11-20', cutoff: '2026-11-20T01:00:00Z', settledAt: '2026-11-21T00:35:00Z' })
-  // the longest 8 PM price and result: the close with no after-hours trade; the high and 9:25 from it
+  // the longest 8 PM price and result: the close with no after-hours trade; the high, overnight at 8:35 PM, and 9:25
+  // from it
   await seedForecastRow({
     ...thu,
     symbol: 'ZE1',
@@ -358,6 +388,8 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
     rAt: '2026-11-20T09:05:00Z',
     endChange: -0.123,
     highChange: 0.2062,
+    overnightHigh: 0.9,
+    overnightHighAt: '2026-11-20T01:35:00Z',
   })
   await page.goto('/extended')
   await folds(page).first().locator('summary').click()
@@ -397,11 +429,11 @@ test('nothing scrolls sideways at any width, and on a phone each forecast stock 
   await expect(first.locator('[data-testid="xf-first"] .ch-k')).toHaveText('8 PM price')
   await expect(first.locator('[data-testid="xf-result"] .ch-k')).toHaveText('From 8 PM')
   await expect(first.locator('td.ch-now .ch-k')).toBeVisible()
-  // the settled stock in the opened fold: its 8 PM price and its result, each under its label (0.5421 x 1.2062 and
-  // 0.5421 x 0.877, over the 0.399 close)
+  // the settled stock in the opened fold: its 8 PM price and its result, each under its label (the overnight high 0.9
+  // and 0.5421 x 0.877, over the 0.399 close)
   const settled = folds(page).first().getByTestId('xf-row').first()
   await expect(settled.getByTestId('xf-first')).toHaveText('8 PM priceUS$0.3990close · no after-hours trade')
-  await expect(settled.getByTestId('xf-result')).toHaveText('From 8 PMhigh +63.9%9:25 +19.2%')
+  await expect(settled.getByTestId('xf-result')).toHaveText('From 8 PMhigh +125.6% · 8:35 PM9:25 +19.2%')
   const settledStart = (await settled.getByTestId('xf-first').boundingBox())!
   const settledResult = (await settled.getByTestId('xf-result').boundingBox())!
   expect(Math.abs(settledResult.y - settledStart.y)).toBeLessThan(2)

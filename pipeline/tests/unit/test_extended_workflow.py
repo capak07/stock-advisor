@@ -26,11 +26,17 @@ def test_its_backstop_crons_are_8_25_am_4_10_pm_4_25_pm_7_35_pm_and_8_10_pm_new_
     assert "workflow_dispatch:" in WORKFLOW
 
 
-def test_it_has_its_own_queue_and_only_the_database_secret():
+def test_it_has_its_own_queue_the_database_secret_and_alpacas_keys_for_the_pre_market_forecast_only():
     assert "group: extended" in WORKFLOW
     assert "cancel-in-progress: false" in WORKFLOW
     # the two steps that need it, each its own: no other step sees it
-    assert WORKFLOW.count("secrets.") == WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 2
+    assert WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 2
+    # Alpaca's keys (the overnight high) only in the pre-market forecast's step
+    forecast = WORKFLOW[WORKFLOW.index("name: Settle and build the pre-market forecast"):]
+    assert WORKFLOW.count("ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}") == 1
+    assert WORKFLOW.count("ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}") == 1
+    assert "ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}" in forecast
+    assert WORKFLOW.count("secrets.") == 4
 
 
 def test_it_never_touches_an_actions_cache():

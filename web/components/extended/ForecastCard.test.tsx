@@ -50,6 +50,8 @@ const row = (over: Partial<ForecastRow> = {}): ForecastRow => ({
   rAt: null,
   endChange: null,
   highChange: null,
+  overnightHigh: null,
+  overnightHighAt: null,
   spiked: null,
   status: 'open',
   ...over,
@@ -196,6 +198,34 @@ describe('ForecastCard', () => {
     }
     expect(html).not.toContain('xf-result-sub')
     expect(text(html)).not.toContain('from US$')
+  })
+
+  it('shows an overnight high above the pre-market one with the time of its bar', () => {
+    // TOPP's night (a made-up symbol): 8 PM US$0.7923, R US$0.869 never passed, Blue Ocean's high US$0.9541 at 8:35 PM
+    const gapped = row({
+      day: '2026-12-09',
+      symbol: 'ZTP',
+      tClose: 0.429,
+      ahPrice: 0.7923,
+      ahAt: '2026-12-09T23:55:00Z',
+      rPrice: 0.869,
+      rAt: '2026-12-10T09:05:00Z',
+      endChange: -0.200690448791715,
+      highChange: 0,
+      overnightHigh: 0.9541,
+      overnightHighAt: '2026-12-10T01:35:00Z',
+      spiked: false,
+      status: 'settled',
+    })
+    const html = renderToStaticMarkup(
+      <ForecastNewest night={night({ day: '2026-12-09', resultDay: '2026-12-10', cutoff: '2026-12-10T01:00:00Z' })} rows={[gapped]} />,
+    )
+    const [a] = rowsOf(html)
+    expect(text(cellOf(a, 'xf-result'))).toBe('From 8 PMhigh +20.4% · 8:35 PM9:25 −12.3%')
+    // two parts that may wrap only between them, so a narrow column never scrolls sideways
+    expect(cellOf(a, 'xf-result')).toContain(
+      '<div class="num xf-start-sub" data-testid="xf-result-high"><span>high +20.4% ·</span> <span>8:35 PM</span></div>',
+    )
   })
 
   it('adds Price now and Refresh while a shown stock is open and a refresh action is given; never once all are settled', () => {

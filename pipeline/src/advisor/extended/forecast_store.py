@@ -5,7 +5,7 @@ column tuples here, never from a caller's keys.
 """
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import psycopg
@@ -86,6 +86,26 @@ def settle_row(conn: psycopg.Connection, id: int, **fields: Any) -> None:
         return
     sets = ", ".join(f"{c} = %s" for c in cols)
     conn.execute(f"update extended_forecast set {sets} where id = %s", (*(fields[c] for c in cols), id))
+
+
+def overnight_due(conn: psycopg.Connection) -> list[dict]:
+    """The rows whose overnight high is due (migration 0031): settled or with no pre-market trade, not checked yet;
+    with their night's result day, oldest night first, then by symbol."""
+    return conn.execute(
+        "select f.id, f.day, f.symbol, d.result_day"
+        " from extended_forecast f join extended_forecast_days d using (day)"
+        " where f.status in ('settled', 'no_trade') and f.overnight_checked_at is null order by f.day, f.symbol",
+    ).fetchall()
+
+
+def set_overnight(conn: psycopg.Connection, id: int, high: tuple[float, datetime] | None) -> None:
+    """A row's overnight high and the end of its bar (None: no overnight trade), checked now."""
+    price, at = high if high is not None else (None, None)
+    conn.execute(
+        "update extended_forecast set overnight_high = %s, overnight_high_at = %s, overnight_checked_at = now()"
+        " where id = %s",
+        (price, at, id),
+    )
 
 
 def close_night(conn: psycopg.Connection, day: date) -> bool:

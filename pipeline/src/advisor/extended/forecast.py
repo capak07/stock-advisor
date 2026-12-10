@@ -35,6 +35,11 @@ is marked settled once none of its rows is open.
 A settle that fails all the same (a database error, a bug) is named under `settle_failed` and the night due is still
 built: the build is due for hours only, the settle can wait for the next run.
 
+Last, the overnight high (advisor.extended.overnight, migration 0031): every row settled or with no pre-market trade,
+not checked yet, gets the highest five-minute close of Blue Ocean's overnight session (8 PM on T to 4 AM on T+1) from
+Alpaca. A failed request is named under `overnight_error` and its rows wait; without Alpaca's keys the summary says
+`overnight_skipped`; neither is a failure. Any other error there is named under `overnight_failed`.
+
 Run as `python -m advisor.extended.forecast` with DATABASE_URL set. It prints one JSON summary line and exits 0 when
 nothing is due, when it built or settled, and while the tables are missing (`{"skipped": "tables missing: apply
 migration 0027"}`; the Pre & after hours lists keep working); 1 on a failed build, a failed settle (`settle_failed`)
@@ -68,7 +73,7 @@ from advisor.collectors.yfinance_bars import (
 )
 from advisor.daytrade.bars import CLOSE, YahooClient
 from advisor.daytrade.scan import Listing
-from advisor.extended import forecast_model
+from advisor.extended import forecast_model, overnight
 from advisor.extended import forecast_store as store
 from advisor.extended.forecast_rule import (
     DailyRow,
@@ -418,11 +423,13 @@ def run_job(
     daily: DailyFetch | None = None,
     now: Clock | None = None,
     clock: Callable[[], float] = time.monotonic,
+    overnight_fetch: overnight.OvernightFetch | None = None,
 ) -> dict:
-    """Settle, then build the night due if not stored; returns the summary (see the module docstring). `now` is the
-    time read after the fetches (the wall clock by default). The first statement reads extended_forecast_days, so
-    missing tables raise psycopg.errors.UndefinedTable before any fetch. Any other error from the settle is named
-    under `settle_failed` (main then exits 1) and the night due is still built."""
+    """Settle, then build the night due if not stored, then fill the overnight highs due (`overnight_fetch`: None
+    is no Alpaca keys); returns the summary (see the module docstring). `now` is the time read after the fetches (the
+    wall clock by default). The first statement reads extended_forecast_days, so missing tables raise
+    psycopg.errors.UndefinedTable before any fetch. Any other error from the settle is named under `settle_failed`
+    (main then exits 1) and the night due is still built."""
     started = clock()
     daily = daily or yahoo_daily
     try:
@@ -438,6 +445,13 @@ def run_job(
         summary.update(build(conn, night, universe, scanner or _yahoo_scanner, daily, now or _wall_clock))
     else:
         summary["skipped"] = "nothing due"
+    try:
+        summary.update(overnight.fill(conn, overnight_fetch))
+    except psycopg.errors.UndefinedColumn:  # migration 0031 not applied yet: not a failure
+        summary["overnight_skipped"] = overnight.MISSING
+    except Exception as exc:  # noqa: BLE001 - named in the summary and the exit code; the rows wait
+        log.exception("forecast overnight highs failed")
+        summary["overnight_failed"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
     summary["seconds"] = round(clock() - started, 1)
     return summary
 
@@ -556,11 +570,11 @@ def main() -> int:
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # it logs an ERROR line per 404
     try:
         with connect(os.environ["DATABASE_URL"]) as conn:
-            summary = run_job(conn, datetime.now(UTC))
+            summary = run_job(conn, datetime.now(UTC), overnight_fetch=overnight.from_env())
     except psycopg.errors.UndefinedTable:  # migration 0027 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))
-    return 1 if "failed" in summary or "settle_failed" in summary else 0
+    return 1 if {"failed", "settle_failed", "overnight_failed"} & summary.keys() else 0
 
 
 if __name__ == "__main__":

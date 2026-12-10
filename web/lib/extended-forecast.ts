@@ -5,13 +5,15 @@
  * (T+1's) pre-market is over it settles each from the first pre-market trade (R): spiked when 2 of 3 traded five-minute
  * bars after R closed 10% or more above it. The card shows the 10 highest chances, the record of those against the
  * movers, the earlier nights folded and the notes. A forecast, not a promise: nothing is ordered. The rows and the
- * record's medians show the high and the 9:25 price from the 8 PM price (owner 2026-12-10), the spike count still from R.
+ * record's medians show the high and the 9:25 price from the 8 PM price (owner 2026-12-10), the spike count still from R;
+ * the high counts the overnight session too (8 PM to 4 AM, Blue Ocean's bars through Alpaca, stored by the job).
  * Specs: docs/superpowers/specs/2026-12-08-premarket-forecast-design.md,
- * docs/superpowers/specs/2026-12-10-forecast-results-from-close-design.md
+ * docs/superpowers/specs/2026-12-10-forecast-results-from-close-design.md,
+ * docs/superpowers/specs/2026-12-10-forecast-overnight-high-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
-import { shortDay } from './dates'
+import { addDays, shortDay } from './dates'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import type { NowQuote } from './spikes-now'
 
@@ -64,6 +66,10 @@ export interface ForecastRow {
   endChange: number | null
   /** The highest pre-market close from R's bar through the 9:25 bar over R. */
   highChange: number | null
+  /** The highest five-minute close of the overnight session (8 PM on T to 4 AM on the result day; Blue Ocean's trades,
+   * read through Alpaca) and the end of its bar; null: no overnight trade, or not checked yet. */
+  overnightHigh: number | null
+  overnightHighAt: string | null
   spiked: boolean | null
   status: ForecastStatus
 }
@@ -97,7 +103,7 @@ export const NONE_SCORED_LINE = 'No stock could be scored that night.'
 export const PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks: this forecast is partial.'
 
 export const RECORD_LINE =
-  'Settled nights only. Spiked counts spikes from the first pre-market trade, as the chance does. A stock with no pre-market trade counts as no spike; one that split that morning is left out, and so is one Yahoo never priced. Median at 9:25: the last pre-market price against the 8 PM price, over the names that traded before the open. Median high: the highest pre-market close against the 8 PM price, over the same names.'
+  'Settled nights only. Spiked counts spikes from the first pre-market trade, as the chance does. A stock with no pre-market trade counts as no spike; one that split that morning is left out, and so is one Yahoo never priced. Median at 9:25: the last pre-market price against the 8 PM price, over the names that traded before the open. Median high: the highest five-minute close from 8 PM on, overnight included, against the 8 PM price, over the same names.'
 
 /** The card's limits, one line each (the design's notes and the calibration check). */
 export const NOTES: readonly string[] = [
@@ -105,7 +111,7 @@ export const NOTES: readonly string[] = [
   "Its top 3 did no better than the movers' top 3 (24 against 30 in 100): its edge was in picks 4 to 10.",
   'A spike is not a gain: the typical top-10 stock was 0.6% below its first pre-market trade at 9:25 AM.',
   'The chance is for a spike counted from the first pre-market trade, because about 30 in 100 spikes counted from 8 PM had already happened by then.',
-  'The rows show the high and the 9:25 price from the 8 PM price: the last after-hours trade by 8 PM, or the close when there was none. The high is the highest five-minute close in the pre-market from the first trade on. Yahoo has no trades between 8 PM and 4 AM.',
+  'The rows show the high and the 9:25 price from the 8 PM price: the last after-hours trade by 8 PM, or the close when there was none. The high is the highest five-minute close from 8 PM through the 9:25 bar: overnight, 8 PM to 4 AM, on Blue Ocean (the overnight market, read through Alpaca), then in the pre-market. A time beside the high means it came overnight; other overnight markets can trade a little differently.',
   "The chance is the model's, adjusted on the test nights.",
   'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
   "60 days of Yahoo data and today's stock list (no delisted stocks), which flatters it.",
@@ -251,11 +257,36 @@ export function settledCell(
   }
 }
 
-/** A row's From 8 PM cell once settled; null for the other results, which show their label. */
-export const resultCell = (row: ForecastRow): SettledCell | null =>
-  row.status !== 'settled'
-    ? null
-    : settledCell({ start: row.rPrice, end: row.endChange, high: row.highChange, base: eightPm(row) }, endLine)
+/**
+ * The high from 8 PM, as a price: the higher of the overnight high and the pre-market high (R raised by the stored high),
+ * with the end of the overnight bar when that one is higher (a tie is the pre-market's); null with neither.
+ */
+export function highFromEightPm(
+  row: Pick<ForecastRow, 'rPrice' | 'highChange' | 'overnightHigh' | 'overnightHighAt'>,
+): { price: number; overnightAt: string | null } | null {
+  const pre = row.rPrice !== null && row.rPrice > 0 && row.highChange !== null ? row.rPrice * (1 + row.highChange) : null
+  const night = row.overnightHigh !== null && row.overnightHigh > 0 ? row.overnightHigh : null
+  if (night !== null && (pre === null || night > pre)) return { price: night, overnightAt: row.overnightHighAt }
+  return pre === null ? null : { price: pre, overnightAt: null }
+}
+
+/** "8:35 PM", New York time; with the weekday ("Sun 9:05 PM") when it is neither on T nor the day after (a weekend). */
+export function overnightClock(at: string, day: string): string {
+  const t = nyTime(at)
+  return t.day === day || t.day === addDays(day, 1) ? etClock(at) : `${t.weekday} ${etClock(at)}`
+}
+
+/** A row's From 8 PM cell once settled: the high from 8 PM, overnight included, with its time when it came overnight
+ * ("high +34.8% · 8:35 PM"), then the 9:25 change; null for the other results, which show their label. */
+export function resultCell(row: ForecastRow): SettledCell | null {
+  if (row.status !== 'settled') return null
+  const base = eightPm(row)
+  const cell = settledCell({ start: row.rPrice, end: row.endChange, high: null, base }, endLine)
+  const high = highFromEightPm(row)
+  if (high === null || !(base > 0)) return cell
+  const at = high.overnightAt === null ? '' : ` · ${overnightClock(high.overnightAt, row.day)}`
+  return { ...cell, high: `high ${fmtPct((high.price / base - 1) * 100)}${at}` }
+}
 
 /** The quiet line under a night: the stocks in the band dropped before scoring, and how many Yahoo answered. */
 export function footLine(night: Pick<ForecastNight, 'inBand' | 'scored' | 'answered' | 'universe'>): string {
@@ -357,12 +388,17 @@ export interface ForecastTally {
   medianHigh: number | null
 }
 
-/** A row as the record reads it: its 9:25 change and high against the 8 PM price, as the rows show them. */
-export const fromEightPm = (row: ForecastRow): ForecastRow => ({
-  ...row,
-  endChange: rebase(row.rPrice, row.endChange, eightPm(row)),
-  highChange: rebase(row.rPrice, row.highChange, eightPm(row)),
-})
+/** A row as the record reads it: its 9:25 change and its high (overnight included) against the 8 PM price, as the rows
+ * show them. */
+export function fromEightPm(row: ForecastRow): ForecastRow {
+  const base = eightPm(row)
+  const high = highFromEightPm(row)
+  return {
+    ...row,
+    endChange: rebase(row.rPrice, row.endChange, base),
+    highChange: high === null || !(base > 0) ? null : high.price / base - 1,
+  }
+}
 
 function tallyRows(rows: TallyRow[], nights: number): ForecastTally {
   const names = rows.filter(counted)

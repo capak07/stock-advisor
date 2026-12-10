@@ -42,8 +42,28 @@ interface Now {
 }
 
 /**
- * A row's result from the 8 PM price (lib/extended-forecast eightPm), its column's head naming it: the high and the 9:25
- * change against it, no spike word (owner 2026-12-10); or why it has none.
+ * The high from 8 PM. One that came overnight carries its time ("high +34.8% · 8:35 PM"), and that line breaks only
+ * between its two parts (styles/pages.css `.xf-start-sub`), so a narrow column never scrolls sideways.
+ */
+function High({ line }: { line: string }) {
+  const [high, at] = line.split(' · ')
+  if (at === undefined) {
+    return (
+      <div className="num" data-testid="xf-result-high">
+        {line}
+      </div>
+    )
+  }
+  return (
+    <div className="num xf-start-sub" data-testid="xf-result-high">
+      <span>{`${high} ·`}</span> <span>{at}</span>
+    </div>
+  )
+}
+
+/**
+ * A row's result from the 8 PM price (lib/extended-forecast eightPm), its column's head naming it: the high (overnight
+ * included) and the 9:25 change against it, no spike word (owner 2026-12-10); or why it has none.
  */
 function Result({ row }: { row: ForecastRow }) {
   const cell = resultCell(row)
@@ -51,11 +71,7 @@ function Result({ row }: { row: ForecastRow }) {
   if (cell.high === null && cell.end === null) return <span className="num sub">—</span>
   return (
     <>
-      {cell.high !== null && (
-        <div className="num" data-testid="xf-result-high">
-          {cell.high}
-        </div>
-      )}
+      {cell.high !== null && <High line={cell.high} />}
       {cell.end !== null && cell.endChange !== null && (
         <div className={`sub num ${toneOf(cell.endChange)}`.trimEnd()} title="The last pre-market price against the 8 PM price">
           {cell.end}

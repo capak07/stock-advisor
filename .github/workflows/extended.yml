@@ -58,4 +58,8 @@ jobs:
         if: ${{ !cancelled() }}  # the forecast does not depend on the after-hours forecast
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Alpaca's free market data, for the overnight high (Blue Ocean's 8 PM to 4 AM bars); without them it is
+          # skipped
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: uv run python -m advisor.extended.forecast

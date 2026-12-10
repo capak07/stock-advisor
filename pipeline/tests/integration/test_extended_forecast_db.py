@@ -1,4 +1,5 @@
-"""The Pre-market forecast job against a real database: build once, no rebuild, settle, and the skip before 0027.
+"""The Pre-market forecast job against a real database: build once, no rebuild, settle, the overnight highs, and the
+skips before 0027 and 0031.
 
 Made-up stocks on Monday 2026-12-07 (T) for Tuesday's (T+1) pre-market: AAA ($1, trading all evening after hours),
 BBB, CCC and DDD (a few after-hours trades or none), EEE (none), and FFF, whose $30 quote is near enough the band to
@@ -71,7 +72,7 @@ def daily(close: float, *, last: date = T) -> list[DailyRow]:
 
 
 class Calls:
-    """Fakes for the job's three fetches; each records what it was asked."""
+    """Fakes for the job's four fetches; each records what it was asked."""
 
     def __init__(self) -> None:
         self.build_answers = BUILD
@@ -81,6 +82,9 @@ class Calls:
         self.scans: list[list[str]] = []
         self.sparks: list[tuple[list[str], str]] = []
         self.daily: list[tuple[list[str], date, date]] = []
+        self.overnight_bars: dict[str, list[tuple[datetime, float]]] = {}
+        self.overnights: list[tuple[list[str], datetime, datetime]] = []
+        self.overnight_error: Exception | None = None
 
     def scanner(self, symbols):
         self.scans.append(list(symbols))
@@ -94,11 +98,19 @@ class Calls:
         self.daily.append((list(symbols), start, end))
         return {s: [r for r in self.rows[s] if start <= r.day <= end] for s in symbols if s in self.rows}
 
+    def overnight(self, symbols, start, end):
+        self.overnights.append((list(symbols), start, end))
+        if self.overnight_error is not None:
+            raise self.overnight_error
+        return {s: self.overnight_bars[s] for s in symbols if s in self.overnight_bars}
 
-def run(db, now: datetime, calls: Calls, ends: datetime | None = None) -> dict:
-    """The job at `now` with the fakes; the fetches end at `ends` (default `now`) and the clock stands still."""
+
+def run(db, now: datetime, calls: Calls, ends: datetime | None = None, *, keys: bool = True) -> dict:
+    """The job at `now` with the fakes; the fetches end at `ends` (default `now`) and the clock stands still.
+    Without `keys` there is no overnight fetch (no Alpaca keys)."""
     return forecast.run_job(db, now.astimezone(UTC), scanner=calls.scanner, spark=calls.spark, daily=calls.fetch,
-                            now=lambda: (ends or now).astimezone(UTC), clock=lambda: 50.0)
+                            now=lambda: (ends or now).astimezone(UTC), clock=lambda: 50.0,
+                            overnight_fetch=calls.overnight if keys else None)
 
 
 def universe(db, symbols) -> None:
@@ -162,8 +174,10 @@ def test_a_night_is_built_once_and_settled_after_the_next_pre_market(db):
     calls.settle_answers = SETTLE
     got = run(db, et(T1, 19, 35), calls)
     assert got == {"settled": 2, "no_trade": 1, "void": 1, "no_price": 0, "open": 1, "nights_settled": 0,
-                   "skipped": "nothing due", "seconds": 0.0}
+                   "skipped": "nothing due", "seconds": 0.0, "overnight_checked": 3, "overnight_high": 0}
     assert calls.sparks == [(["AAA", "BBB", "CCC", "DDD", "EEE"], "2d")]
+    # the overnight session from Monday 8 PM to Tuesday 4 AM, for the settled and no-trade rows only
+    assert calls.overnights == [(["AAA", "BBB", "CCC"], et(T, 20, 0), et(T1, 4, 0))]
     assert calls.daily[-1] == (["AAA", "BBB", "CCC", "DDD"], date(2026, 11, 28), T1)  # the split check
     stored = rows(db)
     aaa, bbb = stored["AAA"], stored["BBB"]
@@ -181,6 +195,63 @@ def test_a_night_is_built_once_and_settled_after_the_next_pre_market(db):
     assert {k: got[k] for k in NOTHING} == {**NOTHING, "no_price": 1, "nights_settled": 1}
     assert calls.sparks[-1] == (["EEE"], "7d")
     assert rows(db)["EEE"]["status"] == "no_price" and nights(db)[0]["settled_at"] is not None
+
+
+def test_the_overnight_high_waits_for_keys_and_a_failed_request_then_is_stored_once(db):
+    universe(db, BUILD)
+    calls = Calls()
+    run(db, et(T, 20, 10), calls)
+
+    # the settle without Alpaca's keys: settled, the overnight highs wait
+    calls.settle_answers = SETTLE
+    got = run(db, et(T1, 19, 35), calls, keys=False)
+    assert (got["settled"], got["no_trade"], got["overnight_skipped"]) == (2, 1, "no Alpaca keys")
+    assert calls.overnights == [] and all(r["overnight_checked_at"] is None for r in rows(db).values())
+
+    # a failed request: named, not a failure; the rows wait
+    calls.overnight_error = RuntimeError("down")
+    got = run(db, et(T1, 19, 40), calls)
+    assert {k: v for k, v in got.items() if k.startswith("overnight")} == {
+        "overnight_checked": 0, "overnight_high": 0, "overnight_error": "RuntimeError: down"}
+    assert all(r["overnight_checked_at"] is None for r in rows(db).values())
+
+    # the next run: AAA's highest close in the window (the 8:35 PM bar's start; 7:55 PM and 4:00 AM are outside it),
+    # BBB with no overnight trade, CCC (no pre-market trade) traded overnight
+    calls.overnight_error = None
+    calls.overnight_bars = {
+        "AAA": [(et(T, 19, 55), 2.0), (et(T, 20, 30), 1.10), (et(T, 20, 35), 1.12), (et(T1, 3, 55), 1.12),
+                (et(T1, 4, 0), 1.5)],
+        "CCC": [(et(T, 21, 0), 0.5)],
+    }
+    got = run(db, et(T1, 19, 45), calls)
+    assert (got["overnight_checked"], got["overnight_high"]) == (3, 2) and "overnight_error" not in got
+    assert calls.overnights[-1] == (["AAA", "BBB", "CCC"], et(T, 20, 0), et(T1, 4, 0))
+    stored = rows(db)
+    aaa, bbb, ccc = stored["AAA"], stored["BBB"], stored["CCC"]
+    assert (aaa["overnight_high"], aaa["overnight_high_at"]) == (Decimal("1.12"), et(T, 20, 40))
+    assert (bbb["overnight_high"], bbb["overnight_high_at"]) == (None, None)
+    assert (ccc["overnight_high"], ccc["overnight_high_at"]) == (Decimal("0.5"), et(T, 21, 5))
+    assert all(stored[s]["overnight_checked_at"] is not None for s in ("AAA", "BBB", "CCC"))
+    # the void and the open rows are never asked
+    assert stored["DDD"]["overnight_checked_at"] is None and stored["EEE"]["overnight_checked_at"] is None
+
+    # checked once: the next run asks nothing
+    asked = len(calls.overnights)
+    got = run(db, et(T1, 19, 50), calls)
+    assert "overnight_checked" not in got and len(calls.overnights) == asked
+
+
+def test_without_migration_0031_the_settle_is_stored_and_the_overnight_high_is_skipped(db):
+    universe(db, BUILD)
+    calls = Calls()
+    run(db, et(T, 20, 10), calls)
+    db.execute("alter table extended_forecast drop column overnight_high, drop column overnight_high_at,"
+               " drop column overnight_checked_at")
+    calls.settle_answers = SETTLE
+    got = run(db, et(T1, 19, 35), calls)
+    assert (got["settled"], got["no_trade"], got["overnight_skipped"]) == (2, 1, "columns missing: apply migration 0031")
+    assert "overnight_failed" not in got and calls.overnights == []
+    assert rows(db)["AAA"]["status"] == "settled"
 
 
 def test_a_night_with_under_80_percent_answered_is_stored_as_partial(db):

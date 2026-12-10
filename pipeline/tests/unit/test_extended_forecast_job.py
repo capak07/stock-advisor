@@ -418,11 +418,12 @@ def test_an_unreadable_answer_still_counts_toward_the_5_session_give_up(monkeypa
 
 
 class Builds:
-    """forecast.build recorded instead of run, with a night never stored and one stock listed."""
+    """forecast.build recorded instead of run, with a night never stored, one stock listed and no overnight high due."""
 
     def __init__(self, monkeypatch) -> None:
         self.nights: list[date] = []
         monkeypatch.setattr(forecast.store, "night_stored", lambda conn, day: False)
+        monkeypatch.setattr(forecast.store, "overnight_due", lambda conn: [])
         monkeypatch.setattr(forecast.repo, "daytrade_listings", lambda conn: listings("AAA"))
         monkeypatch.setattr(forecast, "build", self.build)
 
@@ -445,6 +446,26 @@ def test_a_settle_failure_is_named_and_that_nights_forecast_is_still_built(monke
     assert run_at(et(T, 20, 10)) == {"settle_failed": "RuntimeError: boom", "built": "2026-12-07", "listed": 1,
                                      "seconds": 0.0}
     assert builds.nights == [T]
+
+
+def test_an_overnight_failure_is_named_after_the_build_and_a_missing_column_is_a_skip(monkeypatch):
+    builds = Builds(monkeypatch)
+    monkeypatch.setattr(forecast, "settle", lambda conn, now_utc, spark, daily: {"settled": 0})
+
+    def broken(conn, fetch):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(forecast.overnight, "fill", broken)
+    assert run_at(et(T, 20, 10)) == {"settled": 0, "built": "2026-12-07", "listed": 1, "seconds": 0.0,
+                                     "overnight_failed": "RuntimeError: boom"}
+
+    def missing(conn, fetch):
+        raise psycopg.errors.UndefinedColumn('column "overnight_checked_at" does not exist')
+
+    monkeypatch.setattr(forecast.overnight, "fill", missing)
+    got = run_at(et(T, 20, 10))
+    assert got["overnight_skipped"] == "columns missing: apply migration 0031" and "overnight_failed" not in got
+    assert builds.nights == [T, T]
 
 
 def test_missing_tables_still_reach_main_from_the_settle(monkeypatch):
@@ -549,18 +570,25 @@ def test_yahoo_daily_keeps_the_end_days_row_without_a_close():
     ({"failed": "the build ran past 4:00 AM on the result session"}, 1),
     ({"settle_error": "HTTPError: 429", "built": "2026-12-07", "listed": 34}, 0),  # Yahoo: the rows wait, as the lists
     ({"settle_failed": "RuntimeError: boom", "built": "2026-12-07", "listed": 34}, 1),  # built, but the settle failed
+    ({"settled": 3, "overnight_checked": 3, "overnight_high": 2}, 0),
+    ({"settled": 3, "overnight_skipped": "no Alpaca keys"}, 0),
+    ({"settled": 0, "overnight_checked": 0, "overnight_high": 0, "overnight_error": "HTTPStatusError: HTTP 403"}, 0),
+    ({"settled": 3, "overnight_failed": "RuntimeError: boom"}, 1),
 ])
 def test_main_prints_one_json_line_and_fails_only_on_a_failed_summary(monkeypatch, capsys, summary, code):
+    asked: list = []
     monkeypatch.setattr(forecast, "connect", lambda url: contextlib.nullcontext(object()))
-    monkeypatch.setattr(forecast, "run_job", lambda conn, now_utc: summary)
+    monkeypatch.setattr(forecast, "run_job", lambda conn, now_utc, overnight_fetch: asked.append(overnight_fetch) or summary)
+    monkeypatch.setattr(forecast.overnight, "from_env", lambda: "the fetch")
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     assert forecast.main() == code
+    assert asked == ["the fetch"]  # Alpaca's keys are read from the environment
     out = capsys.readouterr().out
     assert len(out.splitlines()) == 1 and json.loads(out) == summary
 
 
 def test_main_skips_with_exit_0_until_migration_0027(monkeypatch, capsys):
-    def missing(conn, now_utc):
+    def missing(conn, now_utc, overnight_fetch):
         raise psycopg.errors.UndefinedTable('relation "extended_forecast_days" does not exist')
 
     monkeypatch.setattr(forecast, "connect", lambda url: contextlib.nullcontext(object()))
@@ -571,7 +599,7 @@ def test_main_skips_with_exit_0_until_migration_0027(monkeypatch, capsys):
 
 
 def test_main_lets_any_other_error_fail_the_job(monkeypatch):
-    def broken(conn, now_utc):
+    def broken(conn, now_utc, overnight_fetch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(forecast, "connect", lambda url: contextlib.nullcontext(object()))

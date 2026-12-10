@@ -15,10 +15,12 @@ import {
   forecastNow,
   forecastTitle,
   fromEightPm,
+  highFromEightPm,
   inRecord,
   isMissingForecast,
   nightTally,
   rebase,
+  overnightClock,
   resultCell,
   resultOf,
   scoredLabel,
@@ -67,6 +69,8 @@ const row = (over: Partial<ForecastRow> = {}): ForecastRow => ({
   rAt: null,
   endChange: null,
   highChange: null,
+  overnightHigh: null,
+  overnightHighAt: null,
   spiked: null,
   status: 'open',
   ...over,
@@ -144,7 +148,7 @@ describe('the title and label', () => {
     expect(waitLine('2026-12-08')).toBe('Price now starts at 4:00 AM New York time on Tuesday.')
     expect(RECORD_LINE).toContain('Spiked counts spikes from the first pre-market trade, as the chance does.')
     expect(RECORD_LINE).toContain(
-      'Median at 9:25: the last pre-market price against the 8 PM price, over the names that traded before the open. Median high: the highest pre-market close against the 8 PM price, over the same names.',
+      'Median at 9:25: the last pre-market price against the 8 PM price, over the names that traded before the open. Median high: the highest five-minute close from 8 PM on, overnight included, against the 8 PM price, over the same names.',
     )
   })
 
@@ -154,10 +158,10 @@ describe('the title and label', () => {
     expect(NOTES).toContain(
       'In the test, the chance shown for the top 3 ran about 5 points high (about 29 in 100 shown, 24 spiked) and for picks 4 to 10 about 5 points low (about 22 shown, 27 spiked); the highest chance it shows is 40%.',
     )
-    // the high: the settle's highest close counts R's own bar (pipeline forecast_rule.morning_result), so "from" it on;
-    // the rows show it, and the 9:25 price, from the 8 PM price (owner 2026-12-10)
+    // the rows show the high and the 9:25 price from the 8 PM price (owner 2026-12-10); the high counts the overnight
+    // session, Blue Ocean's bars read through Alpaca (pipeline extended/overnight.py)
     expect(NOTES).toContain(
-      'The rows show the high and the 9:25 price from the 8 PM price: the last after-hours trade by 8 PM, or the close when there was none. The high is the highest five-minute close in the pre-market from the first trade on. Yahoo has no trades between 8 PM and 4 AM.',
+      'The rows show the high and the 9:25 price from the 8 PM price: the last after-hours trade by 8 PM, or the close when there was none. The high is the highest five-minute close from 8 PM through the 9:25 bar: overnight, 8 PM to 4 AM, on Blue Ocean (the overnight market, read through Alpaca), then in the pre-market. A time beside the high means it came overnight; other overnight markets can trade a little differently.',
     )
     expect(NOTES).toContain(
       'The chance is for a spike counted from the first pre-market trade, because about 30 in 100 spikes counted from 8 PM had already happened by then.',
@@ -247,6 +251,39 @@ describe('the cells', () => {
     for (const status of ['no_trade', 'void', 'no_price', 'open'] as const) {
       expect(resultCell(gapped({ status, spiked: status === 'no_trade' ? false : null }))).toBeNull()
     }
+  })
+
+  it('counts the overnight high in the high from 8 PM, with the time of its bar when it came overnight', () => {
+    // TOPP's night: Blue Ocean's highest five-minute close US$0.9541 in the bar ending 8:35 PM, above the pre-market's
+    // US$0.869 (R, never passed): 0.9541 / 0.7923
+    const overnight = { overnightHigh: 0.9541, overnightHighAt: '2026-12-10T01:35:00Z' }
+    expect(highFromEightPm(gapped(overnight))).toEqual({ price: 0.9541, overnightAt: '2026-12-10T01:35:00Z' })
+    expect(resultCell(gapped(overnight))).toEqual({
+      high: 'high +20.4% · 8:35 PM',
+      end: '9:25 −12.3%',
+      endChange: expect.closeTo(-0.12331187681433842, 12),
+    })
+    // after midnight: the time alone
+    expect(resultCell(gapped({ ...overnight, overnightHighAt: '2026-12-10T08:35:00Z' }))?.high).toBe('high +20.4% · 3:35 AM')
+    // a tie or a lower overnight high: the pre-market's high, no time
+    for (const overnightHigh of [0.869, 0.85]) {
+      expect(highFromEightPm(gapped({ ...overnight, overnightHigh }))).toEqual({ price: 0.869, overnightAt: null })
+      expect(resultCell(gapped({ ...overnight, overnightHigh }))?.high).toBe('high +9.7%')
+    }
+    // no overnight trade, or not checked yet: the pre-market's
+    expect(highFromEightPm(gapped())).toEqual({ price: 0.869, overnightAt: null })
+    // no pre-market high stored: the overnight one alone
+    expect(resultCell(gapped({ ...overnight, highChange: null }))?.high).toBe('high +20.4% · 8:35 PM')
+    expect(highFromEightPm(gapped({ highChange: null }))).toBeNull()
+  })
+
+  it("names the weekday of an overnight high that is neither on the night nor the day after (a Friday's Sunday night)", () => {
+    // Fri 2026-12-04 for Monday: Sunday 9:05 PM and Monday 1:05 AM New York time
+    expect(overnightClock('2026-12-07T02:05:00Z', '2026-12-04')).toBe('Sun 9:05 PM')
+    expect(overnightClock('2026-12-07T06:05:00Z', '2026-12-04')).toBe('Mon 1:05 AM')
+    // a weekday night: 8:35 PM on the night, 3:35 AM the day after
+    expect(overnightClock('2026-12-10T01:35:00Z', '2026-12-09')).toBe('8:35 PM')
+    expect(overnightClock('2026-12-10T08:35:00Z', '2026-12-09')).toBe('3:35 AM')
   })
 
   it('says how many were dropped before scoring and how many Yahoo answered', () => {
@@ -418,5 +455,20 @@ describe("the record's medians", () => {
     expect(t).toMatchObject({ nights: 1, names: 2, spiked: 0, traded: 2 })
     expect(t.median).toBeCloseTo((-0.12331187681433842 + 0.1) / 2, 12)
     expect(t.medianHigh).toBeCloseTo((0.09680676511422437 + 0.2) / 2, 12)
+  })
+
+  it('counts an overnight high above the pre-market one in the median high, as the row shows it, on settled names only', () => {
+    const overnight = { overnightHigh: 0.9541, overnightHighAt: '2026-12-10T01:35:00Z' }
+    expect(fromEightPm(gapped(overnight)).highChange).toBeCloseTo(0.20421557490849418, 12)
+    const settled = night({ day: '2026-12-09', resultDay: '2026-12-10', settledAt: '2026-12-10T15:05:00Z' })
+    const rows = [
+      gapped(overnight),
+      gapped({ symbol: 'ZT2', chanceRank: 2, rPrice: 1, endChange: 0.1, highChange: 0.2, ahPrice: 1 }),
+      // no pre-market trade: an overnight high alone is not a median value
+      gapped({ symbol: 'ZT3', chanceRank: 3, status: 'no_trade', rPrice: null, rAt: null, endChange: null, highChange: null, ...overnight }),
+    ].map(fromEightPm)
+    const t = tallyOf(rows, [settled], 'model')
+    expect(t).toMatchObject({ nights: 1, names: 3, spiked: 0, traded: 2 })
+    expect(t.medianHigh).toBeCloseTo((0.20421557490849418 + 0.2) / 2, 12)
   })
 })

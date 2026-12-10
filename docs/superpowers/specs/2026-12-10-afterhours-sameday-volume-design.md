@@ -160,4 +160,17 @@ CARD NUMBERS (m410-2026-12-10)
   for comparison, confirm2 (hourly close x volume): 121,819 stock-days, 702 spikes, 86 / 58, 144 of 580
 ```
 
-_Task 3 adds the likely-high blocks._
+### Likely high
+
+```
+CARD NUMBERS (likely high, study on m410-2026-12-10's rows)
+  P1 mean pinball M1 vs B1 / B2: fold A 0.03238 vs 0.03485 / 0.03434; fold B 0.03120 vs 0.03330 / 0.03364; P2 pooled d +0.00202, night bootstrap 5th percentile +0.00093; P3 reached share 51.0% (A) and 53.0% (B); VERDICT: PASS
+  estimate as the card prints it (pooled test names with a trade): p10 +3.0%, p50 +6.4%, p90 +10.8% above P0
+  reached their estimate: spiked 95.8% (144 names); not spiked 35.8% (391 names)
+```
+
+```
+  training set: 1,597 names on 58 nights (each night's top 30 by the shipped chance, with a trade from 4:10 PM); no trade from 4:10 left out: 143
+  training-set names in on the day's volume alone: 444
+  lowest ah_move_410 on the training set: -0.7571 (-53.1% from the close)
+```

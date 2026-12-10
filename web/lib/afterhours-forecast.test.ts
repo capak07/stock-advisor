@@ -104,7 +104,7 @@ describe('the copy', () => {
     ])
     expect(AH_NOTES).toHaveLength(11)
     expect(AH_LIKELY_HIGH_NOTE).toBe(
-      "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +2.3% and +8.9%, the middle one +4.9%. Stocks that spiked reached theirs 98 in 100 times, the rest 39 in 100. Tested on the same 58 days the model was chosen on. An estimate, not a promise of any price.",
+      "Likely high is the model's middle estimate of the high, shown from the 4:10 PM price: in testing, about half went higher and half did not. The estimates are narrow: 8 in 10 were between +2.3% and +8.9%, the middle one +4.9%. Stocks that spiked reached theirs 98 in 100 times, the rest 39 in 100. Tested on the same 58 days the model was chosen on. A dash means no estimate, as for a stock whose numbers were well outside those of the tested days. An estimate, not a promise of any price.",
     )
     expect(AH_LIKELY_HIGH_NOTE).not.toMatch(/\b(buy|sell|should|will|target)\b/i)
     for (const line of [...AH_NOTES, AH_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)

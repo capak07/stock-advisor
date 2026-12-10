@@ -59,6 +59,10 @@ chosen on.
   estimate for a sample of training-set rows, including some with missing inputs).
 - Live: `likely_high = exp(intercept + coef · z) − 1`, z the standardised inputs. Not clipped (a negative estimate is
   shown as it is).
+- Added 2026-12-09, after the first live night (owner's choice): no estimate (a dash) for a stock well outside the
+  tested range, when any input, the logit included, lies more than 10% of its range's width beyond the lowest or
+  highest value on the 1,605 training stock-days. That night a stock down about 80% by 4:10 PM (the tested days went
+  no lower than -53%) got +140%. The note says what the dash means.
 - A unit test pins the frozen numbers' shape; a parity test checks the pipeline reproduces the script's estimates
   for the fixture rows to 1e-9.
 

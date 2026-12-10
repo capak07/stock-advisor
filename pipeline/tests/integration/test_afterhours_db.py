@@ -7,12 +7,13 @@ Made-up stocks on Monday 2026-12-07 (T) and the nights around it.
 
 import contextlib
 import json
+import math
 from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import pytest
 
-from advisor.extended import afterhours, afterhours_model
+from advisor.extended import afterhours, afterhours_high, afterhours_model
 from advisor.extended import afterhours_store as store
 from advisor.extended.afterhours_model import VERSION
 from advisor.extended.forecast_rule import DailyRow
@@ -278,7 +279,9 @@ NOTHING = {"settled": 0, "no_trade": 0, "void": 0, "no_price": 0, "open": 0, "ni
 IDLE = {**NOTHING, "skipped": "nothing due", "seconds": 0.0}
 
 
-def test_the_night_is_built_once_at_4_11_and_never_rebuilt(db):
+def test_the_night_is_built_once_at_4_11_and_never_rebuilt(db, monkeypatch):
+    # the synthetic stocks lie outside the likely high's tested range: widen it so a number is stored and read back
+    monkeypatch.setattr(afterhours_high, "MARGIN", math.inf)
     universe(db)
     store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)  # Friday's night is stored
     calls = Calls()

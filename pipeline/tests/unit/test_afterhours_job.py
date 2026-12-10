@@ -310,6 +310,7 @@ HIGH_STOCKS = {"AAA": scored(0.3, 0.1), "BBB": scored(0.2, 0.5), "CCC": scored(0
 
 def high_rows(monkeypatch) -> dict[str, dict]:
     monkeypatch.setattr(afterhours_model, "raw_chance", lambda features: features["rel_dv"])
+    monkeypatch.setattr(afterhours_model, "linear", lambda features: 0.0)  # inside the likely high's tested range
     quotes = {s: quote_of(v) for s, v in HIGH_STOCKS.items()}
     return {r["symbol"]: r for r in night_rows(NIGHT, quotes, HIGH_STOCKS, {})}
 

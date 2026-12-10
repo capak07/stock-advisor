@@ -38,9 +38,15 @@ def test_the_fixture_is_the_shipped_models_and_has_missing_inputs():
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c['label']}-{c['t']}-{c['symbol']}")
-def test_the_module_reproduces_the_training_scripts_estimates_to_1e_9(case):
+def test_the_module_reproduces_the_training_scripts_estimates_to_1e_9(case, monkeypatch):
     assert afterhours_model.linear(case["features"]) == pytest.approx(case["m410_logit"], rel=0, abs=1e-9)
+    monkeypatch.setattr(h, "MARGIN", math.inf)  # the arithmetic alone: the tested-range rule has its own tests below
     assert h.likely_high(case["features"]) == pytest.approx(case["likely_high"], rel=0, abs=1e-9)
+
+
+def test_every_training_set_case_is_inside_the_tested_range():
+    # the blanked cases are made up (two inputs removed), so their logit may fall outside
+    assert all(h.likely_high(c["features"]) is not None for c in CASES if c["label"] != "blanked")
 
 
 @pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan])
@@ -57,3 +63,42 @@ def test_a_negative_estimate_is_not_clipped(monkeypatch):
 def test_an_estimate_that_overflows_is_none(monkeypatch):
     monkeypatch.setattr(h, "INTERCEPT", 1000.0)
     assert h.likely_high(FULL) is None
+
+
+# ---- the tested range: no estimate for a stock whose numbers are well outside those of the training set
+
+def test_the_tested_range_has_the_models_shape():
+    assert len(h.LOWS) == len(h.HIGHS) == len(h.INPUTS) and h.MARGIN == 0.10
+    assert all(isinstance(x, float) and math.isfinite(x) for x in (*h.LOWS, *h.HIGHS))
+    assert all(lo < hi for lo, hi in zip(h.LOWS, h.HIGHS, strict=True))
+    assert all(lo <= m <= hi for lo, m, hi in zip(h.LOWS[:16], h.MEDIANS, h.HIGHS[:16], strict=True))  # filled: inside
+
+
+def _past(k: int, share: float, side: str) -> float:
+    """INPUTS[k]'s value `share` of its tested width beyond the low or the high end."""
+    lo, hi = h.LOWS[k], h.HIGHS[k]
+    return lo - share * (hi - lo) if side == "low" else hi + share * (hi - lo)
+
+
+@pytest.mark.parametrize("name", ["ah_move_410", "vol_20", "log_dv", "chg_5d"])
+@pytest.mark.parametrize("side", ["low", "high"])
+def test_an_input_well_past_its_tested_range_gives_no_estimate(monkeypatch, name, side):
+    logit = afterhours_model.linear(FULL)  # held at FULL's, so only the one input moves
+    monkeypatch.setattr(afterhours_model, "linear", lambda features: logit)
+    k = h.INPUTS.index(name)
+    assert h.likely_high({**FULL, name: _past(k, 0.11, side)}) is None
+    assert h.likely_high({**FULL, name: _past(k, 0.09, side)}) is not None  # a little past is still shown
+
+
+@pytest.mark.parametrize("side", ["low", "high"])
+def test_a_logit_well_past_its_tested_range_gives_no_estimate(monkeypatch, side):
+    k = h.INPUTS.index("m410_logit")
+    monkeypatch.setattr(afterhours_model, "linear", lambda features: _past(k, 0.11, side))
+    assert h.likely_high(FULL) is None
+    monkeypatch.setattr(afterhours_model, "linear", lambda features: _past(k, 0.09, side))
+    assert h.likely_high(FULL) is not None
+
+
+def test_a_crash_after_the_close_far_beyond_the_tested_days_gives_no_estimate():
+    # like a stock down about 80% from its close by 4:10 PM: the tested days went no lower than about -53%
+    assert h.likely_high({**FULL, "ah_move_410": math.log(0.2)}) is None

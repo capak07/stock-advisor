@@ -31,6 +31,21 @@ Same 58 days as the model (2026-09-15 to 12-07, the early close 11-27 left out),
   a spike +19.1% and +8.7%.
 - The look-ahead was real: 991 of the first study's added stock-days had under US$250K in the regular session and
   held 109 spikes; they are out of the confirmed rule.
+- **Correction (2026-12-10, after the final review).** confirm2's dollar volume was not on one split basis: Yahoo's
+  hourly closes come back split-adjusted and its hourly volumes as traded, so on a stock-day followed by a reverse
+  split inside the cached window, the sum of close x volume was the true dollar volume divided by the split ratio
+  (5x to 30x too big). 1,666 of its stock-days were in only through a later split's factor, which no live build can
+  see. confirm2 now multiplies the sum by the ratios of the splits dated after T (as the price band already did),
+  and prints an integrity check: on the 6,057 covered stock-days with a later split, hourly volume x that factor
+  over T's daily bar volume falls outside 0.5-2 for 346 (345 under 0.5: the daily bar also holds the extended
+  hours), against 5,809 without the factor. Re-run on the corrected basis it is still **CONFIRMED** (every check in
+  both folds). Old -> corrected: stock-days 121,819 -> 120,153 (1,666 left the universe, 24 of them spikes; none
+  joined); spikes 702 -> 678; top-10 spikes a fold 86 and 58 -> 85 and 58, against the shipped model's 64 and 40,
+  the plain 4:10 movers' 17 and 21 -> 17 and 22 and the plain 3:30 movers' 74 and 44 (unchanged); Brier skill
+  +0.0953 and +0.0617 -> +0.0978 and +0.0648; pooled 144 -> 143 of 580 (24.7%); ranks 1-3 60 -> 57 of 174, ranks 4-10
+  84 -> 86 of 406; medians over all top-10 names highest +6.7% -> +6.6% (7:55 PM +0.0% both), on a spike +19.1% (both)
+  and +8.7% -> +8.6%; the first study's added stock-days out of the rule 991 (109 spikes) -> 1,044 (125 spikes). The
+  numbers in the bullet above are the first run's, kept as the record the owner approved on.
 - Caveats carried onto the page: the same 58 days again, not a new sample; 60 days of Yahoo data and today's stock
   list. The check on new days is the 20-night check (below).
 
@@ -53,7 +68,10 @@ Same 58 days as the model (2026-09-15 to 12-07, the early close 11-27 left out),
 - A stock passes the dollar-volume part of the band when T-1's daily dollar volume (close x volume) is a finite
   number and either it is >= US$250,000 or T's dollar volume is >= US$250,000. T's dollar volume = T's volume x T's
   close. Everything else in `score` and its order of reasons is unchanged; a stock out on both counts is still
-  "band".
+  "band". **Corrected 2026-12-10:** T's volume is as traded, so T's dollar volume is T's volume x T's close x the
+  ratios of the splits dated after T (as the price band un-adjusts P0; a live build holds no later split, so the
+  factor is 1 live and matters for replayed days, the fixtures and the study). A T-1 dollar volume below 0 is no
+  volume: the stock is "band".
 - **[my call]** A stock with no usable T-1 daily bar stays out even with a busy day, exactly as the confirmed study
   (its inputs need T-1).
 - **[my call]** The sixteen inputs do not change: `log_dv` and `rel_dv` still read T-1's dollar volume, as in the
@@ -71,9 +89,19 @@ Same 58 days as the model (2026-09-15 to 12-07, the early close 11-27 left out),
   the stock-day qualifies only on T-1.
 - This is not confirm2's exact quantity (it summed close x volume hour by hour), so the retrain gate below is run
   on this one before anything is written.
+- **Correction (2026-12-10):** the first retrain multiplied the as-traded hourly volume by the split-adjusted daily
+  close, the same mixed basis as confirm2 (see the research's correction): 1,667 stock-days (24 spikes) were in its
+  universe only through a later reverse split's factor. The training quantity is now T's hourly regular-session
+  volumes x T's daily close x the ratios of the splits dated after T, as traded, the same as the live
+  `regularMarketVolume` x `regularMarketPrice`. The gate, the model, its calibration, the likely high, both fixtures
+  and the notes were re-run and regenerated from it; the numbers under "The retrain's numbers" are the corrected
+  runs'. The parity fixture keeps two such stock-days as "band: in only through a later split's factor", and a test
+  checks every kept case in on the day's volume alone against T's own daily row (at most 2x its close x volume).
 - **Missing live field:** a stock whose answer has no usable `regularMarketVolume` qualifies only on T-1. The build's
   summary counts them (`no_day_volume`, among the stocks asked for daily bars) and the stocks scored on the day's
-  volume alone (`sameday`).
+  volume alone (`sameday`). **Added 2026-12-10:** a volume of 0 counts there too (every stock asked traded by
+  3:25 PM, so 0 is Yahoo not answering; it still qualifies on T-1 only), and when `no_day_volume` is more than 5% of
+  the stocks asked the run logs one warning line.
 
 ### The retrain (local scripts in `.cache/diag`, copies of the existing ones; the existing ones are never edited)
 
@@ -115,7 +143,10 @@ Same 58 days as the model (2026-09-15 to 12-07, the early close 11-27 left out),
   column later.
 - **Notes:** the test numbers become the retrained model's (the retrain's block), the likely-high note's numbers
   the re-run study's, and one note is added: what qualifies a stock, that the second way was added on the same 58
-  days, and that the 20-night check started again. Twelve notes.
+  days, and that the 20-night check started again. Twelve notes. **2026-12-10:** eleven: the note "the move in the
+  first ten minutes after the close adds little" was re-checked on the retrained model and no longer holds by the
+  reading set before the run (the 15 inputs without the 4:10 move at least 90% of the model's pooled top-10 spikes;
+  the first study had 96 of 104), so it is dropped (block below).
 - Nothing else on the card changes.
 
 ## Go-live
@@ -145,32 +176,43 @@ line. Everything else above is decided.
 
 ## The retrain's numbers (filled in by the build; the card quotes these and nothing else)
 
+Corrected runs (2026-12-10, the day's dollar volume as traded; see the corrections above). The first retrain's blocks
+are replaced; its headline numbers were 121,717 stock-days and 701 spikes, 86 / 58 against the 3:30 movers' 74 / 44,
+144 of 580, and the likely high's p10 / p50 / p90 +3.0% / +6.4% / +10.8%, reached 95.8% and 35.8%.
+
 ### M410 (m410-2026-12-10)
 
 ```
 CARD NUMBERS (m410-2026-12-10)
   days 58 (2026-09-15..2026-12-07)
-  stock-days 121,717, spikes 701 (base rate 0.576%); in on the day's volume alone: 9,202 stock-days, 213 spikes
-  fold A (test newer): model 86 vs plain 4:10 16 and plain 3:30 74
-  fold B (test older): model 58 vs plain 4:10 21 and plain 3:30 44
-  pooled top 10: 144 of 580 (24.8%); pooled 3:30 movers: 118 of 580 (20.3%)
-  ranks 1-3: 60 of 174 (34.5%); ranks 4-10: 84 of 406 (20.7%); ranks 11-30: 117 of 1,160
-  median highest close after 4:10 over P0: hits +19.1%; all top-10 names +6.7%
-  calibration top step: 60.0% on 25 out-of-fold stock-days (15 spikes)
-  for comparison, confirm2 (hourly close x volume): 121,819 stock-days, 702 spikes, 86 / 58, 144 of 580
+  stock-days 120,050, spikes 677 (base rate 0.564%); in on the day's volume alone: 7,535 stock-days, 189 spikes
+  fold A (test newer): model 84 vs plain 4:10 16 and plain 3:30 74
+  fold B (test older): model 59 vs plain 4:10 22 and plain 3:30 44
+  pooled top 10: 143 of 580 (24.7%); pooled 3:30 movers: 118 of 580 (20.3%)
+  ranks 1-3: 59 of 174 (33.9%); ranks 4-10: 84 of 406 (20.7%); ranks 11-30: 122 of 1,160
+  median highest close after 4:10 over P0: hits +19.2%; all top-10 names +6.7%
+  calibration top step: 62.5% on 24 out-of-fold stock-days (15 spikes)
+  for comparison, confirm2 (hourly close x volume x after): 120,153 stock-days, 678 spikes, 85 / 58, 143 of 580
+```
+
+### The first ten minutes after the close (re-checked on the retrained model)
+
+```
+  top-10 spikes, model (16 inputs) vs the 15 inputs without the 4:10 move: fold A 84 vs 74; fold B 59 vs 47; pooled 143 vs 121 of 580 (84.6%; the first study: 104 vs 96, 92.3%)
+  the note "the move in the first ten minutes after the close adds little" holds (the 15 inputs reach at least 90% of the model's pooled spikes): False
 ```
 
 ### Likely high
 
 ```
 CARD NUMBERS (likely high, study on m410-2026-12-10's rows)
-  P1 mean pinball M1 vs B1 / B2: fold A 0.03238 vs 0.03485 / 0.03434; fold B 0.03120 vs 0.03330 / 0.03364; P2 pooled d +0.00202, night bootstrap 5th percentile +0.00093; P3 reached share 51.0% (A) and 53.0% (B); VERDICT: PASS
-  estimate as the card prints it (pooled test names with a trade): p10 +3.0%, p50 +6.4%, p90 +10.8% above P0
-  reached their estimate: spiked 95.8% (144 names); not spiked 35.8% (391 names)
+  P1 mean pinball M1 vs B1 / B2: fold A 0.03235 vs 0.03440 / 0.03375; fold B 0.03181 vs 0.03401 / 0.03444; P2 pooled d +0.00177, night bootstrap 5th percentile +0.00062; P3 reached share 50.0% (A) and 51.6% (B); VERDICT: PASS
+  estimate as the card prints it (pooled test names with a trade): p10 +3.3%, p50 +6.5%, p90 +11.0% above P0
+  reached their estimate: spiked 95.8% (143 names); not spiked 34.3% (391 names)
 ```
 
 ```
-  training set: 1,597 names on 58 nights (each night's top 30 by the shipped chance, with a trade from 4:10 PM); no trade from 4:10 left out: 143
-  training-set names in on the day's volume alone: 444
+  training set: 1,602 names on 58 nights (each night's top 30 by the shipped chance, with a trade from 4:10 PM); no trade from 4:10 left out: 138
+  training-set names in on the day's volume alone: 428
   lowest ah_move_410 on the training set: -0.7571 (-53.1% from the close)
 ```

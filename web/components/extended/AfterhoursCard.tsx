@@ -1,7 +1,18 @@
 import { ChevronRight } from 'lucide-react'
 import { K, toneOf } from '@/components/ListCells'
 import type { RefreshNow } from '@/components/useLiveNow'
-import { AH_EMPTY_LINE, AH_NOTES, AH_RECORD_LINE, checkLine, checkOf, likelyHighTally, type AhData } from '@/lib/afterhours-forecast'
+import {
+  AH_EMPTY_LINE,
+  AH_NOTES,
+  AH_RECORD_LINE,
+  checkLine,
+  checkOf,
+  countedFromLine,
+  likelyHighTally,
+  liveNights,
+  recordLabel,
+  type AhData,
+} from '@/lib/afterhours-forecast'
 import { shareOf, tallyOf, type ForecastTally, type RecordGroup } from '@/lib/extended-forecast'
 import { fmtPct } from '@/lib/format'
 import { AfterhoursFold, AfterhoursNewest } from './AfterhoursList'
@@ -89,19 +100,25 @@ function RecordRow({
 }
 
 /**
- * The record since the first forecast, as the Pre-market forecast's (components/extended/ForecastCard; lib/extended-
- * forecast tallyOf): the model's top 10 against the 10 biggest movers at 3:30 PM of the same nights, over settled nights
- * only (a night once none of its top 10 and movers is open: lib/extended-forecast inRecord): the nights and names, how
- * many spiked and their share, the median 7:55 PM change and median high from the 4:10 PM price over the names that
- * traded from 4:10 PM on, and how many reached their likely high (lib/afterhours-forecast likelyHighTally; the line
- * under it says what is counted). Under it, the check on the first 20 nights (lib/afterhours-forecast checkOf).
+ * The record of the live model's nights (lib/afterhours-forecast liveNights: those built by the newest night's model), as
+ * the Pre-market forecast's (components/extended/ForecastCard; lib/extended-forecast tallyOf): the model's top 10 against
+ * the 10 biggest movers at 3:30 PM of the same nights, over settled nights only (a night once none of its top 10 and
+ * movers is open: lib/extended-forecast inRecord): the nights and names, how many spiked and their share, the median
+ * 7:55 PM change and median high from the 4:10 PM price over the names that traded from 4:10 PM on, and how many reached
+ * their likely high (lib/afterhours-forecast likelyHighTally; the line under it says what is counted). Under it, the
+ * check on the first 20 of those nights (lib/afterhours-forecast checkOf) and, when earlier nights are left out, from
+ * when it counts (countedFromLine). Its label is "since the first forecast" while every night is the live model's.
  */
 function Record({ data }: { data: AhData }) {
+  const nights = liveNights(data.allNights)
+  const days = new Set(nights.map((n) => n.day))
+  const history = data.history.filter((r) => days.has(r.day))
+  const counted = countedFromLine(data.allNights)
   return (
     <div className="xf-part" data-testid="ah-record">
       <div className="section-head ch-head">
         <h3 id="ah-record-h">Record</h3>
-        <span className="label">since the first forecast</span>
+        <span className="label">{recordLabel(data.allNights)}</span>
       </div>
       <table role="table" className="ch-rec xf-rec" aria-labelledby="ah-kicker ah-record-h">
         <colgroup>
@@ -129,8 +146,8 @@ function Record({ data }: { data: AhData }) {
               key={group}
               label={label}
               testId={testId}
-              t={tallyOf(data.history, data.allNights, group)}
-              high={likelyHighTally(data.history, data.allNights, group)}
+              t={tallyOf(history, nights, group)}
+              high={likelyHighTally(history, nights, group)}
             />
           ))}
         </tbody>
@@ -140,8 +157,13 @@ function Record({ data }: { data: AhData }) {
           {AH_RECORD_LINE}
         </p>
         <p className="sub ch-fine" data-testid="ah-check">
-          {checkLine(checkOf(data.allNights, data.history))}
+          {checkLine(checkOf(nights, history))}
         </p>
+        {counted !== null && (
+          <p className="sub ch-fine" data-testid="ah-counted">
+            {counted}
+          </p>
+        )}
       </div>
     </div>
   )
@@ -169,8 +191,8 @@ function Notes() {
 
 /**
  * The After-hours forecast (owner 2026-12-09), the first card on Pre & after hours: the newest night (its 10 highest
- * chances with a Price now from 4:10 to 8:00 PM while they are open, components/extended/AfterhoursList), the record
- * since the first forecast against the biggest movers at 3:30 PM with the 20-night check, the 6 nights before it folded,
+ * chances with a Price now from 4:10 to 8:00 PM while they are open, components/extended/AfterhoursList), the record of
+ * the live model's nights against the biggest movers at 3:30 PM with the 20-night check, the 6 nights before it folded,
  * and the notes folded. Before the first night, one line says when it comes. The Pre-market forecast card's markup and
  * styles (components/extended/ForecastCard), its ids and test ids `ah-`. A forecast, not a promise: nothing is ordered.
  */

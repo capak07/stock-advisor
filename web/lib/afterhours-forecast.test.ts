@@ -19,11 +19,14 @@ import {
   ahWhyLines,
   checkLine,
   checkOf,
+  countedFromLine,
   isMissingAfterhours,
   likelyHighTally,
   likelyHighText,
+  liveNights,
   p0Cell,
   reachedLikelyHigh,
+  recordLabel,
   type AhNight,
   type AhRow,
 } from './afterhours-forecast'
@@ -44,6 +47,7 @@ const night = (over: Partial<AhNight> = {}): AhNight => ({
   scored: 812,
   partial: false,
   settledAt: null,
+  modelVersion: 'm410-2026-12-10',
   ...over,
 })
 
@@ -391,6 +395,30 @@ describe('the likely high', () => {
     expect(likelyHighTally(rows, nights, 'model')).toEqual({ reached: 1, names: 2 })
     expect(likelyHighTally(rows, nights, 'movers')).toEqual({ reached: 2, names: 2 })
     expect(likelyHighTally([], nights, 'model')).toEqual({ reached: 0, names: 0 })
+  })
+})
+
+describe('the live model', () => {
+  const old = (day: string) => night({ day, modelVersion: 'm410-2026-12-09', settledAt: `${day}T23:35:00Z` })
+  const live = (day: string) => night({ day, settledAt: `${day}T23:35:00Z` })
+  const mixed = [old('2026-12-09'), live('2026-12-14'), old('2026-12-10'), live('2026-12-11')]
+
+  it("keeps the nights built by the newest night's model, in the order given", () => {
+    expect(liveNights(mixed).map((n) => n.day)).toEqual(['2026-12-14', '2026-12-11'])
+    expect(liveNights([old('2026-12-09'), old('2026-12-10')])).toHaveLength(2)
+    expect(liveNights([])).toEqual([])
+  })
+
+  it('says from when it counts, only when earlier nights are left out', () => {
+    expect(recordLabel(mixed)).toBe('since Dec 11')
+    expect(countedFromLine(mixed)).toBe("Counted from Dec 11, when the list's rules last changed: 2 earlier nights are left out.")
+    expect(countedFromLine([live('2026-12-11'), old('2026-12-10')])).toBe(
+      "Counted from Dec 11, when the list's rules last changed: 1 earlier night is left out.",
+    )
+    for (const same of [[live('2026-12-11'), live('2026-12-14')], [old('2026-12-09')], []]) {
+      expect(recordLabel(same)).toBe('since the first forecast')
+      expect(countedFromLine(same)).toBeNull()
+    }
   })
 })
 

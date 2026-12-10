@@ -246,6 +246,32 @@ test('the record counts settled nights against the 3:30 movers, with the 20-nigh
   for (const note of AH_NOTES) await expect(notes.getByText(note)).toBeVisible()
 })
 
+test('nights of an earlier model are left out of the record and the check', async ({ page }) => {
+  await pinServerClock(page, nyAt('2026-12-07', '21:00'))
+  // Thursday's night, built by an earlier model: settled, its top pick spiked
+  const thu = { day: '2026-12-03' }
+  await seedAhNight({ ...thu, cutoff: '2026-12-03T21:10:00Z', builtAt: '2026-12-03T21:19:00Z', settledAt: '2026-12-04T01:35:00Z', modelVersion: 'm410-old' })
+  await seedAhRow({ ...thu, symbol: 'ZO1', moveRank: 1, status: 'settled', spiked: true, endChange: 0.2, highChange: 0.3 })
+  // Friday's night, by the live model: settled, no spike
+  const fri = { day: '2026-12-04' }
+  await seedAhNight({ ...fri, cutoff: '2026-12-04T21:10:00Z', builtAt: '2026-12-04T21:19:00Z', settledAt: '2026-12-05T01:35:00Z' })
+  await seedAhRow({ ...fri, symbol: 'ZA1', status: 'settled', spiked: false, endChange: -0.01, highChange: 0.02 })
+  // Monday's night, open
+  await seedAhNight()
+  await seedAhRow()
+
+  await page.goto('/extended')
+  // Friday only: Thursday's spike is not counted
+  expect((await recordCells(page, 'ah-record-model')).slice(0, 3)).toEqual(['1', '1', '0 (0.0%)'])
+  await expect(card(page).getByTestId('ah-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
+  await expect(card(page).getByTestId('ah-counted')).toHaveText("Counted from Dec 4, when the list's rules last changed: 1 earlier night is left out.")
+  await expect(card(page).getByTestId('ah-record').locator('.section-head .label')).toHaveText('since Dec 4')
+  // still listed under the earlier forecasts
+  await expect(folds(page)).toHaveCount(2)
+  await expect(folds(page).nth(0).locator('summary')).toContainText('Friday, Dec 4')
+  await expect(folds(page).nth(1).locator('summary')).toContainText('Thursday, Dec 3')
+})
+
 test('after 20 complete nights the check says passed or failed', async ({ page }) => {
   // 20 settled nights, each with one spike in both top 10s (chance rank 1 and move rank 1), and one more for the model
   for (let i = 0; i < 20; i += 1) {

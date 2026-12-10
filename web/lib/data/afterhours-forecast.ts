@@ -25,6 +25,7 @@ type NightDb = {
   scored: number
   partial: boolean
   settled_at: string | null
+  model_version: string
 }
 
 type RowDb = {
@@ -48,7 +49,7 @@ type RowDb = {
   status: ForecastStatus
 }
 
-const NIGHT_COLUMNS = 'day, cutoff, built_at, universe, answered, in_band, scored, partial, settled_at'
+const NIGHT_COLUMNS = 'day, cutoff, built_at, universe, answered, in_band, scored, partial, settled_at, model_version'
 
 /** Never `raw_chance`: the card shows the calibrated chance only. `likely_high` (migration 0029) is null without an
  * estimate. */
@@ -68,6 +69,7 @@ const toNight = (d: NightDb): AhNight => ({
   scored: int(d.scored),
   partial: d.partial,
   settledAt: d.settled_at ?? null,
+  modelVersion: d.model_version,
 })
 
 const toRow = (r: RowDb): AhRow => ({

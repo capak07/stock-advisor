@@ -1075,8 +1075,9 @@ export async function seedForecastRow(over: Partial<ForecastRow> & { rawChance?:
 }
 
 /** One `afterhours_forecast_days` row (an After-hours forecast night). Defaults: Mon 2026-12-07 (cutoff 4:10 PM New York,
- * built at 4:19 PM), 812 of 5,412 answered stocks scored (830 in the band), not partial, not settled. `missed`: a marker
- * for a night not built by 4:45 PM (no stocks), never shown. */
+ * built at 4:19 PM), 812 of 5,412 answered stocks scored (830 in the band), not partial, not settled, built by the model
+ * `m410-test` (`modelVersion`, stored as `model_version`: the record and the check count the newest night's model only).
+ * `missed`: a marker for a night not built by 4:45 PM (no stocks), never shown. */
 export async function seedAhNight(over: Partial<AhNight> & { missed?: boolean } = {}) {
   const n: AhNight & { missed: boolean } = {
     day: '2026-12-07',
@@ -1088,6 +1089,7 @@ export async function seedAhNight(over: Partial<AhNight> & { missed?: boolean } 
     scored: 812,
     partial: false,
     settledAt: null,
+    modelVersion: 'm410-test',
     missed: false,
     ...over,
   }
@@ -1101,7 +1103,7 @@ export async function seedAhNight(over: Partial<AhNight> & { missed?: boolean } 
     scored: n.scored,
     partial: n.partial,
     missed: n.missed,
-    model_version: 'm410-test',
+    model_version: n.modelVersion,
     settled_at: n.settledAt,
   })}`
 }

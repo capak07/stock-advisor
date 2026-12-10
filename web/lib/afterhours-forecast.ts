@@ -7,9 +7,12 @@
  * those against the movers, the 20-night check, the earlier nights folded and the notes. It shares the Pre-market
  * forecast's record and label code (lib/extended-forecast.ts). Each stock also has its likely high: the model's
  * middle estimate of its after-hours high from P0 (advisor/extended/afterhours_high.py), stored with the night. A
- * forecast, not a promise: nothing is ordered.
- * Spec: docs/superpowers/specs/2026-12-09-afterhours-forecast-design.md and, for the likely high,
- * docs/superpowers/specs/2026-12-09-afterhours-likely-high-design.md
+ * forecast, not a promise: nothing is ordered. The record and the check count only the nights of the model that built
+ * the newest night (liveNights): the nights before the list's rules last changed are left out of them, and the card
+ * says so.
+ * Spec: docs/superpowers/specs/2026-12-09-afterhours-forecast-design.md, for the likely high
+ * docs/superpowers/specs/2026-12-09-afterhours-likely-high-design.md and, for the day's own volume and the live
+ * model's nights, docs/superpowers/specs/2026-12-10-afterhours-sameday-volume-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
@@ -42,6 +45,8 @@ export interface AhNight {
   scored: number
   partial: boolean
   settledAt: string | null
+  /** The model that built the night (`model_version`): the record and the check count the newest night's only. */
+  modelVersion: string
 }
 
 /**
@@ -260,6 +265,37 @@ export function likelyHighTally(rows: AhRow[], nights: AhNight[], group: RecordG
     .map(reachedLikelyHigh)
     .filter((m): m is boolean => m !== null)
   return { reached: marks.filter((m) => m).length, names: marks.length }
+}
+
+// ---------- The live model ----------
+
+/** The nights built by the model of the night with the latest day, in the order given; none without nights. */
+export function liveNights(nights: AhNight[]): AhNight[] {
+  if (nights.length === 0) return []
+  const newest = nights.reduce((a, b) => (b.day > a.day ? b : a))
+  return nights.filter((n) => n.modelVersion === newest.modelVersion)
+}
+
+/** The live model's earliest night, when earlier nights are left out (null when every night is live). */
+function firstLive(nights: AhNight[]): { first: AhNight; left: number } | null {
+  const live = liveNights(nights)
+  if (live.length === nights.length) return null
+  const first = live.reduce((a, b) => (b.day < a.day ? b : a))
+  return { first, left: nights.length - live.length }
+}
+
+/** The record's label: "since the first forecast" when every night is live, else "since Dec 11" (the first live night). */
+export function recordLabel(nights: AhNight[]): string {
+  const from = firstLive(nights)
+  return from === null ? 'since the first forecast' : `since ${shortDay(from.first.day)}`
+}
+
+/** Under the check when earlier nights are left out: from when the record counts, and how many nights it leaves out. */
+export function countedFromLine(nights: AhNight[]): string | null {
+  const from = firstLive(nights)
+  if (from === null) return null
+  const n = from.left
+  return `Counted from ${shortDay(from.first.day)}, when the list's rules last changed: ${n} earlier ${n === 1 ? 'night is' : 'nights are'} left out.`
 }
 
 // ---------- The 20-night check ----------

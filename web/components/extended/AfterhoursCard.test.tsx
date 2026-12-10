@@ -17,6 +17,7 @@ const night = (over: Partial<AhNight> = {}): AhNight => ({
   scored: 812,
   partial: false,
   settledAt: null,
+  modelVersion: 'm410-2026-12-10',
   ...over,
 })
 
@@ -267,6 +268,26 @@ describe('AfterhoursCard', () => {
     expect(recordText(unknown, 'ah-record-model')).toMatch(/Reached likely high—$/)
     const empty = renderToStaticMarkup(<AfterhoursCard data={data()} />)
     expect(recordText(empty, 'ah-record-model')).toBe('Model top 10Nothing settled yet')
+  })
+
+  it('counts the record and the check over the live model only, and says so', () => {
+    const settled = (day: string, modelVersion?: string) =>
+      night({ day, cutoff: `${day}T21:10:00Z`, settledAt: `${day}T23:35:00Z`, ...(modelVersion ? { modelVersion } : {}) })
+    const spike = (day: string, symbol: string) =>
+      row({ day, symbol, chanceRank: 1, moveRank: 1, status: 'settled', spiked: true, endChange: 0.05, highChange: 0.3 })
+    const allNights = [night(), settled('2026-12-04'), settled('2026-12-03', 'm410-2026-12-09'), settled('2026-12-02', 'm410-2026-12-09')]
+    const history = [spike('2026-12-04', 'N1'), spike('2026-12-03', 'O1'), spike('2026-12-02', 'O2')]
+    const html = renderToStaticMarkup(<AfterhoursCard data={data({ history, allNights })} />)
+    expect(recordText(html, 'ah-record-model')).toMatch(/^Model top 10Nights1Names1Spiked1 \(100\.0%\)/)
+    expect(recordText(html, 'ah-record-movers')).toMatch(/^Biggest movers at 3:30Nights1Names1Spiked1 /)
+    expect(html).toContain('since Dec 4')
+    expect(html).not.toContain('since the first forecast')
+    expect(lineOf(html, 'ah-check')).toBe('Check after 20 nights: 1 of 20 so far')
+    expect(lineOf(html, 'ah-counted')).toBe("Counted from Dec 4, when the list's rules last changed: 2 earlier nights are left out.")
+    // one model only: as before
+    const one = renderToStaticMarkup(<AfterhoursCard data={data({ history: history.slice(0, 1), allNights: allNights.slice(0, 2) })} />)
+    expect(one).toContain('since the first forecast')
+    expect(one).not.toContain('data-testid="ah-counted"')
   })
 
   it('shows the 20-night check: counting, passed, failed', () => {

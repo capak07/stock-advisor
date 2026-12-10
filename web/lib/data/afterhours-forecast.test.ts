@@ -46,6 +46,7 @@ const NIGHT = {
   scored: 812,
   partial: false,
   settled_at: null,
+  model_version: 'm410-2026-12-10',
 }
 
 /** As PostgREST sends it: numerics as strings. */
@@ -130,6 +131,7 @@ describe('loadAfterhours', () => {
       scored: 812,
       partial: false,
       settledAt: null,
+      modelVersion: 'm410-2026-12-10',
     })
     expect(forecast?.nights[0].rows[0]).toEqual({
       day: '2026-12-09',
@@ -159,11 +161,12 @@ describe('loadAfterhours', () => {
       ['2026-12-08', '2026-12-09T01:35:00+00:00'],
     ])
 
-    // every query on the nights filters out the missed markers
+    // every query on the nights filters out the missed markers, and reads the model that built each night
     const nightQueries = queries.filter((q) => q.table === 'afterhours_forecast_days')
     expect(nightQueries).toHaveLength(2)
     for (const q of nightQueries) {
       expect(calls.filter((c) => c.query === q.query && c.method === 'eq').map((c) => c.args)).toContainEqual(['missed', false])
+      expect(String(calls.find((c) => c.query === q.query && c.method === 'select')?.args[0])).toContain('model_version')
     }
     const select = calls.find((c) => c.table === 'afterhours_forecast' && c.method === 'select')
     expect(String(select?.args[0])).not.toContain('raw_chance')

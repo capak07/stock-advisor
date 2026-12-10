@@ -17,11 +17,16 @@ Build:
    T's 4:00 and 4:05 PM bars (the lists' Reading cut at 4:10), else T's close.
 2. Daily bars, DAILY_REACH back through T (forecast.yahoo_daily: auto_adjust=False, actions=True, the study's
    source), for the answered stocks with a regular trade by the 3:25 PM bar and P0 in the $0.20-$20 band.
-3. Each stock is scored (afterhours_rule.score: T-1's dollar volume, no split T-5..T, the 15% checks; the inputs read
-   T's bars through the 3:25 PM bar and the daily bars through T-1) and given its chance (afterhours_model). Stored
-   in one transaction: the CHANCE_TOP highest chances (chance_rank) and the MOVERS_TOP biggest movers at 3:30 PM
-   (move_rank), one row per stock in either, each with P0 and its time and its likely high (afterhours_high, a
-   fraction above P0; null when it cannot be computed: an error is logged, never fatal), and the night's row.
+3. Each stock is scored (afterhours_rule.score: the dollar-volume rule, no split T-5..T, the 15% checks; the inputs
+   read T's bars through the 3:25 PM bar and the daily bars through T-1) and given its chance (afterhours_model). A
+   stock passes the dollar-volume rule when T-1's dollar volume is a finite number and either it or T's dollar
+   volume (the scan's `regularMarketVolume` x T's close; no usable volume: T-1 alone) is at least $250,000. The
+   summary counts, beside `scored`, `sameday` (scored stocks whose T-1 dollar volume is under $250,000: in on T's
+   volume alone) and `no_day_volume` (stocks asked for daily bars whose answer has no usable volume); the night's
+   `in_band` is still the scored stocks plus the split and check drops. Stored in one transaction: the CHANCE_TOP
+   highest chances (chance_rank) and the MOVERS_TOP biggest movers at 3:30 PM (move_rank), one row per stock in
+   either, each with P0 and its time and its likely high (afterhours_high, a fraction above P0; null when it cannot
+   be computed: an error is logged, never fatal), and the night's row.
 Nothing is written on a failed build: no active US stocks, Yahoo answered for fewer than FAILED_BELOW of the
 universe, the daily fetch failed, its bars held T-1 for fewer than FAILED_BELOW of the stocks asked, or the build ran
 past 4:45 PM. Fewer than PARTIAL_BELOW of either: stored and marked partial. One stock's answer of a shape not
@@ -92,7 +97,7 @@ from advisor.extended.forecast import (
     yahoo_daily,
 )
 from advisor.extended.forecast_rule import DailyRow
-from advisor.extended.rule import FAILED_BELOW, PARTIAL_BELOW
+from advisor.extended.rule import DOLLAR_MIN, FAILED_BELOW, PARTIAL_BELOW
 from advisor.extended.scan import Reading, Scan, post_window, reading, yahoo_scan
 from advisor.models import ET, Market
 from advisor.schedule import market_close_et, previous_sessions, sessions_after, sessions_between
@@ -219,8 +224,8 @@ def build(
     """Scan, fetch the daily bars, score and store night T's forecast (one transaction, after all reading).
 
     Returns the summary keys: `built` (T, when stored), `universe`, `answered`, `asked_daily`, `daily_on_prev`,
-    `in_band`, `dropped` (by reason), `scored`, `partial`, `listed`; `failed` on a failed build (nothing is written
-    then); `already_stored` when another run stored the night first."""
+    `in_band`, `dropped` (by reason), `scored`, `sameday`, `no_day_volume`, `partial`, `listed`; `failed` on a failed
+    build (nothing is written then); `already_stored` when another run stored the night first."""
     names = {listing.symbol: listing.name for listing in universe}
     symbols = sorted(names)
     summary: dict = {"universe": len(symbols)}
@@ -289,7 +294,7 @@ def build(
     for symbol in asked:
         quote, day = read[symbol]
         try:
-            got = score(t, quote.base_close, quote.price, day, rows.get(symbol, ()), sessions)
+            got = score(t, quote.base_close, quote.price, day, rows.get(symbol, ()), sessions, quote.volume)
         except Exception:
             log.warning("after-hours forecast inputs for %s not computed", symbol, exc_info=True)
             out["error"] += 1
@@ -301,7 +306,8 @@ def build(
     stored_rows = night_rows(night, {s: read[s][0] for s in scored}, scored, names)
     in_band = len(scored) + out["split"] + out["check"]
     summary.update(in_band=in_band, dropped={k: out[k] for k in ("split", "check", "error") if out[k]},
-                   scored=len(scored), partial=partial)
+                   scored=len(scored), sameday=sum(1 for s in scored.values() if s.dollar_volume < DOLLAR_MIN),
+                   no_day_volume=sum(1 for symbol in asked if read[symbol][0].volume is None), partial=partial)
     if now() >= build_by:
         summary["failed"] = RAN_LATE
         return summary

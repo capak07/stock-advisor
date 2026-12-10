@@ -206,6 +206,24 @@ def test_ts_close_is_the_scans_and_never_the_daily_bars(monkeypatch):
     assert got["scored"] == 1 and (stored["AAA"]["t_close"], stored["AAA"]["p0"]) == (2.0, 2.0)
 
 
+def test_a_stock_is_in_on_the_days_volume_from_the_scans_own_answer(monkeypatch):
+    thin = daily_rows(2.0, 31_000.0)  # $62,000 every session through T-1
+    answers = {
+        "DAY": answer(2.0, regular(2.0), regularMarketVolume=7_000_000),  # $14M on T
+        "THIN": answer(2.0, regular(2.0), regularMarketVolume=124_999),   # $249,998 on T
+        "NOVOL": answer(2.0, regular(2.0), regularMarketVolume=None),     # no usable volume: T-1 only
+        "NEG": answer(2.0, regular(2.0), regularMarketVolume=-5),         # the same
+        "PREV": answer(2.0, regular(2.0), regularMarketVolume=None),      # in on T-1, with no volume on T
+    }
+    rows = {"DAY": thin, "THIN": thin, "NOVOL": thin, "NEG": thin, "PREV": daily_rows(2.0)}
+    got, stored, _ = built(monkeypatch, answers, rows)
+    assert set(stored) == {"DAY", "PREV"}
+    assert (got["asked_daily"], got["in_band"], got["scored"]) == (5, 2, 2)
+    assert (got["sameday"], got["no_day_volume"]) == (1, 3)
+    assert (stored["DAY"]["dollar_volume"], stored["DAY"]["dollar_multiple"]) == (62_000.0, 1.0)  # still T-1's
+    assert stored["PREV"]["dollar_volume"] == 2e6
+
+
 def test_a_split_on_t_in_the_daily_bars_drops_the_stock(monkeypatch):
     answers = {"AAA": answer(2.0, regular(2.0)), "BBB": answer(2.0, regular(2.0))}
     rows = {"AAA": [*daily_rows(2.0), DailyRow(T, math.nan, 1e6, 0.5)], "BBB": daily_rows(2.0)}

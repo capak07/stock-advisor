@@ -131,6 +131,61 @@ def test_no_daily_row_on_t_minus_1_is_out_of_the_band():
     assert score(T, 2.80, 2.90, DAY, ROWS[:-1], SESSIONS) == "band"
 
 
+LOW = with_row(ROWS, DailyRow(FRI, 2.00, 31_000.0))  # T-1 traded $62,000
+
+
+@pytest.mark.parametrize(("t_volume", "kept"), [(None, False), (89_285.0, False), (89_286.0, True), (7e6, True)])
+def test_under_250_000_the_session_before_a_stock_is_in_on_the_days_own_volume(t_volume, kept):
+    # at T's close of 2.80: 89,285 shares are $249,998 and 89,286 are $250,000.80
+    got = score(T, 2.80, 2.90, DAY, LOW, SESSIONS, t_volume)
+    assert isinstance(got, Scored410) is kept and (kept or got == "band")
+
+
+def test_the_inputs_still_read_t_minus_1s_dollar_volume():
+    base = score(T, 2.80, 2.90, DAY, ROWS, SESSIONS)
+    got = score(T, 2.80, 2.90, DAY, LOW, SESSIONS, 7e6)
+    assert (got.dollar_volume, got.dollar_multiple) == (62_000.0, pytest.approx(0.031))
+    assert got.day_dollar_volume == pytest.approx(19.6e6)
+    assert got.features["log_dv"] == pytest.approx(log(62_000.0))
+    assert got.features["rel_dv"] == pytest.approx(log(62_000.0 / 2e6))
+    others = [n for n in afterhours_model.FEATURES if n not in ("log_dv", "rel_dv")]
+    assert {n: got.features[n] for n in others} == {n: base.features[n] for n in others}
+
+
+@pytest.mark.parametrize("t_volume", [None, 0.0, 5.0, 7e6])
+def test_a_stock_in_on_t_minus_1_scores_the_same_whatever_the_days_volume(t_volume):
+    base = score(T, 2.80, 2.90, DAY, ROWS, SESSIONS)
+    got = score(T, 2.80, 2.90, DAY, ROWS, SESSIONS, t_volume)
+    assert got.features == base.features and got.dollar_volume == base.dollar_volume == 2e6
+    assert got.day_dollar_volume == (None if t_volume is None else pytest.approx(2.80 * t_volume))
+    assert base.day_dollar_volume is None
+
+
+def test_no_volume_at_all_the_session_before_leaves_log_dv_and_rel_dv_missing():
+    silent = with_row(ROWS, DailyRow(FRI, 2.00, 0.0))
+    assert score(T, 2.80, 2.90, DAY, silent, SESSIONS) == "band"
+    got = score(T, 2.80, 2.90, DAY, silent, SESSIONS, 7e6)
+    assert (got.dollar_volume, got.dollar_multiple) == (0.0, 0.0)
+    assert got.features["log_dv"] is None and got.features["rel_dv"] is None
+
+
+def test_without_a_usable_daily_bar_on_t_minus_1_the_days_volume_does_not_let_it_in():
+    assert score(T, 2.80, 2.90, DAY, ROWS[:-1], SESSIONS, 7e6) == "band"
+    assert score(T, 2.80, 2.90, DAY, with_row(ROWS, DailyRow(FRI, 2.00, math.nan)), SESSIONS, 7e6) == "band"
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -1.0])
+def test_a_days_volume_that_is_not_a_volume_counts_as_none(bad):
+    assert score(T, 2.80, 2.90, DAY, LOW, SESSIONS, bad) == "band"
+    assert score(T, 2.80, 2.90, DAY, ROWS, SESSIONS, bad).day_dollar_volume is None
+
+
+def test_the_price_band_the_split_and_the_15_percent_checks_still_apply_to_it():
+    assert score(T, 2.80, 25.0, DAY, LOW, SESSIONS, 7e6) == "band"
+    assert score(T, 2.80, 2.90, DAY, with_row(LOW, DailyRow(SESSIONS[-6], 2.0, 1e6, 2.0)), SESSIONS, 7e6) == "split"
+    assert score(T, 2.80, 2.90, replace(DAY, close_last=2.0), LOW, SESSIONS, 7e6) == "check"
+
+
 def test_a_split_on_t_minus_5_is_out_and_on_t_minus_6_kept():
     assert score(T, 2.80, 2.90, DAY, with_row(ROWS, DailyRow(SESSIONS[-6], 2.0, 1e6, 2.0)), SESSIONS) == "split"
     assert isinstance(score(T, 2.80, 2.90, DAY, with_row(ROWS, DailyRow(SESSIONS[-7], 2.0, 1e6, 2.0)), SESSIONS),

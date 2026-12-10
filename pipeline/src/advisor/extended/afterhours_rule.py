@@ -13,25 +13,28 @@ numbers), for one stock on one full session day T (a 4:00 PM close) and the sess
   after-hours bars from that close through the 7:55 PM bar.
 - Daily rows (`DailyRow`): Yahoo's daily bars with auto_adjust=False and actions=True, placed on the NYSE sessions,
   read through T-1; a row on T gives only T's split event. T's close is the scan's (`t_close`). Dollar volume =
-  Close x Volume.
+  Close x Volume. T's dollar volume = T's volume (`t_volume`, the scan's `meta.regularMarketVolume`) x T's close; a
+  volume that is missing, negative or not a finite number is no volume.
 - P0, the price by 4:10: the last traded close of T's 4:00 and 4:05 PM bars (`p_ah`, the lists' Reading cut at
   4:10 PM), else T's close.
 - Left out, in the study's order (`score`): "no_trade" without a regular trade by the 3:25 PM bar; "band" when P0
-  (x the ratios of the splits dated after T, which a build never has) is outside $0.20-$20.00 or T-1's dollar volume
-  is under $250,000 (no T-1 row included); "split" for a split event of any ratio dated T-5 through T (and T+1 when
-  the rows hold it, which a build's never do: only the study's replay reaches it); "check" when T-1's daily close is
-  more than 15% from T-1's last regular 5-minute close, or T's close more than 15% from T's last regular 5-minute
-  close (a missing 5-minute close is not checked).
+  (x the ratios of the splits dated after T, which a build never has) is outside $0.20-$20.00 or the dollar volume
+  falls short (it passes when T-1's daily dollar volume is a finite number and either it is >= $250,000 or T's
+  dollar volume is >= $250,000; a stock with no usable T-1 row stays out even with a busy day); "split" for a split
+  event of any ratio dated T-5 through T (and T+1 when the rows hold it, which a build's never do: only the study's
+  replay reaches it); "check" when T-1's daily close is more than 15% from T-1's last regular 5-minute close, or T's
+  close more than 15% from T's last regular 5-minute close (a missing 5-minute close is not checked).
 - The sixteen inputs, changes as log price ratios, with cP = T-1's daily close and `last` = T's last regular close
   by the 3:25 PM bar: day_chg (last vs cP), chg_30m (last vs the last close from 4:00 AM through the 3:00 PM bar,
   else cP), range_pos (last within the lowest and highest regular close by 3:25; 0.5 when they are equal), gap_open
   (the first regular close vs cP), pre_move and pre_n (T's last pre-market close vs cP, 0 with none; log(1 + its
   traded bars)), prev_post_move and prev_post_n (the same of T-1's after hours), reg_n (log(1 + regular bars by
   3:25)), log_price (last, un-adjusted), log_dv (T-1's dollar volume), rel_dv (that vs the median of the 20
-  sessions through T-1, at least 5 present), chg_5d (cP vs 5 sessions before), vol_20 (the sample s.d. of the daily
-  log returns of the 20 sessions through T-1, at least 5 present), rsplit_30 (1 when a split with ratio under 1 is
-  dated in the 30 sessions through T-1) and ah_move_410 (P0 vs T's close, 0 without a 4:00/4:05 PM trade). A missing
-  or non-finite input is None (the model fills it with its training median).
+  sessions through T-1, at least 5 present; log_dv and rel_dv still read T-1's dollar volume, never T's, and are
+  missing when it is 0), chg_5d (cP vs 5 sessions before), vol_20 (the sample s.d. of the daily log returns of the
+  20 sessions through T-1, at least 5 present), rsplit_30 (1 when a split with ratio under 1 is dated in the 30
+  sessions through T-1) and ah_move_410 (P0 vs T's close, 0 without a 4:00/4:05 PM trade). A missing or non-finite
+  input is None (the model fills it with its training median).
 - Orders: the movers list (`movers_order`) by the change from cP to the last close by 3:30, biggest first, unknown
   last, ties by symbol A-Z; the forecast (`chance_order`) by the model's raw chance, highest first, ties by the
   bigger move from T's close to P0, then symbol A-Z.
@@ -102,8 +105,9 @@ class Scored410:
     t_close: float
     day_change: float | None  # the last close by 3:30 over T-1's close, minus one
     ah_move: float | None  # P0 over T's close, minus one; None without an after-hours trade by 4:10
-    dollar_volume: float  # T-1's close x T-1's volume
+    dollar_volume: float  # T-1's close x T-1's volume (under DOLLAR_MIN, or 0, for a stock in on T's volume)
     dollar_multiple: float | None  # ... over its median of the 20 sessions through T-1
+    day_dollar_volume: float | None = None  # T's volume x T's close; None without a volume
 
 
 def _minute(begins: datetime) -> int:
@@ -174,11 +178,12 @@ def _off(daily: float, five_minute: float | None) -> bool:
 
 
 def score(t: date, t_close: float, p_ah: float | None, day: Day410, rows: Sequence[DailyRow],
-          sessions: Sequence[date]) -> Scored410 | str:
+          sessions: Sequence[date], t_volume: float | None = None) -> Scored410 | str:
     """One stock's inputs for night T, or why it is out: "no_trade", "band", "split" or "check" (the first that
     applies, in the study's order).
 
     `t_close` is T's close (the scan's); `p_ah` the last traded close of T's 4:00 and 4:05 PM bars, None without one.
+    `t_volume` is T's share volume (the scan's); None, a negative or a non-finite value is no volume.
     `sessions` are the NYSE sessions, ascending, from at least 31 before T through T (and any later row's day).
     """
     if day.reg_n == 0:
@@ -206,7 +211,10 @@ def score(t: date, t_close: float, p_ah: float | None, day: Day410, rows: Sequen
     p0 = p_ah if p_ah is not None else t_close
     after = math.prod(S[k] if S[k] > 0 else 1.0 for k in range(i + 1, n))
     dollars = dv(i - 1)
-    if not (PRICE_MIN - TOLERANCE <= p0 * after <= PRICE_MAX + TOLERANCE and dollars >= DOLLAR_MIN):
+    known_volume = t_volume is not None and math.isfinite(t_volume) and t_volume >= 0
+    day_dollars = t_volume * t_close if known_volume else None
+    busy = dollars >= DOLLAR_MIN or (day_dollars is not None and day_dollars >= DOLLAR_MIN)
+    if not (PRICE_MIN - TOLERANCE <= p0 * after <= PRICE_MAX + TOLERANCE and math.isfinite(dollars) and busy):
         return "band"
     if any(S[k] != 0 for k in range(max(i - SPLIT_BEFORE, 0), min(i + 2, n))):
         return "split"
@@ -240,7 +248,7 @@ def score(t: date, t_close: float, p_ah: float | None, day: Day410, rows: Sequen
         "prev_post_n": math.log1p(day.prev_post_n),
         "reg_n": math.log1p(day.reg_n),
         "log_price": None if last is None else _log_ratio(last * after, 1.0),
-        "log_dv": math.log(dollars),
+        "log_dv": _log_ratio(dollars, 1.0),
         "rel_dv": _log_ratio(dollars, med) if known_med else None,
         "chg_5d": _log_ratio(cp, c(i - 1 - CHG_SESSIONS)),
         "vol_20": vol,
@@ -257,6 +265,7 @@ def score(t: date, t_close: float, p_ah: float | None, day: Day410, rows: Sequen
         ah_move=p0 / t_close - 1 if p_ah is not None else None,
         dollar_volume=dollars,
         dollar_multiple=dollars / med if known_med else None,
+        day_dollar_volume=day_dollars,
     )
 
 

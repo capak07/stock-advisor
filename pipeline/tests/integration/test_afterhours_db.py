@@ -288,8 +288,8 @@ def test_the_night_is_built_once_at_4_11_and_never_rebuilt(db, monkeypatch):
 
     got = run(db, et(T, 16, 11), calls)
     assert got == {**NOTHING, "universe": 6, "answered": 5, "asked_daily": 3, "daily_on_prev": 3, "in_band": 3,
-                   "dropped": {}, "scored": 3, "partial": False, "built": "2026-12-07", "listed": 3,
-                   "seconds": 0.0}
+                   "dropped": {}, "scored": 3, "sameday": 0, "no_day_volume": 0, "partial": False,
+                   "built": "2026-12-07", "listed": 3, "seconds": 0.0}
     assert calls.scans == [["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]] and calls.sleeps == []
     assert calls.daily == [(["AAA", "BBB", "CCC"], date(2026, 8, 29), T)] and calls.sparks == []
     night = nights(db)[1]

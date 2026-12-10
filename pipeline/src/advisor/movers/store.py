@@ -53,9 +53,17 @@ def build_stored(conn: psycopg.Connection, day: date, slot: str) -> bool:
 
 def insert_build(conn: psycopg.Connection, build: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> int | None:
     """Store a build once: its premarket_mover_builds row, then its stocks (a new row, or the last fields of the
-    day's row already there). None when the build row was already there (nothing is written then); otherwise how many
-    of `rows` are first listed on this build, which is also written to the build's first_time."""
+    day's row already there). None when the build row was already there, or when a later slot of the same day is
+    already stored (a run that ends after a later one: its older list would move the stocks' last fields back);
+    nothing is written then. Otherwise how many of `rows` are first listed on this build, which is also written to
+    the build's first_time."""
     cols = _checked(build, BUILD_COLUMNS, "premarket_mover_builds")
+    later = conn.execute(
+        "select exists (select 1 from premarket_mover_builds where day = %s and slot > %s) as later",
+        (build["day"], build["slot"]),
+    ).fetchone()["later"]
+    if later:
+        return None
     inserted = conn.execute(
         f"insert into premarket_mover_builds ({', '.join(cols)}, first_time)"
         f" values ({', '.join(['%s'] * len(cols))}, 0) on conflict (day, slot) do nothing",

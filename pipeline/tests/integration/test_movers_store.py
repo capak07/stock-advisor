@@ -45,6 +45,20 @@ def test_a_build_is_stored_once_with_its_stocks(db):
     assert set(movers(db)) == {"AAA", "BBB"} and builds(db)[0]["listed"] == 2
 
 
+def test_a_slot_older_than_the_newest_stored_that_day_is_never_stored(db):
+    with db.transaction():  # the day before's 9:00 list does not hold back this day's earlier slots
+        day_before = build("09:00", day=J, base_day=date(2026, 12, 4), cutoff=et(J, 9, 1), matched=0, listed=0)
+        assert store.insert_build(db, day_before, []) == 0
+        assert store.insert_build(db, build("08:00"), [stock("AAA", 1, 2.6, price_at=et(D, 8, 0))]) == 1
+    stored, rows = builds(db), movers(db)
+    with db.transaction():  # a 7:30 run that ends after the 8:00 build is stored writes nothing
+        assert store.insert_build(db, build("07:30"), [stock("AAA", 1, 2.4), stock("BBB", 2, 2.2)]) is None
+    assert builds(db) == stored and movers(db) == rows
+    assert store.build_stored(db, D, "07:30") is False
+    aaa = movers(db)["AAA"]
+    assert (aaa["first_slot"], aaa["last_slot"], aaa["slots"]) == ("08:00", "08:00", ["08:00"])
+
+
 def test_a_later_build_keeps_the_first_appearance_and_moves_the_last_fields(db):
     with db.transaction():
         store.insert_build(db, build("07:00"), [stock("AAA", 1, 2.6), stock("BBB", 2, 2.4)])

@@ -250,6 +250,8 @@ test("the menu opens Model top 10 after +5% Chance: the same picks in the model'
   await expect(newest.getByTestId('chance-order-line')).toHaveText(MODEL_TOP_LINE)
   await expect(newest.getByTestId('chance-now').first()).toContainText('+3.6% since open')
 
+  await expect(cell(page, 'chance-record-1', 0)).toHaveText('Top stock') // the first row: the model's own #1, ZQ30
+  await expect(cell(page, 'chance-record-1', 1)).toContainText('1 of 1')
   await expect(cell(page, 'chance-record-3', 1)).toContainText('3 of 3')
   await expect(page.locator('details.ch-compare > summary')).toContainText('Against the pre-market order')
   await expect(folds(page).locator('summary')).toContainText('Top 3: 3 of 3 reached +5%')
@@ -258,6 +260,7 @@ test("the menu opens Model top 10 after +5% Chance: the same picks in the model'
 
   // +5% Chance itself is unchanged: its top 3 on that morning reached +5% on none
   await page.goto('/chance')
+  await expect(cell(page, 'chance-record-1', 1)).toContainText('0 of 1') // its listed #1, ZQ1, missed
   await expect(folds(page).locator('summary')).toContainText('Top 3: 0 of 3 reached +5%')
   await expect(page.getByRole('button', { name: /buy|order|place/i })).toHaveCount(0)
 })

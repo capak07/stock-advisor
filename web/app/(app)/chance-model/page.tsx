@@ -10,7 +10,9 @@ import { refreshChanceNow } from '../chance/actions'
 
 export const metadata: Metadata = { title: 'Model top 10' }
 
-const GROUPS = [3, 5, 10] as const
+/** The record's rows: the model's own #1 each morning ("Top stock", owner 2026-12-11, as +5% Chance), then its top 3, 5
+ * and 10. */
+const GROUPS = [1, 3, 5, 10] as const
 const COMPARED = [3, 5] as const
 
 /**
@@ -18,8 +20,8 @@ const COMPARED = [3, 5] as const
  * order's top 3 did not: "create a new page below the +5% chance show the model's top 10 like the 5% chance page"):
  * the same stored +5% picks as +5% Chance, in the model's own order by chance instead of the pre-market move
  * (lib/chance modelOrderOf). The newest morning's top 10 with each stock's live price and its change since today's
- * open (the same `refreshChanceNow` lookup) and its place on +5% Chance; the record of the model's settled top 3, 5
- * and 10 (US$100 each), with the model's order against the pre-market order on the same mornings, folded; the 5
+ * open (the same `refreshChanceNow` lookup) and its place on +5% Chance; the record of the model's settled top stock
+ * alone and its top 3, 5 and 10 (US$100 each), with the model's order against the pre-market order on the same mornings, folded; the 5
  * earlier mornings, each folded to its top 3. Display only: nothing here places an order or links to a broker.
  * Before the first training run there is no model and no list, and the page says when the first one comes; when the
  * newest list is not today's (New York), a line under the heading says why (lib/chance chanceNotice).

@@ -298,6 +298,8 @@ describe('modelOrderOf and modelRecordOf', () => {
       { ...pick(27, 'hit', 5, 2), modelRank: 2, premarketStatus: 'priced' as const },
     ]
     expect(modelRecordOf(day, 3)).toMatchObject({ top: 3, settled: 3, hits: 3, dollars: 15, dollarsNet: 9 })
+    expect(modelRecordOf(day, 1)).toMatchObject({ top: 1, settled: 1, hits: 1, dollars: 5 }) // the model's #1, listed #28
+    expect(recordOf(day, 1)).toMatchObject({ top: 1, settled: 1, hits: 0, dollars: -10 }) // the listed #1
     expect(recordOf(day, 3)).toMatchObject({ top: 3, settled: 2, hits: 0, dollars: -20 })
   })
 })

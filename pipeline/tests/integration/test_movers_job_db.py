@@ -57,12 +57,12 @@ class Calls:
 
 
 def run(db, now: datetime, calls: Calls, scan_ends: datetime | None = None,
-        settle_ends: datetime | None = None) -> dict:
+        settle_ends: datetime | None = None, news=None) -> dict:
     """The job started at `now` with the fakes; the clock reads `now` until the settle's fetch moves it to
     `settle_ends` or the scan moves it to `scan_ends` (each only when given), and the run's timer stands still."""
     calls.clock, calls.scan_ends, calls.settle_ends = now, scan_ends, settle_ends
     return job.run_job(db, now.astimezone(UTC), scanner=calls.scanner, fetch_bars=calls.fetch_bars,
-                       splits=calls.split_fetch, now=calls.wall, clock=lambda: 50.0)
+                       splits=calls.split_fetch, now=calls.wall, clock=lambda: 50.0, news=news)
 
 
 def universe(db, symbols) -> None:
@@ -253,3 +253,55 @@ def test_without_the_tables_the_job_raises_undefined_table_before_any_fetch(db):
     with pytest.raises(psycopg.errors.UndefinedTable):
         run(db, et(D, 7, 1), calls)
     assert calls.scans == [] and calls.fetches == []
+
+
+def test_the_five_minute_builds_and_each_stocks_newest_headline_kept_across_builds(db):
+    universe(db, ["ZUP"])
+    calls = Calls({"ZUP": ANSWERS["ZUP"]})
+    asked, answer_now = [], {}
+
+    def news(symbol, since, until):
+        asked.append((symbol, since, until))
+        got = answer_now["ZUP"]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    def headline(title, at):
+        return {"title": title, "url": "https://finance.yahoo.com/news/z.html", "published_at": at.isoformat(),
+                "outlet": "Yahoo Finance"}
+
+    def stored():
+        z = movers(db)["ZUP"]
+        return z["news_title"], z["news_at"], z["news_checked_at"]
+
+    answer_now["ZUP"] = headline("Zup signs a deal", et(D, 6, 50))
+    got = run(db, et(D, 7, 1), calls, news=news)
+    assert got["news"] == {"checked": 1, "headlines": 1, "unchecked": 0}
+    assert asked == [("ZUP", et(J, 16, 0), et(D, 7, 1))]  # since the base day's close, until the check
+    assert stored() == ("Zup signs a deal", et(D, 6, 50), et(D, 7, 1))
+    assert movers(db)["ZUP"]["news_url"] == "https://finance.yahoo.com/news/z.html"
+
+    answer_now["ZUP"] = None  # the feed no longer shows it: the stored headline stays, the check time moves
+    run(db, et(D, 7, 31), calls, news=news)
+    assert stored() == ("Zup signs a deal", et(D, 6, 50), et(D, 7, 31))
+
+    answer_now["ZUP"] = OSError("feed down")  # not checked: nothing changes
+    assert run(db, et(D, 8, 1), calls, news=news)["news"] == {"checked": 0, "headlines": 0, "unchecked": 1}
+    assert stored() == ("Zup signs a deal", et(D, 6, 50), et(D, 7, 31))
+
+    run(db, et(D, 8, 31), calls, news=news)  # ZUP is under +10%: off the list, not checked
+    got = run(db, et(D, 8, 36), calls, news=news)  # one bar back over +10%, of the last three: still off
+    assert (got["built"], got["listed"], "news" in got) == ("2026-12-08 08:35", 0, False)
+    answer_now["ZUP"] = headline("Zup jumps on the deal", et(D, 8, 33))  # a newer one replaces it
+    got = run(db, et(D, 8, 41), calls, news=news)
+    assert (got["built"], got["listed"]) == ("2026-12-08 08:40", 1)
+    assert stored() == ("Zup jumps on the deal", et(D, 8, 33), et(D, 8, 41))
+    assert [b["slot"] for b in builds(db)] == ["07:00", "07:30", "08:00", "08:30", "08:35", "08:40"]
+
+
+def test_a_stock_never_checked_has_no_news(db):
+    universe(db, ["ZUP"])
+    run(db, et(D, 7, 1), Calls({"ZUP": ANSWERS["ZUP"]}))
+    z = movers(db)["ZUP"]
+    assert (z["news_title"], z["news_url"], z["news_at"], z["news_checked_at"]) == (None, None, None, None)

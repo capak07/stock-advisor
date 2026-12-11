@@ -10,6 +10,7 @@ import { useLiveNow } from '@/components/useLiveNow'
 import { fmtPct, fmtPrice } from '@/lib/format'
 import {
   NONE_LISTED_LINE,
+  NO_NEWS_LINE,
   PARTIAL_LINE,
   buildsLine,
   cardTitle,
@@ -22,6 +23,7 @@ import {
   listsMayChange,
   morningSummary,
   moveSub,
+  moverNews,
   moverNow,
   newestBuild,
   resultCell,
@@ -43,6 +45,30 @@ interface Now {
 
 /** A row's result from its first-listed price (lib/movers resultCell): a muted text until settled; then "Up 50%" or
  * "Up 30%" as a gain over the toned close, or the toned close over the high. */
+/** Under the stock: its newest headline since the previous close, "No headline since the close", or nothing when never checked. */
+function NewsLine({ row }: { row: MoverRow }) {
+  const news = moverNews(row)
+  if (news === null) return null
+  return (
+    <div className="sub mv-news" data-testid="mv-news">
+      {news.kind === 'none' ? (
+        NO_NEWS_LINE
+      ) : (
+        <>
+          News {news.when} ·{' '}
+          {news.url ? (
+            <a href={news.url} target="_blank" rel="noopener noreferrer">
+              {news.title}
+            </a>
+          ) : (
+            news.title
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function Result({ row }: { row: MoverRow }) {
   const cell = resultCell(row)
   switch (cell.kind) {
@@ -135,6 +161,7 @@ function Row({ row, listed, now }: { row: MoverRow; listed: boolean; now: Now | 
         <div className="sub" data-testid="mv-sub">
           {stockSub(row)}
         </div>
+        <NewsLine row={row} />
       </td>
       <td role="cell" className="xf-start r" data-testid="mv-first">
         <K>First listed</K>

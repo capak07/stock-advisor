@@ -1,10 +1,11 @@
 /**
  * Pre-market movers (owner 2026-12-10): a display-only page of the US stocks that closed between US$0.20 and US$20 the
  * session before and trade 10% or more above that close before the open. Each trading morning the pipeline
- * (advisor/movers) builds up to five lists, at 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time, keeps each stock's
- * first-listed price for good, and settles each stock on that day's regular-session high and close. Rule matches, not
- * picks, and not a forecast: nothing is ordered.
- * Spec: docs/superpowers/specs/2026-12-10-premarket-movers-design.md
+ * (advisor/movers) builds up to ten lists, at 7:00, 7:30, 8:00 and 8:30, then every five minutes to 9:00 AM New York
+ * time (owner 2026-12-11), keeps each stock's first-listed price for good, and settles each stock on that day's
+ * regular-session high and close. Each build also reads each listed stock's newest Yahoo Finance headline since the
+ * previous close. Rule matches, not picks, and not a forecast: nothing is ordered.
+ * Spec: docs/superpowers/specs/2026-12-10-premarket-movers-design.md, docs/superpowers/specs/2026-12-11-movers-5min-news-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
@@ -12,7 +13,7 @@ import { shortDay } from './dates'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import type { NowQuote, NowResult } from './spikes-now'
 
-export const SLOTS = ['07:00', '07:30', '08:00', '08:30', '09:00'] as const
+export const SLOTS = ['07:00', '07:30', '08:00', '08:30', '08:35', '08:40', '08:45', '08:50', '08:55', '09:00'] as const
 export type MoverSlot = (typeof SLOTS)[number]
 export type MoverStatus = 'open' | 'settled' | 'void' | 'no_price'
 
@@ -74,6 +75,13 @@ export interface MoverRow {
   up30: boolean | null
   up50: boolean | null
   status: MoverStatus
+  /** The newest Yahoo Finance headline published since the previous close, as of the latest check; null without one. */
+  newsTitle: string | null
+  newsUrl: string | null
+  /** When that headline was published (ISO). */
+  newsAt: string | null
+  /** The latest headline check (ISO); null when no build has checked this stock. */
+  newsCheckedAt: string | null
 }
 
 /** One morning: at least one build, in slot order, and every stock listed that morning. */
@@ -91,10 +99,11 @@ export interface MoversData {
 export const HEAD_LABEL = 'Under $20 · up 10% or more before the open'
 export const TITLE = 'Pre-market movers'
 export const PAGE_LINE =
-  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed at 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time. Rule matches, not picks; nothing is ordered."
+  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed at 7:00, 7:30, 8:00 and 8:30, then every five minutes to 9:00 AM New York time. Rule matches, not picks; nothing is ordered."
 export const EMPTY_LINE = 'The first list comes at 7:00 AM New York time on the next trading day.'
 export const NOT_SET_UP_LINE = 'The lists are not set up yet.'
 export const NONE_LISTED_LINE = 'No stock matched on this list.'
+export const NO_NEWS_LINE = 'No headline since the close'
 export const PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks: this list is partial.'
 export const RECORD_LINE =
   "Counted from each stock's price when it first made the list to that day's regular-session high and close. A stock counts once a morning."
@@ -104,22 +113,30 @@ export const THIN_BELOW = 250_000
 export const EARLIER = 6
 
 export const NOTES = [
-  'Listed: US stocks that closed between US$0.20 and US$20 the session before and now trade 10% or more above that close, with a trade in at least 5 of the last 6 five-minute bars and 2 of the last 3 traded bars 10% or more above it. Each list keeps the 30 biggest moves. Lists are built at 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time and arrive a few minutes later; a list not built in its half hour is never built afterwards.',
+  "Listed: US stocks that closed between US$0.20 and US$20 the session before and now trade 10% or more above that close, with a trade in at least 5 of the last 6 five-minute bars and 2 of the last 3 traded bars 10% or more above it. Each list keeps the 30 biggest moves. Lists are built at 7:00, 7:30, 8:00 and 8:30, then every five minutes to 9:00 AM New York time, and arrive a few minutes later; a list not built before the next list's time is never built afterwards.",
   "The price is Yahoo's last trade in a finished five-minute bar when the list was built. Yahoo can be a little late.",
   'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
+  "News: the newest Yahoo Finance headline for the stock published since the previous close, read when a list is built. It is not checked, and it may not be why the stock is moving. The list itself never reads the news.",
   "Results run from the price when a stock first made a list to that day's regular-session high and close. A stock that split in between is void.",
   'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
 ] as const
 
 const slotIndex = (slot: string): number => SLOTS.indexOf(slot as MoverSlot)
 
+/** The five-minute lists began on this day (owner 2026-12-11); the mornings before it had the five half-hour lists. */
+export const FIVE_MINUTE_FROM = '2026-12-14'
+const HALF_HOURS: readonly MoverSlot[] = ['07:00', '07:30', '08:00', '08:30', '09:00']
+
+/** The lists a morning was meant to have. */
+export const slotsOf = (day: string): readonly MoverSlot[] => (day < FIVE_MINUTE_FROM ? HALF_HOURS : SLOTS)
+
 /** Minutes after midnight in New York: "07:30" is 450. */
 const slotMinutes = (slot: MoverSlot): number => Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3))
 
-/** A slot is open until the next slot's time; the 9:00 slot until 9:15. */
-const slotEnd = (slot: MoverSlot): number => {
-  const next = SLOTS[slotIndex(slot) + 1]
+/** A slot is open until the next slot's time on its morning; the 9:00 slot until 9:15. */
+const slotEnd = (slots: readonly MoverSlot[], slot: MoverSlot): number => {
+  const next = slots[slots.indexOf(slot) + 1]
   return next === undefined ? 9 * 60 + 15 : slotMinutes(next)
 }
 
@@ -192,18 +209,19 @@ const isOver = (m: MoverMorning, now: string): boolean => isPast(m, now, MORNING
 export function missedSlots(m: MoverMorning, now: string): MoverSlot[] {
   const built = new Set<string>(m.builds.map((b) => b.slot))
   const newest = slotIndex(newestBuild(m).slot)
-  return SLOTS.filter((slot, i) => {
+  const slots = slotsOf(m.day)
+  return slots.filter((slot) => {
     if (built.has(slot)) return false
-    if (i < newest) return true
-    return isPast(m, now, slotEnd(slot) + STORE_GRACE)
+    if (slotIndex(slot) < newest) return true
+    return isPast(m, now, slotEnd(slots, slot) + STORE_GRACE)
   })
 }
 
-/** "12 listed · as of 8:31 AM · 3 of 5 lists so far" ("so far" until 9:25 AM, while the 9:00 list may still come). */
+/** "12 listed · as of 8:31 AM · 3 of 10 lists so far" ("so far" until 9:25 AM, while the 9:00 list may still come). */
 export const headLabel = (m: MoverMorning, now: string): string => {
   const newest = newestBuild(m)
   const so = isOver(m, now) ? '' : ' so far'
-  return `${newest.listed} listed · as of ${etClock(newest.cutoff)} · ${m.builds.length} of ${SLOTS.length} lists${so}`
+  return `${newest.listed} listed · as of ${etClock(newest.cutoff)} · ${m.builds.length} of ${slotsOf(m.day).length} lists${so}`
 }
 
 /** "7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built": the built and missed slots; slots still to come are left out. */
@@ -211,7 +229,7 @@ export function buildsLine(m: MoverMorning, now: string): string {
   const missed = new Set<string>(missedSlots(m, now))
   const first = m.builds[0]
   const parts: string[] = []
-  for (const slot of SLOTS) {
+  for (const slot of slotsOf(m.day)) {
     const b = m.builds.find((x) => x.slot === slot)
     if (b) {
       const fresh = b !== first && b.firstTime > 0 ? ` (${b.firstTime} new)` : ''
@@ -262,6 +280,22 @@ export const firstListed = (row: MoverRow): { list: string; sub: string } => ({
 /** Under the move: "US$0.9500 · 8:30 AM" on the newest list; "US$0.9500 · last on the 7:30 list" when no longer on it. */
 export const moveSub = (row: MoverRow, listed: boolean): string =>
   listed ? `${usd(row.lastPrice)} · ${etClock(row.lastPriceAt)}` : `${usd(row.lastPrice)} · last on the ${slotClock(row.lastSlot)} list`
+
+export type MoverNews = { kind: 'headline'; when: string; title: string; url: string | null } | { kind: 'none' }
+
+/**
+ * The news line under a stock: its newest headline since the previous close, with when it was published ("8:30 AM", or
+ * "Wed 5:10 PM" before the morning's day); 'none' when a build checked and Yahoo had none; null when never checked.
+ * The link is kept only for a web address.
+ */
+export function moverNews(row: MoverRow): MoverNews | null {
+  if (row.newsCheckedAt === null) return null
+  if (row.newsAt === null || row.newsTitle === null) return { kind: 'none' }
+  const t = nyTime(row.newsAt)
+  const when = t.day === row.day ? etClock(row.newsAt) : `${t.weekday} ${etClock(row.newsAt)}`
+  const url = row.newsUrl !== null && /^https?:\/\//i.test(row.newsUrl) ? row.newsUrl : null
+  return { kind: 'headline', when, title: row.newsTitle, url }
+}
 
 export type ResultCell =
   | { kind: 'text'; text: 'Not settled yet' | 'No price' | 'Void: split' }

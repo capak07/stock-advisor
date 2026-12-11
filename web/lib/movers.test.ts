@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  FIVE_MINUTE_FROM,
   NOTES,
   SLOTS,
   buildsLine,
@@ -18,11 +19,13 @@ import {
   morningSummary,
   morningsOf,
   moveSub,
+  moverNews,
   moverNow,
   newestBuild,
   recordOf,
   resultCell,
   sinceLabel,
+  slotsOf,
   stockSub,
   watchNewest,
   type MoverBuild,
@@ -74,6 +77,10 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   up30: null,
   up50: null,
   status: 'open',
+  newsTitle: null,
+  newsUrl: null,
+  newsAt: null,
+  newsCheckedAt: null,
   ...over,
 })
 
@@ -127,6 +134,29 @@ describe('a morning', () => {
     expect(buildsLine(late, '2026-12-10T12:40:00Z')).toBe('7:00 · not built, 7:30 · 6') // the first stored build
   })
 
+  it('has the five-minute lists from 8:35 on the mornings from Mon Dec 14, and only the half hours before', () => {
+    expect(slotsOf('2026-12-11')).toEqual(['07:00', '07:30', '08:00', '08:30', '09:00'])
+    expect(slotsOf(FIVE_MINUTE_FROM)).toEqual(SLOTS)
+    const day = '2026-12-14' // Monday: 8:30 AM is 13:30 UTC
+    const fives = morningsOf(
+      [
+        build({ day, baseDay: '2026-12-11', slot: '08:30', cutoff: '2026-12-14T13:31:00Z' }),
+        build({ day, baseDay: '2026-12-11', slot: '08:35', cutoff: '2026-12-14T13:36:00Z', firstTime: 1 }),
+      ],
+      [],
+    )[0]
+    expect(headLabel(fives, '2026-12-14T13:40:00Z')).toBe('6 listed · as of 8:36 AM · 2 of 10 lists so far')
+    // the 8:40 list (open until 8:45) is missed ten minutes after its end, from 8:55
+    expect(missedSlots(fives, '2026-12-14T13:54:00Z')).toEqual(['07:00', '07:30', '08:00'])
+    expect(missedSlots(fives, '2026-12-14T13:55:00Z')).toEqual(['07:00', '07:30', '08:00', '08:40'])
+    expect(buildsLine(fives, '2026-12-14T13:55:00Z')).toBe(
+      '7:00 · not built, 7:30 · not built, 8:00 · not built, 8:30 · 6, 8:35 · 6 (1 new), 8:40 · not built',
+    )
+    expect(footLine(fives, '2026-12-14T14:25:00Z')).toBe(
+      'Yahoo answered for 5,412 of 5,588 stocks · the 7:00, 7:30, 8:00, 8:40, 8:45, 8:50, 8:55 and 9:00 lists were not built.',
+    )
+  })
+
   it('writes the foot line', () => {
     expect(footLine(M, AT_840)).toBe('Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 list was not built.')
     expect(footLine(M, AT_924)).toBe('Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 list was not built.')
@@ -134,7 +164,7 @@ describe('a morning', () => {
       'Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 and 9:00 lists were not built.',
     )
     const full = morningsOf(
-      SLOTS.map((slot) => build({ slot })),
+      slotsOf('2026-12-10').map((slot) => build({ slot })),
       [],
     )[0]
     expect(footLine(full, AT_925)).toBe('Yahoo answered for 5,412 of 5,588 stocks.')
@@ -146,6 +176,23 @@ describe('a morning', () => {
     expect(firstListed(row())).toEqual({ list: '7:30 AM list', sub: 'US$0.7751 · +148.1%' })
     expect(moveSub(row(), true)).toBe('US$0.9500 · 8:30 AM')
     expect(moveSub(row({ lastSlot: '07:30' }), false)).toBe('US$0.9500 · last on the 7:30 list')
+  })
+
+  it('writes the news line: the headline and when, none since the close, or nothing when never checked', () => {
+    expect(moverNews(row())).toBeNull()
+    const checked = { newsCheckedAt: '2026-12-10T13:36:00Z' }
+    expect(moverNews(row(checked))).toEqual({ kind: 'none' })
+    const news = { ...checked, newsTitle: 'Zcn wins a contract', newsUrl: 'https://finance.yahoo.com/news/z.html' }
+    expect(moverNews(row({ ...news, newsAt: '2026-12-10T13:30:00Z' }))).toEqual({
+      kind: 'headline',
+      when: '8:30 AM',
+      title: 'Zcn wins a contract',
+      url: 'https://finance.yahoo.com/news/z.html',
+    })
+    // published the evening before: the weekday says so
+    expect(moverNews(row({ ...news, newsAt: '2026-12-09T22:10:00Z' }))).toMatchObject({ when: 'Wed 5:10 PM' })
+    // only a web address is linked
+    expect(moverNews(row({ ...news, newsAt: '2026-12-10T13:30:00Z', newsUrl: 'javascript:alert(1)' }))).toMatchObject({ url: null })
   })
 
   it('writes each result', () => {
@@ -227,20 +274,21 @@ describe('the record and earlier mornings', () => {
     expect(listedRows(none[0])).toEqual([])
   })
 
-  it('knows a missing table from any other error, and has six notes', () => {
+  it('knows a missing table from any other error, and has seven notes', () => {
     expect(isMissingMovers({ code: 'PGRST205', message: "Could not find the table 'public.premarket_mover_builds' in the schema cache" })).toBe(
       true,
     )
     expect(isMissingMovers({ code: '42P01', message: 'relation "premarket_movers" does not exist' })).toBe(true)
     expect(isMissingMovers({ code: '42501', message: 'permission denied for table premarket_mover_builds' })).toBe(false)
     expect(isMissingMovers(null)).toBe(false)
-    expect(NOTES).toHaveLength(6)
+    expect(NOTES).toHaveLength(7)
     // one phrase from each note, in its place: a dropped or swapped note fails
     const phrases = [
       'Each list keeps the 30 biggest moves.',
       'Yahoo can be a little late.',
       'Yahoo gives no pre-market volume',
       'There is no dollar floor',
+      'The list itself never reads the news.',
       'A stock that split in between is void.',
       'Display only. A list of moves already happening, not a forecast.',
     ]

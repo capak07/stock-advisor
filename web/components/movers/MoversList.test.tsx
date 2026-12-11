@@ -52,6 +52,10 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   up30: null,
   up50: null,
   status: 'open',
+  newsTitle: null,
+  newsUrl: null,
+  newsAt: null,
+  newsCheckedAt: null,
   ...over,
 })
 
@@ -109,6 +113,25 @@ describe('MoversList', () => {
     expect(text(byId(html, 'mv-listed'))).toBe('12 listed · as of 8:31 AM · 3 of 5 lists so far')
     expect(text(byId(html, 'mv-builds'))).toBe('Lists: 7:00 · 6, 7:30 · 8 (2 new), 8:00 · not built, 8:30 · 12 (5 new)')
     expect(text(byId(html, 'mv-foot'))).toBe('Yahoo answered for 5,412 of 5,588 stocks · 1 dropped for a split · the 8:00 list was not built.')
+  })
+
+  it('shows each stock’s headline since the close, linked, or says there was none', () => {
+    const news = {
+      newsCheckedAt: '2026-12-10T13:36:00Z',
+      newsTitle: 'Zcn wins a <big> contract',
+      newsUrl: 'https://finance.yahoo.com/news/z.html',
+      newsAt: '2026-12-10T13:30:00Z',
+    }
+    const morning = morningsOf(
+      [build({ slot: '08:30', cutoff: '2026-12-10T13:31:00Z' })],
+      [row(news), row({ symbol: 'ZNW', lastRank: 2, newsCheckedAt: news.newsCheckedAt }), row({ symbol: 'ZQT', lastRank: 3 })],
+    )[0]
+    const [zcn, znw, zqt] = rowsOf(renderToStaticMarkup(<MoversList morning={morning} now={AT_840} />))
+    expect(byId(zcn, 'mv-news')).toBe(
+      'News 8:30 AM · <a href="https://finance.yahoo.com/news/z.html" target="_blank" rel="noopener noreferrer">Zcn wins a &lt;big&gt; contract</a>',
+    )
+    expect(text(byId(znw, 'mv-news'))).toBe('No headline since the close')
+    expect(zqt).not.toContain('mv-news') // never checked: no line
   })
 
   it('shows the listed stocks in rank order: each one’s line, when it was first listed and its move', () => {

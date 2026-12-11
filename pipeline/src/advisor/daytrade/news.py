@@ -43,25 +43,31 @@ def parse_time(value: str) -> datetime | None:
     return d.astimezone(UTC)
 
 
+def items(text: str) -> list[tuple[datetime, dict]]:
+    """Every headline of one Yahoo RSS answer with a title and a time, as (published, item); bad XML raises."""
+    root = ET.fromstring(text)
+    found: list[tuple[datetime, dict]] = []
+    for it in root.iter("item"):
+        title = _text(it, "title")
+        when = parse_time(_text(it, "pubDate"))
+        if not title or when is None:
+            continue
+        found.append((when, {
+            "title": title,
+            "url": _text(it, "link"),
+            "published_at": when.isoformat(),
+            "outlet": _text(it, "source") or DEFAULT_OUTLET,
+        }))
+    return found
+
+
 def headlines(
     get: Callable[[str], str], symbol: str, now: datetime, hours: int = 36, limit: int = 3
 ) -> list[dict]:
     """Newest-first headlines for an app symbol from the last `hours`; any failure gives []."""
     try:
-        root = ET.fromstring(get(YAHOO_RSS.format(to_yahoo(symbol))))
         cutoff = now - timedelta(hours=hours)
-        found: list[tuple[datetime, dict]] = []
-        for it in root.iter("item"):
-            title = _text(it, "title")
-            when = parse_time(_text(it, "pubDate"))
-            if not title or when is None or when < cutoff:
-                continue
-            found.append((when, {
-                "title": title,
-                "url": _text(it, "link"),
-                "published_at": when.isoformat(),
-                "outlet": _text(it, "source") or DEFAULT_OUTLET,
-            }))
+        found = [(when, item) for when, item in items(get(YAHOO_RSS.format(to_yahoo(symbol)))) if when >= cutoff]
         found.sort(key=lambda p: p[0], reverse=True)
         out: list[dict] = []
         seen: set[str] = set()
@@ -73,3 +79,11 @@ def headlines(
         return out[:limit]
     except Exception:  # noqa: BLE001 - headlines are decoration; never fail a signal over them
         return []
+
+
+def latest_between(get: Callable[[str], str], symbol: str, since: datetime, until: datetime) -> dict | None:
+    """The newest Yahoo headline for an app symbol published after `since` and at or before `until` (its title, url,
+    published_at and outlet), or None when there is none. A failed fetch or an answer that is not RSS raises, so a
+    caller can tell "no headline" from "not checked"."""
+    found = [(when, item) for when, item in items(get(YAHOO_RSS.format(to_yahoo(symbol)))) if since < when <= until]
+    return max(found, key=lambda p: p[0])[1] if found else None

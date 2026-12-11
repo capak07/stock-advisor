@@ -35,8 +35,19 @@ async function seedMorning(name?: string) {
     lastPrice: 104,
     lastMove: 0.3,
     slots: ['07:30', '08:30'],
+    newsTitle: 'Zm One wins a contract',
+    newsUrl: 'https://finance.yahoo.com/news/zm1.html',
+    newsAt: nyAt('2026-11-23', '08:20').toISOString(),
+    newsCheckedAt: nyAt('2026-11-23', '08:31').toISOString(),
   })
-  await seedMover({ symbol: 'ZM2', name: name ?? 'Zm Two Inc', firstSlot: '08:30', firstRank: 2, slots: ['08:30'] })
+  await seedMover({
+    symbol: 'ZM2',
+    name: name ?? 'Zm Two Inc',
+    firstSlot: '08:30',
+    firstRank: 2,
+    slots: ['08:30'],
+    newsCheckedAt: nyAt('2026-11-23', '08:31').toISOString(),
+  })
   await seedMover({ symbol: 'NOPE', name: name ?? 'Nope Corp', firstSlot: '07:30', firstRank: 2, slots: ['07:30'] })
   await seedMover({ symbol: 'ZM3', name: name ?? 'Zm Three Ltd', firstSlot: '07:00', lastSlot: '07:30', lastRank: 3, slots: ['07:00', '07:30'] })
 }
@@ -81,6 +92,14 @@ test('the newest list shows when each stock first appeared, the lists that ran a
   await expect(zm1.getByTestId('mv-move')).toContainText('+30.0%')
   await expect(zm1.getByTestId('mv-move')).toContainText('US$104.00 · 8:30 AM')
   await expect(zm1.getByTestId('mv-sub')).toHaveText('Close US$80.00 · US$60K traded yesterday · 6 of the last 6 bars traded')
+  // the newest headline since the close, linked out; none for ZM2; no line for a stock never checked (NOPE)
+  await expect(zm1.getByTestId('mv-news')).toHaveText('News 8:20 AM · Zm One wins a contract')
+  await expect(zm1.getByTestId('mv-news').getByRole('link', { name: 'Zm One wins a contract' })).toHaveAttribute(
+    'href',
+    'https://finance.yahoo.com/news/zm1.html',
+  )
+  await expect(rows(page).nth(1).getByTestId('mv-news')).toHaveText('No headline since the close')
+  await expect(goneRows(page).nth(0).getByTestId('mv-news')).toHaveCount(0)
   // the stub prices every stock at US$112 after a close of 100
   await expect(zm1.getByTestId('mv-now')).toContainText('US$112.00')
   await expect(zm1.getByTestId('mv-now-close')).toHaveText('+12.0% today')
@@ -176,7 +195,7 @@ test('a settled morning shows its results, the record counts from the first-list
   // the notes, folded
   const notes = page.getByTestId('mv-notes')
   await expect(notes.locator('summary')).toHaveText(`Notes${NOTES.length} notes`)
-  await expect(notes.locator('summary')).toContainText('6 notes')
+  await expect(notes.locator('summary')).toContainText('7 notes')
   await expect(notes.getByText(NOTES[0])).toBeHidden()
   await notes.locator('summary').click()
   for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()

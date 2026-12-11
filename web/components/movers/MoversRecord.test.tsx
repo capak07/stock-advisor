@@ -48,6 +48,10 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   up30: null,
   up50: null,
   status: 'open',
+  newsTitle: null,
+  newsUrl: null,
+  newsAt: null,
+  newsCheckedAt: null,
   ...over,
 })
 

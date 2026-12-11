@@ -62,12 +62,16 @@ type RowDb = {
   up30: boolean | null
   up50: boolean | null
   status: MoverStatus
+  news_title: string | null
+  news_url: string | null
+  news_at: string | null
+  news_checked_at: string | null
 }
 
 const BUILD_COLUMNS = 'day, slot, base_day, cutoff, universe, answered, matched, dropped_split, listed, first_time, partial, settled_at'
 
 const ROW_COLUMNS =
-  'day, symbol, name, base_close, base_dollar, first_slot, first_rank, first_price, first_price_at, first_move, last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots, r_open, r_high, r_low, r_close, high_change, close_change, up30, up50, status'
+  'day, symbol, name, base_close, base_dollar, first_slot, first_rank, first_price, first_price_at, first_move, last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots, r_open, r_high, r_low, r_close, high_change, close_change, up30, up50, status, news_title, news_url, news_at, news_checked_at'
 
 const toBuild = (b: BuildDb): MoverBuild => ({
   day: b.day,
@@ -111,6 +115,10 @@ const toRow = (r: RowDb): MoverRow => ({
   up30: r.up30 ?? null,
   up50: r.up50 ?? null,
   status: r.status,
+  newsTitle: r.news_title ?? null,
+  newsUrl: r.news_url ?? null,
+  newsAt: r.news_at ?? null,
+  newsCheckedAt: r.news_checked_at ?? null,
 })
 
 /**

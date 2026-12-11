@@ -1250,6 +1250,10 @@ export async function seedMover(over: Partial<MoverRow> = {}) {
     up30: null,
     up50: null,
     status: 'open',
+    newsTitle: null,
+    newsUrl: null,
+    newsAt: null,
+    newsCheckedAt: null,
     ...over,
   }
   await sql`insert into premarket_movers ${sql({
@@ -1279,5 +1283,9 @@ export async function seedMover(over: Partial<MoverRow> = {}) {
     up30: r.up30,
     up50: r.up50,
     status: r.status,
+    news_title: r.newsTitle,
+    news_url: r.newsUrl,
+    news_at: r.newsAt,
+    news_checked_at: r.newsCheckedAt,
   })}`
 }

@@ -77,6 +77,10 @@ const ROW = {
   up30: null,
   up50: null,
   status: 'open',
+  news_title: 'Zcn wins a contract',
+  news_url: 'https://finance.yahoo.com/news/z.html',
+  news_at: '2026-12-10T13:30:00+00:00',
+  news_checked_at: '2026-12-10T13:36:00+00:00',
 }
 
 describe('loadMovers', () => {
@@ -158,6 +162,10 @@ describe('loadMovers', () => {
         up30: null,
         up50: null,
         status: 'open',
+        newsTitle: 'Zcn wins a contract',
+        newsUrl: 'https://finance.yahoo.com/news/z.html',
+        newsAt: '2026-12-10T13:30:00+00:00',
+        newsCheckedAt: '2026-12-10T13:36:00+00:00',
       },
     ])
     // explicit column lists, never `*`
@@ -165,6 +173,7 @@ describe('loadMovers', () => {
     expect(selects.every((s) => !s.includes('*'))).toBe(true)
     expect(selects.some((s) => s.includes('dropped_split'))).toBe(true)
     expect(selects.some((s) => s.includes('close_change'))).toBe(true)
+    expect(selects.some((s) => s.includes('news_title, news_url, news_at, news_checked_at'))).toBe(true)
   })
 
   it('gives numbers for a settled stock', async () => {

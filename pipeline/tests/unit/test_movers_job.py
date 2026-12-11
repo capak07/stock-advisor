@@ -3,6 +3,7 @@
 import contextlib
 import json
 from datetime import UTC, date, datetime, time
+from time import sleep
 
 import psycopg
 import pytest
@@ -19,7 +20,7 @@ from movers_data import D, J, answer, et, every5
 
 
 def test_the_slots_the_last_start_and_the_missing_tables_message():
-    assert job.SLOTS == ("07:00", "07:30", "08:00", "08:30", "09:00")
+    assert job.SLOTS == ("07:00", "07:30", "08:00", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55", "09:00")
     assert job.LAST_START == time(9, 15)
     assert job.MISSING == "tables missing: apply migration 0030"
 
@@ -27,7 +28,8 @@ def test_the_slots_the_last_start_and_the_missing_tables_message():
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # Tuesdays: New York on EST, then on EDT
 @pytest.mark.parametrize(("hh", "mm", "slot"), [
     (6, 59, None), (7, 0, "07:00"), (7, 29, "07:00"), (7, 30, "07:30"), (7, 59, "07:30"), (8, 0, "08:00"),
-    (8, 30, "08:30"), (9, 0, "09:00"), (9, 14, "09:00"), (9, 15, None), (9, 30, None), (16, 35, None),
+    (8, 30, "08:30"), (8, 34, "08:30"), (8, 35, "08:35"), (8, 44, "08:40"), (8, 55, "08:55"), (8, 59, "08:55"),
+    (9, 0, "09:00"), (9, 14, "09:00"), (9, 15, None), (9, 30, None), (16, 35, None),
 ])
 def test_the_slot_open_at_each_edge_in_both_dst_offsets(day, hh, mm, slot):
     now = et(day, hh, mm).astimezone(UTC)
@@ -128,6 +130,83 @@ def test_an_empty_universe_fails_before_any_scan():
     assert got == {"built": None, "universe": 0, "failed": "no active US stocks in symbols"}
 
 
+# --- the headline check ---
+
+SINCE, UNTIL = et(J, 16, 0), et(D, 8, 37)
+
+
+def item(title: str, url: str, at: datetime) -> dict:
+    return {"title": title, "url": url, "published_at": at.isoformat(), "outlet": "Yahoo Finance"}
+
+
+def test_each_listed_stock_gets_its_newest_headline_or_a_checked_none():
+    asked = []
+
+    def latest(symbol, since, until):
+        asked.append((symbol, since, until))
+        return {"AAA": item("Aaa wins a contract", "https://finance.yahoo.com/a", et(D, 8, 30)), "BBB": None}[symbol]
+
+    got = job.check_news(["AAA", "BBB"], SINCE, UNTIL, latest)
+    assert sorted(asked) == [("AAA", SINCE, UNTIL), ("BBB", SINCE, UNTIL)]
+    assert got == {
+        "AAA": {"news_title": "Aaa wins a contract", "news_url": "https://finance.yahoo.com/a",
+                "news_at": et(D, 8, 30), "news_checked_at": UNTIL},
+        "BBB": {"news_title": None, "news_url": None, "news_at": None, "news_checked_at": UNTIL},
+    }
+
+
+def test_a_failed_or_slow_check_leaves_the_stock_unchecked():
+    def latest(symbol, since, until):
+        if symbol == "BAD":
+            raise OSError("feed down")
+        if symbol == "SLOW":
+            sleep(0.5)
+        return None
+
+    got = job.check_news(["BAD", "SLOW", "OK"], SINCE, UNTIL, latest, budget=0.2)
+    assert list(got) == ["OK"]
+
+
+def test_only_a_web_link_is_kept_and_a_long_title_is_cut():
+    def latest(symbol, since, until):
+        return item("x" * 500, "javascript:alert(1)", et(D, 8, 0))
+
+    got = job.check_news(["AAA"], SINCE, UNTIL, latest)["AAA"]
+    assert got["news_url"] is None and got["news_title"] == "x" * job.TITLE_CHARS
+
+
+def test_a_build_checks_the_news_of_its_listed_stocks_from_the_base_days_close():
+    stored = {}
+
+    class Conn:
+        def transaction(self):
+            return contextlib.nullcontext()
+
+    def insert(conn, made, rows):
+        stored.update(made=made, rows=rows)
+        return len(rows)
+
+    asked = []
+
+    def latest(symbol, since, until):
+        asked.append((symbol, since, until))
+        if symbol == "BBB":
+            raise OSError("feed down")
+        return None
+
+    answers = {"AAA": answer(2.00, every5((7, 0), (7, 25), 2.40)), "BBB": answer(1.00, every5((7, 0), (7, 25), 1.50))}
+    universe = [Listing("AAA", Market.US, "Aaa Inc."), Listing("BBB", Market.US, "Bbb Inc.")]
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(job.store, "insert_build", insert)
+        got = build(Conn(), DUE, universe, lambda symbols: Scan(answers), lambda symbols: {}, lambda: et(D, 7, 33),
+                    news=latest)
+    assert got["news"] == {"checked": 1, "headlines": 0, "unchecked": 1}
+    assert sorted(asked) == [("AAA", et(J, 16, 0), et(D, 7, 33)), ("BBB", et(J, 16, 0), et(D, 7, 33))]
+    rows = {r["symbol"]: r for r in stored["rows"]}
+    assert rows["AAA"]["news_checked_at"] == et(D, 7, 33) and rows["AAA"]["news_title"] is None
+    assert "news_checked_at" not in rows["BBB"]  # not checked: the stored news stays as it was
+
+
 # --- main ---
 
 
@@ -138,7 +217,7 @@ def test_an_empty_universe_fails_before_any_scan():
 ])
 def test_main_prints_one_json_line_and_fails_only_on_a_failed_summary(monkeypatch, capsys, summary, code):
     monkeypatch.setattr(job, "connect", lambda url: contextlib.nullcontext(object()))
-    monkeypatch.setattr(job, "run_job", lambda conn, now_utc: summary)
+    monkeypatch.setattr(job, "run_job", lambda conn, now_utc, **kw: summary)
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     assert job.main() == code
     out = capsys.readouterr().out
@@ -147,7 +226,7 @@ def test_main_prints_one_json_line_and_fails_only_on_a_failed_summary(monkeypatc
 
 
 def test_main_skips_with_exit_0_while_the_tables_are_missing(monkeypatch, capsys):
-    def missing(conn, now_utc):
+    def missing(conn, now_utc, **kw):
         raise psycopg.errors.UndefinedTable('relation "premarket_mover_builds" does not exist')
 
     monkeypatch.setattr(job, "connect", lambda url: contextlib.nullcontext(object()))
@@ -158,7 +237,7 @@ def test_main_skips_with_exit_0_while_the_tables_are_missing(monkeypatch, capsys
 
 
 def test_main_lets_any_other_error_fail_the_job(monkeypatch):
-    def broken(conn, now_utc):
+    def broken(conn, now_utc, **kw):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(job, "connect", lambda url: contextlib.nullcontext(object()))

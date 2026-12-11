@@ -1,6 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from xml.etree.ElementTree import ParseError
 
-from advisor.daytrade.news import headlines
+import pytest
+
+from advisor.daytrade.news import headlines, latest_between
 
 FEED = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel>
@@ -41,3 +44,28 @@ def test_headlines_failures_give_empty_list():
 
     assert headlines(boom, "AAPL", NOW) == []
     assert headlines(lambda u: "<not xml", "AAPL", NOW) == []
+
+
+def test_latest_between_newest_inside_the_window():
+    since = datetime(2026, 11, 9, 21, tzinfo=UTC)  # the previous close
+    until = datetime(2026, 11, 10, 14, 30, tzinfo=UTC)
+    out = latest_between(lambda u: FEED, "SHOP.TO", since, until)
+    # 15:00 is after `until`; 14:00 is the newest inside; 9 Nov 20:00 is before `since`.
+    assert out == {"title": "Shopify jumps on earnings", "url": "https://finance.yahoo.com/news/a.html",
+                   "published_at": "2026-11-10T14:00:00+00:00", "outlet": "Reuters"}
+
+
+def test_latest_between_edges_and_none():
+    at_since = datetime(2026, 11, 10, 15, tzinfo=UTC)
+    assert latest_between(lambda u: FEED, "SHOP.TO", at_since, NOW) is None  # published exactly at `since` is out
+    assert latest_between(lambda u: FEED, "SHOP.TO", at_since - timedelta(seconds=1), at_since)["title"] == "Newest"
+
+
+def test_latest_between_raises_when_not_checked():
+    def boom(_):
+        raise OSError("down")
+
+    with pytest.raises(OSError):
+        latest_between(boom, "AAPL", NOW - timedelta(hours=12), NOW)
+    with pytest.raises(ParseError):
+        latest_between(lambda u: "<not xml", "AAPL", NOW - timedelta(hours=12), NOW)

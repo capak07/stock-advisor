@@ -14,7 +14,9 @@ SQL = (ROOT / "supabase" / "manual" / "movers_dispatch_cron.sql").read_text(enco
 EXTENDED = (ROOT / ".github" / "workflows" / "extended.yml").read_text(encoding="utf-8")
 
 CALL = "'select public.dispatch_movers_workflow()'"
-STARTS = [(h, m) for h in (11, 12, 13) for m in (1, 31)] + [(14, 1)]  # the two build lines, in UTC
+STARTS = sorted([(h, m) for h in (11, 12, 13) for m in (1, 31)] + [(14, 1)]
+                + [(h, m) for h in (12, 13) for m in (36, 41, 46, 51, 56)])  # the three build lines, in UTC
+SLOTS = ["07:00", "07:30", "08:00", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55", "09:00"]
 
 
 def test_it_starts_only_by_dispatch():
@@ -48,15 +50,19 @@ def test_the_sql_dispatches_movers_yml_on_main_and_is_locked_down():
 
 def test_the_sql_schedules_the_builds_and_the_settle_in_both_offsets():
     assert f"cron.schedule('movers-dispatch-build', '1,31 11-13 * * 1-5', {CALL})" in SQL
+    assert f"cron.schedule('movers-dispatch-build-5min', '36,41,46,51,56 12,13 * * 1-5', {CALL})" in SQL
     assert f"cron.schedule('movers-dispatch-build-last', '1 14 * * 1-5', {CALL})" in SQL
     assert f"cron.schedule('movers-dispatch-settle', '35 20,21,22 * * 1-5', {CALL})" in SQL
-    assert SQL.count("cron.schedule(") == 3
+    assert SQL.count("cron.schedule(") == 4
 
 
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # EST, EDT
-def test_the_scheduled_starts_build_the_five_lists_and_nothing_else(day):
+def test_the_scheduled_starts_build_the_ten_lists_and_nothing_else(day):
     due = [due_build(datetime(day.year, day.month, day.day, h, m, tzinfo=UTC)) for h, m in STARTS]
-    assert [d.slot for d in due if d] == ["07:00", "07:30", "08:00", "08:30", "09:00"]
+    slots = [d.slot for d in due if d]
+    # in winter the five-minute line's hour-off starts land at 7:36 to 7:56 AM: the 7:30 slot, stored by then
+    assert sorted(set(slots)) == SLOTS
+    assert [s for s in slots if s != "07:30"] == [s for s in SLOTS if s != "07:30"]
 
 
 @pytest.mark.parametrize(("day", "hours"), [(date(2026, 12, 8), [21, 22]), (date(2026, 7, 7), [20, 21, 22])])
@@ -68,5 +74,6 @@ def test_the_settle_starts_are_4_35_pm_new_york_and_an_hour_later(day, hours):
 def test_the_sql_names_its_migration_and_says_how_to_check_and_remove_it():
     assert "0030" in SQL.split("create extension")[0]
     assert "net._http_response" in SQL and "cron.job_run_details" in SQL
-    for name in ("movers-dispatch-build", "movers-dispatch-build-last", "movers-dispatch-settle"):
+    for name in ("movers-dispatch-build", "movers-dispatch-build-5min", "movers-dispatch-build-last",
+                 "movers-dispatch-settle"):
         assert f"cron.unschedule('{name}')" in SQL

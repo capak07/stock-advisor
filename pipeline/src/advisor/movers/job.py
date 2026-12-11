@@ -1,7 +1,8 @@
 """The Pre-market movers job: settle the earlier mornings, then build the slot open now.
 
-Five builds a US trading day, one per slot: 7:00, 7:30, 8:00, 8:30 and 9:00 AM New York time. A slot is open from
-its time until the next slot's (the 9:00 slot until LAST_START, 9:15). A run builds the open slot when it is not
+Ten builds a US trading day, one per slot: 7:00, 7:30, 8:00 and 8:30, then every five minutes from 8:35 to 9:00 AM
+New York time (owner 2026-12-11: news at 8:30 can make a stock match by 8:55). A slot is open from its time until the
+next slot's (the 9:00 slot until LAST_START, 9:15). A run builds the open slot when it is not
 stored yet: the stocks moving in the pre-market as of the run, measured from the close of the session before
 (advisor.movers.rule), the top TOP by move. The cutoff is when the scan starts, read after the settle, so a build
 that starts late in its slot is built with its real "as of" time. A slot with no build by the next slot's time is
@@ -12,6 +13,11 @@ No build starts from LAST_START: a scan takes minutes, and once the regular sess
 new day. A scan that still ends at or after the 9:30 open writes nothing and fails. Nothing is written when Yahoo
 answered for fewer than FAILED_BELOW of the universe (a failed scan, with no marker: a later start in the same slot
 builds it as usual); a build with fewer than PARTIAL_BELOW answered is stored and marked partial.
+
+When `run_job` is given a news fetch (`main` gives it Yahoo Finance's headline feed), a build also looks up each listed
+stock's newest headline published since the base day's close (`check_news`): a note for the page, never part of the
+rule. A stock whose feed failed or did not answer within NEWS_BUDGET keeps the headline stored by an earlier build;
+a stored headline is only ever replaced by a newer one.
 
 Each run first settles every morning whose session closed at least 30 minutes ago (`evening_j`), as the Pre & after
 hours job does: a stock with a bar on its day gets that session's open, high, low and close from Yahoo's daily bars
@@ -34,6 +40,7 @@ import sys
 import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dtime
@@ -43,7 +50,8 @@ import psycopg
 
 from advisor.collectors.base import PartialFetch
 from advisor.collectors.yfinance_bars import YFinanceBars
-from advisor.daytrade.bars import OPEN, YahooClient
+from advisor.daytrade.bars import OPEN, YahooClient, _http_get
+from advisor.daytrade.news import latest_between
 from advisor.daytrade.scan import Listing
 from advisor.extended.job import ERROR_CHARS, BarFetch, Clock, Scanner, row_result
 from advisor.extended.rule import (
@@ -72,9 +80,16 @@ from advisor.training.prices import training_download
 
 log = logging.getLogger(__name__)
 
-SLOTS = ("07:00", "07:30", "08:00", "08:30", "09:00")
+SLOTS = ("07:00", "07:30", "08:00", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55", "09:00")
 LAST_START = dtime(9, 15)  # no build is started from here until the open: the scan must end before 9:30
 MISSING = "tables missing: apply migration 0030"
+NEWS_WORKERS = 8  # feeds asked at once
+NEWS_BUDGET = 40.0  # seconds: a headline is a note, and a slow feed must not hold the list back
+TITLE_CHARS = 300
+
+# The newest headline for a symbol published after `since` and at or before `until` (advisor.daytrade.news's
+# latest_between shape: title, url, published_at), None when there is none; raises when the feed could not be read.
+NewsFetch = Callable[[str, datetime, datetime], dict | None]
 
 _SLOT_TIMES = tuple(dtime.fromisoformat(slot) for slot in SLOTS)
 
@@ -151,6 +166,48 @@ def list_rows(
     return counts, rows
 
 
+def _news_fields(found: dict | None, checked_at: datetime) -> dict:
+    if found is None:
+        return {"news_title": None, "news_url": None, "news_at": None, "news_checked_at": checked_at}
+    url = found.get("url") or ""
+    return {
+        "news_title": found["title"][:TITLE_CHARS],
+        "news_url": url if url.startswith(("https://", "http://")) else None,  # the page links only to the web
+        "news_at": datetime.fromisoformat(found["published_at"]),
+        "news_checked_at": checked_at,
+    }
+
+
+def check_news(
+    symbols: Sequence[str],
+    since: datetime,
+    until: datetime,
+    latest: NewsFetch,
+    *,
+    workers: int = NEWS_WORKERS,
+    budget: float = NEWS_BUDGET,
+) -> dict[str, dict]:
+    """The news columns (store.NEWS_COLUMNS) of each symbol whose feed answered within `budget` seconds: its newest
+    headline published after `since` and at or before `until`, or a checked none. A symbol whose fetch raised or did
+    not finish in time is left out (not checked)."""
+    out: dict[str, dict] = {}
+    if not symbols:
+        return out
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = {pool.submit(latest, symbol, since, until): symbol for symbol in symbols}
+        done, _ = wait(futures, timeout=budget)
+        for future in done:
+            symbol = futures[future]
+            try:
+                out[symbol] = _news_fields(future.result(), until)
+            except Exception:  # noqa: BLE001 - a note only: this stock keeps what is stored
+                log.warning("headline check for %s failed", symbol, exc_info=True)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return {symbol: out[symbol] for symbol in symbols if symbol in out}
+
+
 def build(
     conn: psycopg.Connection,
     due: Due,
@@ -158,11 +215,13 @@ def build(
     scanner: Scanner,
     splits: Splits,
     now: Clock,
+    news: NewsFetch | None = None,
 ) -> dict:
     """Scan the universe and store the build `due` in one transaction after all reading. Returns the summary keys:
     `built` (the label stored, else None), `universe`, `answered`, `partial`, `matched`, `dropped_split`, `listed`
-    and `first_time`; `skipped` when another run stored the slot first; `failed` on a failed build (no stocks, too
-    few answered, or `now` after the scan at or past the 9:30 open): nothing is written then."""
+    and `first_time`; `news` (how many listed stocks were checked, had a headline, were not checked) when `news` is
+    given and the build lists any; `skipped` when another run stored the slot first; `failed` on a failed build (no
+    stocks, too few answered, or `now` after the scan at or past the 9:30 open): nothing is written then."""
     names = {listing.symbol: listing.name for listing in universe}
     symbols = sorted(names)
     summary: dict = {"built": None, "universe": len(symbols)}
@@ -203,6 +262,14 @@ def build(
 
     counts, rows = list_rows(due, found, names, events)
     summary.update(counts)
+    if news is not None and rows:
+        since = datetime.combine(due.base_day, market_close_et(due.base_day), tzinfo=ET)
+        checked = check_news([row["symbol"] for row in rows], since, now(), news)
+        summary["news"] = {"checked": len(checked),
+                           "headlines": sum(1 for f in checked.values() if f["news_title"] is not None),
+                           "unchecked": len(rows) - len(checked)}
+        for row in rows:
+            row.update(checked.get(row["symbol"], {}))
     made = {"day": due.day, "slot": due.slot, "base_day": due.base_day, "cutoff": due.cutoff,
             "universe": len(symbols), "answered": answered, "matched": counts["matched"],
             "dropped_split": counts["dropped_split"], "listed": counts["listed"], "partial": partial}
@@ -282,9 +349,10 @@ def run_job(
     splits: Splits | None = None,
     now: Clock | None = None,
     clock: Callable[[], float] = time.monotonic,
+    news: NewsFetch | None = None,
 ) -> dict:
     """Settle at `now_utc`, then build the slot open when the settle is done, if it is not stored; returns the
-    summary (see the module docstring). `now` is the wall clock (by default the real one): read after the settle
+    summary (see the module docstring). `news` None checks no headlines. `now` is the wall clock (by default the real one): read after the settle
     for the slot due and its cutoff, and again after the scan. The first statement reads premarket_mover_builds, so
     missing tables raise psycopg.errors.UndefinedTable before any fetch."""
     started = clock()
@@ -299,7 +367,7 @@ def run_job(
         summary.update(built=None, skipped=f"{due.label} is stored")
     else:
         universe = [listing for listing in repo.daytrade_listings(conn) if listing.market is Market.US]
-        summary.update(build(conn, due, universe, scanner or _yahoo_scanner, splits, wall))
+        summary.update(build(conn, due, universe, scanner or _yahoo_scanner, splits, wall, news))
     summary["seconds"] = round(clock() - started, 1)
     return summary
 
@@ -312,12 +380,16 @@ def _wall_clock() -> datetime:
     return datetime.now(UTC)
 
 
+def _yahoo_news(symbol: str, since: datetime, until: datetime) -> dict | None:
+    return latest_between(_http_get, symbol, since, until)
+
+
 def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # it logs an ERROR line per 404
     try:
         with connect(os.environ["DATABASE_URL"]) as conn:
-            summary = run_job(conn, datetime.now(UTC))
+            summary = run_job(conn, datetime.now(UTC), news=_yahoo_news)
     except psycopg.errors.UndefinedTable:  # migration 0030 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))

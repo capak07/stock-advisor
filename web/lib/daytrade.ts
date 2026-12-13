@@ -451,23 +451,60 @@ export const NO_REPLAY_NOTE =
   'No replay: the stock had fewer than 20 full days of 5-minute history, so its 10,000 replays could not run.'
 export const NO_REPLAY_CHIP = 'No replay'
 
-const average = (values: readonly number[]): number | null => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null)
+/**
+ * The signals of one finished day with the same outcome, lists and replay state, summed: a row of the daytrade_record
+ * view (migration 0033), or one signal (recordGroup).
+ */
+export interface RecordGroup {
+  day: string
+  status: SignalStatus
+  /** In the skill's top 3; null when unknown (no skill rank field before migration 0014): never "not picked". */
+  skill: boolean | null
+  /** Shown in the after-costs top 3 that day. */
+  best: boolean
+  noReplay: boolean
+  otherSkip: boolean
+  count: number
+  /** How many have a gross R, and its sum; the same after costs. */
+  grossN: number
+  grossSum: number
+  netN: number
+  netSum: number
+}
+
+/** One signal as a group of one. */
+export const recordGroup = (r: RecordRow): RecordGroup => ({
+  day: r.day,
+  status: r.status,
+  skill: r.skillRank === undefined ? null : r.skillRank !== null,
+  best: r.bestRank !== null,
+  noReplay: r.noReplay === true,
+  otherSkip: r.otherSkip === true,
+  count: 1,
+  grossN: r.grossR === null ? 0 : 1,
+  grossSum: r.grossR ?? 0,
+  netN: r.netR === null ? 0 : 1,
+  netSum: r.netR ?? 0,
+})
 
 /** Finished signals only: an open one on a finished day (never finalized) counts nowhere. */
-function summarize(rows: readonly RecordRow[], days: readonly string[]): RecordSummary {
+function summarize(groups: readonly RecordGroup[], days: readonly string[]): RecordSummary {
   const within = new Set(days)
-  const mine = rows.filter((r) => within.has(r.day) && r.status !== 'open')
-  const nets = mine.map((r) => r.netR).filter((r): r is number => r !== null)
-  const grosses = mine.map((r) => r.grossR).filter((r): r is number => r !== null)
+  const mine = groups.filter((g) => within.has(g.day) && g.status !== 'open')
+  const total = (of: (g: RecordGroup) => number): number => mine.reduce((sum, g) => sum + of(g), 0)
+  const ended = (status: SignalStatus): number => total((g) => (g.status === status ? g.count : 0))
+  const grossN = total((g) => g.grossN)
+  const netN = total((g) => g.netN)
+  const netSum = total((g) => g.netSum)
   return {
     days: days.length,
-    count: mine.length,
-    target: mine.filter((r) => r.status === 'target').length,
-    stop: mine.filter((r) => r.status === 'stop').length,
-    flat: mine.filter((r) => r.status === 'flat').length,
-    avgGrossR: average(grosses),
-    avgNetR: average(nets),
-    sumNetR: nets.reduce((a, b) => a + b, 0),
+    count: total((g) => g.count),
+    target: ended('target'),
+    stop: ended('stop'),
+    flat: ended('flat'),
+    avgGrossR: grossN ? total((g) => g.grossSum) / grossN : null,
+    avgNetR: netN ? netSum / netN : null,
+    sumNetR: netSum,
   }
 }
 
@@ -487,23 +524,38 @@ export function shortRecordLine(record: TrackRecordData): string | null {
 /** The line in place of the track record before the first finished day; null once there is one (a list with no finished trade shows a dash row). */
 export const recordEmptyLine = (t: RecordSummary): string | null => (t.days === 0 ? NO_RECORD : null)
 
-const windows = (rows: readonly RecordRow[], doneDays: readonly string[]): ListRecord => ({
-  last20: summarize(rows, doneDays.slice(0, 20)),
-  last60: summarize(rows, doneDays.slice(0, 60)),
+const windows = (groups: readonly RecordGroup[], doneDays: readonly string[]): ListRecord => ({
+  last20: summarize(groups, doneDays.slice(0, 20)),
+  last60: summarize(groups, doneDays.slice(0, 60)),
 })
 
 /**
- * Each list's outcomes over the last 20 and 60 finished days (`doneDays` newest first); a signal in both
- * lists counts in both. A row without the skill rank field (migration 0014 not applied) may be a skill
- * pick, so it never counts as not picked.
+ * Each list's outcomes over the last 20 and 60 finished days (`doneDays` newest first), from summed groups; a
+ * signal in both lists counts in both. A group of unknown skill (migration 0014 not applied) may hold skill
+ * picks, so it never counts as not picked.
  */
-export function trackRecord(rows: readonly RecordRow[], doneDays: readonly string[]): TrackRecordData {
-  const skill = rows.filter((r) => r.skillRank != null)
+export function recordFromGroups(groups: readonly RecordGroup[], doneDays: readonly string[]): TrackRecordData {
+  const skill = groups.filter((g) => g.skill === true)
   return {
     skill: windows(skill, doneDays),
-    skillNoReplay: windows(skill.filter((r) => r.noReplay === true), doneDays),
-    skillReplay: windows(skill.filter((r) => r.noReplay !== true && r.otherSkip !== true), doneDays),
-    costs: windows(rows.filter((r) => r.bestRank !== null), doneDays),
-    passed: windows(rows.filter((r) => r.skillRank === null && r.bestRank === null), doneDays),
+    skillNoReplay: windows(skill.filter((g) => g.noReplay), doneDays),
+    skillReplay: windows(skill.filter((g) => !g.noReplay && !g.otherSkip), doneDays),
+    costs: windows(groups.filter((g) => g.best), doneDays),
+    passed: windows(groups.filter((g) => g.skill === false && !g.best), doneDays),
   }
+}
+
+/** The same record from every signal. */
+export const trackRecord = (rows: readonly RecordRow[], doneDays: readonly string[]): TrackRecordData =>
+  recordFromGroups(rows.map(recordGroup), doneDays)
+
+/** The daytrade_record view is missing (migration 0033 not applied yet): PostgREST's PGRST205 or Postgres' 42P01. */
+export function isMissingRecordView(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { message } = error as { message?: unknown }
+  return (
+    typeof message === 'string' &&
+    message.includes('daytrade_record') &&
+    (message.includes('schema cache') || message.includes('does not exist'))
+  )
 }

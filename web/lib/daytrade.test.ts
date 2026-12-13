@@ -10,6 +10,7 @@ import {
   hasRun,
   historyLine,
   isFresh,
+  isMissingRecordView,
   isLive,
   noTradeLine,
   oddsLine,
@@ -18,6 +19,8 @@ import {
   answerOf,
   rangeLine,
   recordEmptyLine,
+  recordFromGroups,
+  recordGroup,
   shares,
   shortRecordLine,
   sharesLine,
@@ -31,6 +34,7 @@ import {
   trackRecord,
   whyNotTop3,
   type DayRow,
+  type RecordGroup,
   type RecordRow,
   type Signal,
 } from './daytrade'
@@ -492,6 +496,64 @@ describe('trackRecord', () => {
 
   it('labels the record as paper, for each list', () => {
     expect(TRACK_LABEL).toBe("Paper: what each list's trades would have done.")
+  })
+
+  it('gives the same record from the summed groups (the daytrade_record view) as from every signal', () => {
+    const signals = [
+      row(days[0], 'target', 2, 1.9, { skillRank: 1, bestRank: null, noReplay: true }),
+      row(days[0], 'stop', -1, -1.1, { skillRank: 2, bestRank: null }),
+      row(days[0], 'stop', -1, -1.2, { skillRank: 3, bestRank: 2, otherSkip: true }),
+      row(days[0], 'flat', 0.5, 0.2, { skillRank: null, bestRank: null }),
+      row(days[0], 'flat', 0.25, null, { skillRank: null, bestRank: null }),
+      row(days[1], 'stop', -1, -1.3, { skillRank: null, bestRank: null, noReplay: true }),
+      row(days[1], 'stop', -1, -1.35, { skillRank: null, bestRank: null, noReplay: true }),
+      row(days[2], 'open', null, null, { skillRank: null, bestRank: null }),
+      row(days[22], 'target', 2, 1.8, { skillRank: null, bestRank: 1 }),
+      row(days[22], 'target', null, null, { skillRank: null, bestRank: null }),
+    ]
+    // as the view sums them: one group per day, outcome, list and replay state
+    const groups = new Map<string, RecordGroup>()
+    for (const s of signals) {
+      const g = recordGroup(s)
+      const key = [g.day, g.status, g.skill, g.best, g.noReplay, g.otherSkip].join()
+      const sum = groups.get(key)
+      groups.set(
+        key,
+        sum
+          ? { ...sum, count: sum.count + 1, grossN: sum.grossN + g.grossN, grossSum: sum.grossSum + g.grossSum, netN: sum.netN + g.netN, netSum: sum.netSum + g.netSum }
+          : g,
+      )
+    }
+    expect(groups.size).toBeLessThan(signals.length)
+    const summed = recordFromGroups([...groups.values()], days)
+    const each = trackRecord(signals, days)
+    for (const list of ['skill', 'skillNoReplay', 'skillReplay', 'costs', 'passed'] as const) {
+      for (const window of ['last20', 'last60'] as const) {
+        const { avgGrossR, avgNetR, sumNetR, ...counts } = summed[list][window]
+        const want = each[list][window]
+        expect(counts).toEqual({ days: want.days, count: want.count, target: want.target, stop: want.stop, flat: want.flat })
+        if (want.avgGrossR !== null) expect(avgGrossR).toBeCloseTo(want.avgGrossR, 12)
+        else expect(avgGrossR).toBeNull()
+        if (want.avgNetR !== null) expect(avgNetR).toBeCloseTo(want.avgNetR, 12)
+        else expect(avgNetR).toBeNull()
+        expect(sumNetR).toBeCloseTo(want.sumNetR, 12)
+      }
+    }
+    expect(summed.passed.last20).toMatchObject({ count: 4, flat: 2, stop: 2 })
+  })
+
+  it('a summed group of unknown skill (before migration 0014) is never counted as not picked', () => {
+    const g: RecordGroup = { day: days[0], status: 'stop', skill: null, best: false, noReplay: false, otherSkip: false, count: 3, grossN: 3, grossSum: -3, netN: 3, netSum: -3.3 }
+    const t = recordFromGroups([g], days)
+    expect([t.skill.last20.count, t.passed.last20.count, t.costs.last20.count]).toEqual([0, 0, 0])
+  })
+
+  it('knows the daytrade_record view is missing (migration 0033 not applied yet)', () => {
+    expect(isMissingRecordView(new Error("Could not find the table 'public.daytrade_record' in the schema cache"))).toBe(true)
+    expect(isMissingRecordView(new Error('relation "public.daytrade_record" does not exist'))).toBe(true)
+    expect(isMissingRecordView(new Error('JWT expired'))).toBe(false)
+    expect(isMissingRecordView(new Error("Could not find the table 'public.daytrade_days' in the schema cache"))).toBe(false)
+    expect(isMissingRecordView(null)).toBe(false)
   })
 })
 

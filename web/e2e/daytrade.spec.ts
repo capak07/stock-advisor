@@ -10,6 +10,15 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * MIN)
 const pinServerClock = (page: Page, at: Date) =>
   page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
 const before = (at: Date, minutes: number) => new Date(at.getTime() - minutes * MIN)
+/**
+ * Moves the page's clock on a minute at a time until `refreshed` holds: the page streams in behind the loading
+ * frame, so its refresh timer can start a moment after the server's text is on screen.
+ */
+const tickUntil = (page: Page, refreshed: () => Promise<void>) =>
+  expect(async () => {
+    await page.clock.runFor(61_000)
+    await refreshed()
+  }).toPass({ timeout: 15_000 })
 const skillSection = (page: Page) => page.getByRole('region', { name: "The skill's top 3" })
 const costSection = (page: Page) => page.getByRole('region', { name: 'Top 3 after your costs' })
 /** The after-costs top 3's cards. */
@@ -400,8 +409,7 @@ test('the page refreshes itself while the day is scanning', async ({ page }) => 
   await expect(page.getByTestId('daytrade-status')).toHaveText(/^Scanning/)
   await expect(page.getByTestId('daytrade-live')).toHaveText('Live · updates every minute')
   await sql`update daytrade_days set status = 'failed', error = 'the scan failed: test' where day = ${today()}`
-  await page.clock.runFor(61_000)
-  await expect(page.getByTestId('daytrade-status')).toHaveText(/^Today's scan failed: the scan failed: test/)
+  await tickUntil(page, () => expect(page.getByTestId('daytrade-status')).toHaveText(/^Today's scan failed: the scan failed: test/, { timeout: 1_000 }))
 })
 
 test('a status chip flips when its status changes on a refresh, not on the first render', async ({ page }) => {
@@ -415,8 +423,7 @@ test('a status chip flips when its status changes on a refresh, not on the first
   await expect(chip).toHaveText('Fresh')
   await expect(chip).not.toHaveClass(/flip/)
   await sql`update daytrade_signals set status = 'target', exit_at = now(), exit_price = 70.85, gross_r = 2, net_r = 0.69 where symbol = 'TGTX'`
-  await page.clock.runFor(61_000)
-  await expect(chip).toHaveText('Target hit')
+  await tickUntil(page, () => expect(chip).toHaveText('Target hit', { timeout: 1_000 }))
   await expect(chip).toHaveClass('chip target flip')
 })
 

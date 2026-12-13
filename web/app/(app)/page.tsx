@@ -7,7 +7,7 @@ import { PortfolioSummary } from '@/components/today/PortfolioSummary'
 import { ownerClient } from '@/lib/auth'
 import { loadHoldingActions } from '@/lib/data/actions'
 import { loadBestChances } from '@/lib/data/best-chance'
-import { loadDaytrade } from '@/lib/data/daytrade'
+import { loadDaytradeToday } from '@/lib/data/daytrade'
 import { loadMonitorFeed } from '@/lib/data/monitor'
 import { loadPicks } from '@/lib/data/picks'
 import { loadPortfolio, portfolioViewOf } from '@/lib/data/portfolio'
@@ -34,7 +34,7 @@ export default async function TodayPage() {
     loadPortfolio(supabase),
     loadHoldingActions(supabase),
     loadMonitorFeed(supabase),
-    loadDaytrade(supabase, nyTime(now).day),
+    loadDaytradeToday(supabase, nyTime(now).day),
     loadPicks(supabase),
   ])
   const today = todayInToronto()

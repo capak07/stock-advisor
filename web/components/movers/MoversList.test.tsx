@@ -203,6 +203,25 @@ describe('MoversList', () => {
     expect(cells[3]).toContain('<div class="sub num gain">close +4.5%</div>')
     expect(cells[4]).toContain('<span class="num loss">close −12.5%</span>')
     expect(cells[4]).toContain('<div class="sub num">high +25.0%</div>')
+    // no open, high and close stored: no line from the open
+    expect(html).not.toContain('mv-open')
+  })
+
+  it('adds the result from the open under the result (owner 2026-12-14)', () => {
+    const gnln = { status: 'settled' as const, firstPrice: 1.15, rOpen: 1.33, rHigh: 1.74, rLow: 1.02, rClose: 1.15 }
+    const rows = [
+      row({ symbol: 'ZA', lastRank: 1, ...gnln, highChange: 0.513, closeChange: 0, up30: true, up50: true }),
+      row({ symbol: 'ZB', lastRank: 2, ...gnln, rOpen: 1.2, rHigh: 1.31, rClose: 1.08, highChange: 0.139, closeChange: -0.061, up30: false, up50: false }),
+    ]
+    const html = renderToStaticMarkup(<MoversList morning={{ ...M, rows }} now={AT_840} />)
+    const cells = rowsOf(html).map((r) => cellOf(r, 'mv-result'))
+    expect(cells.map(text)).toEqual([
+      'ResultUp 50%close 0.0%from the open: high +30.8%, close −13.5%',
+      'Resultclose −6.1%high +13.9%from the open: high +9.2%, close −10.0%',
+    ])
+    expect(cells[0]).toContain(
+      '<div class="sub num xf-start-sub" data-testid="mv-open"><span>from the open:</span> <span>high +30.8%,</span> <span>close −13.5%</span></div>',
+    )
   })
 
   it('says when the newest list has no stock, with its lists line and no table', () => {

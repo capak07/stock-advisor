@@ -24,6 +24,7 @@ import {
   newestBuild,
   recordOf,
   resultCell,
+  fromOpen,
   sinceLabel,
   slotsOf,
   stockSub,
@@ -200,15 +201,35 @@ describe('a morning', () => {
     expect(resultCell(row({ status: 'void' }))).toEqual({ kind: 'text', text: 'Void: split' })
     expect(resultCell(row({ status: 'no_price' }))).toEqual({ kind: 'text', text: 'No price' })
     const settled = { status: 'settled' as const, highChange: 0.5, closeChange: 0.0417, up30: true, up50: true }
-    expect(resultCell(row(settled))).toEqual({ kind: 'up', word: 'Up 50%', close: 'close +4.2%', closeChange: 0.0417 })
+    expect(resultCell(row(settled))).toEqual({ kind: 'up', word: 'Up 50%', close: 'close +4.2%', closeChange: 0.0417, open: null })
     expect(resultCell(row({ ...settled, highChange: 0.31, up50: false }))).toMatchObject({ kind: 'up', word: 'Up 30%' })
     expect(resultCell(row({ ...settled, highChange: 0.25, closeChange: -0.125, up30: false, up50: false }))).toEqual({
       kind: 'close',
       close: 'close −12.5%',
       closeChange: -0.125,
       high: 'high +25.0%',
+      open: null,
     })
     expect(resultCell(row({ status: 'settled' }))).toEqual({ kind: 'text', text: 'No price' })
+  })
+
+  it('adds the result from the open (owner 2026-12-14)', () => {
+    // GNLN on Fri 2026-12-11: first listed at US$1.15 (9:00), opened US$1.33, high US$1.74, closed US$1.15
+    const gnln = { status: 'settled' as const, firstPrice: 1.15, rOpen: 1.33, rHigh: 1.74, rLow: 1.02, rClose: 1.15 }
+    const up = row({ ...gnln, highChange: 0.513, closeChange: 0, up30: true, up50: true })
+    expect(fromOpen(up)).toBe('from the open: high +30.8%, close −13.5%')
+    expect(resultCell(up)).toMatchObject({ kind: 'up', word: 'Up 50%', open: 'from the open: high +30.8%, close −13.5%' })
+    const down = row({ ...gnln, rOpen: 1.2, rHigh: 1.31, rClose: 1.08, highChange: 0.139, closeChange: -0.061, up30: false, up50: false })
+    expect(resultCell(down)).toMatchObject({ kind: 'close', open: 'from the open: high +9.2%, close −10.0%' })
+    // without a full open, high and close (or with a zero open) there is no line
+    expect(fromOpen(row({ ...gnln, rOpen: null }))).toBeNull()
+    expect(fromOpen(row({ ...gnln, rHigh: null }))).toBeNull()
+    expect(fromOpen(row({ ...gnln, rClose: null }))).toBeNull()
+    expect(fromOpen(row({ ...gnln, rOpen: 0 }))).toBeNull()
+    // never for a stock not settled, void or without a price
+    expect(fromOpen(row({ ...gnln, status: 'open' }))).toBeNull()
+    expect(fromOpen(row({ ...gnln, status: 'void' }))).toBeNull()
+    expect(resultCell(row({ ...gnln, status: 'void' }))).toEqual({ kind: 'text', text: 'Void: split' })
   })
 
   it('prices a stock now from its first-listed price, and not from a quote older than its listing', () => {

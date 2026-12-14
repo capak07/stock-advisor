@@ -151,7 +151,7 @@ test('a settled morning shows its results, the record counts from the first-list
   await seedMoverBuild({ slot: '07:00', listed: 4, matched: 4, firstTime: 4, settledAt })
   const settled = { status: 'settled' as const, up30: false, up50: false }
   await seedMover({ symbol: 'ZS1', ...settled, highChange: 0.5, closeChange: 0.045, up30: true, up50: true })
-  await seedMover({ symbol: 'ZS2', firstRank: 2, baseDollar: 900_000, ...settled, highChange: 0.25, closeChange: -0.125 })
+  await seedMover({ symbol: 'ZS2', firstRank: 2, baseDollar: 900_000, ...settled, highChange: 0.25, closeChange: -0.125, rOpen: 110, rHigh: 125, rLow: 85, rClose: 87.5 })
   await seedMover({ symbol: 'ZS3', firstRank: 3, status: 'void' })
   await seedMover({ symbol: 'ZS4', firstRank: 4, status: 'no_price' })
   const fri = { day: '2026-11-20' }
@@ -166,6 +166,8 @@ test('a settled morning shows its results, the record counts from the first-list
   await expect(results.nth(0)).toContainText('close +4.5%')
   await expect(results.nth(1)).toContainText('close −12.5%')
   await expect(results.nth(1)).toContainText('high +25.0%')
+  await expect(results.nth(1).getByTestId('mv-open')).toHaveText('from the open: high +13.6%, close −20.5%')
+  await expect(results.nth(0).getByTestId('mv-open')).toHaveCount(0)
   await expect(results.nth(2)).toContainText('Void: split')
   await expect(results.nth(3)).toContainText('No price')
   // every stock settled: no Price now and no Refresh
@@ -213,6 +215,23 @@ test('when the lists cannot be read the page says so', async ({ page }) => {
     await expect(page.getByText(PAGE_LINE)).toBeVisible()
   } finally {
     await sql`grant select on premarket_mover_builds to authenticated`
+  }
+})
+
+test('a settled morning with its results from the open never scrolls sideways', async ({ page }) => {
+  await seedMoverBuild({ slot: '07:00', listed: 2, matched: 2, firstTime: 2, settledAt: '2026-11-23T21:40:00Z' })
+  const settled = { status: 'settled' as const, rLow: 85 }
+  await seedMover({ symbol: 'ZS1', name: 'A Rather Long Company Name Holdings Inc', ...settled, highChange: 1.234, closeChange: -0.456, up30: true, up50: true, rOpen: 101.25, rHigh: 223.4, rClose: 54.4 })
+  await seedMover({ symbol: 'ZS2', firstRank: 2, ...settled, highChange: 0.25, closeChange: -0.125, up30: false, up50: false, rOpen: 110, rHigh: 125, rClose: 87.5 })
+  await page.goto('/movers')
+  await expect(rows(page).first().getByTestId('mv-open')).toHaveText('from the open: high +120.6%, close −46.3%')
+
+  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390, 360]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
   }
 })
 

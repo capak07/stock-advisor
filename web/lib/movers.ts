@@ -118,7 +118,7 @@ export const NOTES = [
   'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
   "News: the newest Yahoo Finance headline for the stock published since the previous close, read when a list is built. It is not checked, and it may not be why the stock is moving. The list itself never reads the news.",
-  "Results run from the price when a stock first made a list to that day's regular-session high and close. A stock that split in between is void.",
+  "Results run from the price when a stock first made a list to that day's regular-session high and close, with the same high and close from the day's open under them. A stock that split in between is void.",
   'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
 ] as const
 
@@ -299,18 +299,32 @@ export function moverNews(row: MoverRow): MoverNews | null {
 
 export type ResultCell =
   | { kind: 'text'; text: 'Not settled yet' | 'No price' | 'Void: split' }
-  | { kind: 'up'; word: 'Up 50%' | 'Up 30%'; close: string; closeChange: number }
-  | { kind: 'close'; close: string; closeChange: number; high: string | null }
+  | { kind: 'up'; word: 'Up 50%' | 'Up 30%'; close: string; closeChange: number; open: string | null }
+  | { kind: 'close'; close: string; closeChange: number; high: string | null; open: string | null }
 
-/** The Result cell: a text until settled; then "Up 50%" or "Up 30%" over the close, or the close over the high. */
+/**
+ * The same day measured from the regular open instead of the first-listed price (owner 2026-12-14: a big move is
+ * judged by its high from the open): "from the open: high +30.8%, close −13.5%". Null until settled, or without the
+ * day's open, high and close.
+ */
+export function fromOpen(row: MoverRow): string | null {
+  if (row.status !== 'settled' || row.rOpen === null || row.rHigh === null || row.rClose === null || !(row.rOpen > 0)) return null
+  return `from the open: high ${pct(row.rHigh / row.rOpen - 1)}, close ${pct(row.rClose / row.rOpen - 1)}`
+}
+
+/**
+ * The Result cell: a text until settled; then "Up 50%" or "Up 30%" over the close, or the close over the high (both
+ * from the first-listed price), each with the line from the open when the day's prices are stored.
+ */
 export function resultCell(row: MoverRow): ResultCell {
   if (row.status === 'open') return { kind: 'text', text: 'Not settled yet' }
   if (row.status === 'void') return { kind: 'text', text: 'Void: split' }
   if (row.status === 'no_price' || row.closeChange === null) return { kind: 'text', text: 'No price' }
   const close = `close ${pct(row.closeChange)}`
-  if (row.up50) return { kind: 'up', word: 'Up 50%', close, closeChange: row.closeChange }
-  if (row.up30) return { kind: 'up', word: 'Up 30%', close, closeChange: row.closeChange }
-  return { kind: 'close', close, closeChange: row.closeChange, high: row.highChange === null ? null : `high ${pct(row.highChange)}` }
+  const open = fromOpen(row)
+  if (row.up50) return { kind: 'up', word: 'Up 50%', close, closeChange: row.closeChange, open }
+  if (row.up30) return { kind: 'up', word: 'Up 30%', close, closeChange: row.closeChange, open }
+  return { kind: 'close', close, closeChange: row.closeChange, high: row.highChange === null ? null : `high ${pct(row.highChange)}`, open }
 }
 
 export type MoverNow = { kind: 'blank' | 'none' | 'stale' } | { kind: 'price'; price: number; since: number }

@@ -43,8 +43,6 @@ interface Now {
   at: string
 }
 
-/** A row's result from its first-listed price (lib/movers resultCell): a muted text until settled; then "Up 50%" or
- * "Up 30%" as a gain over the toned close, or the toned close over the high. */
 /** Under the stock: its newest headline since the previous close, "No headline since the close", or nothing when never checked. */
 function NewsLine({ row }: { row: MoverRow }) {
   const news = moverNews(row)
@@ -69,6 +67,25 @@ function NewsLine({ row }: { row: MoverRow }) {
   )
 }
 
+/** The same day from the regular open (lib/movers fromOpen), a muted line under the result that breaks only between its
+ * parts ("from the open:", "high +30.8%,", "close −13.5%"), as SubLine does, so a narrow column never scrolls sideways. */
+function FromOpen({ line }: { line: string | null }) {
+  if (line === null) return null
+  const parts = line.split(/(?<=[:,]) /)
+  return (
+    <div className="sub num xf-start-sub" data-testid="mv-open">
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span>{part}</span>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+/** A row's result from its first-listed price (lib/movers resultCell): a muted text until settled; then "Up 50%" or
+ * "Up 30%" as a gain over the toned close, or the toned close over the high; then the line from the open. */
 function Result({ row }: { row: MoverRow }) {
   const cell = resultCell(row)
   switch (cell.kind) {
@@ -79,6 +96,7 @@ function Result({ row }: { row: MoverRow }) {
         <>
           <span className="num gain">{cell.word}</span>
           <div className={`sub num ${toneOf(cell.closeChange)}`.trimEnd()}>{cell.close}</div>
+          <FromOpen line={cell.open} />
         </>
       )
     case 'close':
@@ -86,6 +104,7 @@ function Result({ row }: { row: MoverRow }) {
         <>
           <span className={`num ${toneOf(cell.closeChange)}`.trimEnd()}>{cell.close}</span>
           {cell.high !== null && <div className="sub num">{cell.high}</div>}
+          <FromOpen line={cell.open} />
         </>
       )
   }

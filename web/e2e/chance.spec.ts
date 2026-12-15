@@ -24,7 +24,7 @@ const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId)
  * A morning of 30 made-up picks (ZQ1-ZQ30 by rank). Ranked by the pre-market move: rank r is the model's
  * `modelOf(r)`th (by default the (31 - r)th), all priced at 8:25 AM (+12.3% on ZQ1, a point less each rank) but
  * ZQ2 (no trades). A fallback morning: rank = model rank, all but the first 3 failed. `status` gives each rank's
- * settled outcome.
+ * settled outcome; `moveOf` each priced rank's move (a fraction).
  */
 async function seedMorning(
   day: string,
@@ -32,7 +32,13 @@ async function seedMorning(
     fallback = false,
     status,
     modelOf = (rank) => 31 - rank,
-  }: { fallback?: boolean; status?: (rank: number) => ChanceStatus; modelOf?: (rank: number) => number } = {},
+    moveOf = (rank) => 0.133 - rank / 100,
+  }: {
+    fallback?: boolean
+    status?: (rank: number) => ChanceStatus
+    modelOf?: (rank: number) => number
+    moveOf?: (rank: number) => number
+  } = {},
 ) {
   for (let rank = 1; rank <= 30; rank++) {
     const premarketStatus: PremarketStatus = fallback ? (rank <= 3 ? 'priced' : 'failed') : rank === 2 ? 'no_trades' : 'priced'
@@ -47,7 +53,7 @@ async function seedMorning(
       status: status?.(rank) ?? 'open',
       premarketStatus,
       premarketPrice: priced ? 1.5 : null,
-      premarketMove: priced ? 0.133 - rank / 100 : null,
+      premarketMove: priced ? moveOf(rank) : null,
       premarketAt: priced ? nyAt(day, '08:25').toISOString() : null,
     })
   }
@@ -311,4 +317,32 @@ test('the record compares the two orders on the mornings ranked by the pre-marke
   await expect(cell(page, 'chance-compare-model-3', 1)).toContainText('0 of 3')
   await expect(cell(page, 'chance-compare-listed-5', 1)).toContainText('3 of 5')
   await expect(cell(page, 'chance-compare-model-5', 1)).toContainText('0 of 5')
+})
+
+test("Best: the #1 in the model's top 5 and up 20%+ before the open gets a pill, earlier mornings too, with its record", async ({ page }) => {
+  await seedPlus5Model()
+  // ZQ1 is the model's #1 and was up +39% before the open: Best on both mornings; yesterday's settled at +10% (2.00 -> 2.20)
+  const best = { modelOf: (rank: number) => rank, moveOf: (rank: number) => 0.4 - rank / 100 }
+  await seedMorning(today(), best)
+  await seedMorning(lastWeekday(), { ...best, status: () => 'hit' })
+
+  await page.goto('/chance')
+  const pill = lists(page).getByTestId('chance-best')
+  await expect(pill).toHaveCount(1)
+  await expect(pill).toHaveText('Best')
+  await expect(lists(page).getByTestId('chance-pick').first()).toContainText('ZQ1')
+  await expect(lists(page).getByTestId('chance-pick').first().getByTestId('chance-best')).toBeVisible()
+
+  const fold = folds(page).first()
+  await expect(fold.getByTestId('chance-fold-best')).toHaveText('Best ZQ1')
+  await fold.locator('summary').click()
+  await expect(fold.getByTestId('chance-best')).toBeVisible()
+
+  await expect(page.getByTestId('chance-best-record')).toHaveText('Best: 1 settled · high +10% on 1 · +15% on 0 · +20% on 0')
+  await expect(page.getByTestId('chance-best-line')).toContainText("the #1 here when it is also in the model's top 5")
+
+  await page.goto('/chance-model')
+  await expect(page.getByTestId('chance-list')).toHaveCount(1)
+  await expect(page.getByTestId('chance-best')).toHaveCount(0)
+  await expect(page.getByTestId('chance-best-record')).toHaveCount(0)
 })

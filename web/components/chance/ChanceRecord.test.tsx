@@ -209,3 +209,21 @@ describe('ChanceRecord', () => {
     expect(html).not.toContain('as listed')
   })
 })
+
+describe('the Best record (owner 2026-12-15)', () => {
+  const render = (best?: { settled: number; reached10: number; reached15: number; reached20: number }) =>
+    renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} best={best} />)
+
+  it('says how many settled Best picks got +10%, +15% and +20% above the open, and what Best is', () => {
+    const html = render({ settled: 4, reached10: 3, reached15: 2, reached20: 1 })
+    const line = html.match(/data-testid="chance-best-record"[^>]*>(.*?)<\/p>/)?.[1].replace(/<[^>]+>/g, '')
+    expect(line).toBe('Best: 4 settled · high +10% on 3 · +15% on 2 · +20% on 1')
+    expect(html).toContain('data-testid="chance-best-line"')
+  })
+  it('says no Best pick has settled yet', () => {
+    expect(render({ settled: 0, reached10: 0, reached15: 0, reached20: 0 })).toMatch(/data-testid="chance-best-record"[^>]*>Best: none settled yet</)
+  })
+  it('leaves Best out without `best` (the Model top 10 page)', () => {
+    expect(render()).not.toContain('chance-best')
+  })
+})

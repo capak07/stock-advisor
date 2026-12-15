@@ -1,9 +1,11 @@
 import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
+  BEST_LINE,
   STUDY_LINE,
   modelLine,
   testLine,
+  type BestTally,
   type ChanceComparison,
   type ChanceModel,
   type ChanceOrder,
@@ -147,12 +149,15 @@ export function ChanceRecord({
   changed,
   model,
   order = 'listed',
+  best,
 }: {
   records: ChanceTally[]
   comparisons: ChanceComparison[]
   changed: string | null
   model: ChanceModel | null
   order?: ChanceOrder
+  /** +5% Chance's Best picks (lib/chance bestRecordOf); the Model top 10 page passes none. */
+  best?: BestTally
 }) {
   const line = model ? testLine(model) : ''
   return (
@@ -166,6 +171,13 @@ export function ChanceRecord({
           <Row key={t.top} t={t} label={t.top === 1 ? 'Top stock' : `Top ${t.top}`} testId={`chance-record-${t.top}`} />
         ))}
       </Table>
+      {best && (
+        <p className="sub ch-best-rec" data-testid="chance-best-record">
+          {best.settled === 0
+            ? 'Best: none settled yet'
+            : `Best: ${best.settled} settled · high +10% on ${best.reached10} · +15% on ${best.reached15} · +20% on ${best.reached20}`}
+        </p>
+      )}
       <Comparison comparisons={comparisons} order={order} />
       <div className="ch-small">
         {changed && (
@@ -176,6 +188,11 @@ export function ChanceRecord({
         {line && (
           <p className="sub ch-fine" data-testid="chance-test-line">
             {line}
+          </p>
+        )}
+        {best && (
+          <p className="sub ch-fine" data-testid="chance-best-line">
+            {BEST_LINE}
           </p>
         )}
         <p className="sub ch-fine" data-testid="chance-study-line">

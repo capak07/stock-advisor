@@ -308,3 +308,25 @@ describe('ChanceFold', () => {
     expect(summary).not.toContain('US$')
   })
 })
+
+describe('the Best pill (owner 2026-12-15)', () => {
+  /** The made-up morning with its #1 made the model's #2, priced +25% before the open: a Best pick. */
+  const bestMorning = () => morning().map((p) => (p.rank === 1 ? { ...p, modelRank: 2, premarketMove: 0.25 } : p))
+  const pills = (html: string) => html.match(/data-testid="chance-best"/g) ?? []
+
+  it("puts one Best pill beside the #1 when it is in the model's top 5 and was up 20% or more before the open", () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={bestMorning()} />)
+    expect(pills(html)).toHaveLength(1)
+    expect(html).toMatch(/<a [^>]*>ZQB1<\/a><span [^>]*data-testid="chance-best"[^>]*>Best<\/span>/)
+  })
+  it('shows no pill when the #1 misses the rule, nor on the Model top 10 page', () => {
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} />))).toHaveLength(0)
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={bestMorning()} order="model" />))).toHaveLength(0)
+  })
+  it("marks an earlier morning's Best pick on its folded line and in its table", () => {
+    const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={bestMorning()} />)
+    expect(pills(html)).toHaveLength(1)
+    expect(html).toMatch(/data-testid="chance-fold-best"[^>]*>Best ZQB1</)
+    expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={morning()} />)).not.toContain('chance-fold-best')
+  })
+})

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  BEST_LINE,
   CHANCE_LINE,
   EMPTY_LINE,
   FALLBACK_LINE,
@@ -7,6 +8,8 @@ import {
   MODEL_ORDER_LINE,
   PREMARKET_ORDER_LINE,
   STUDY_LINE,
+  bestOf,
+  bestRecordOf,
   chanceNotice,
   comparisonOf,
   dayHighPct,
@@ -412,5 +415,59 @@ describe('copy', () => {
   })
   it('says a morning ranked by the pre-market move is the top 10 of the 30', () => {
     expect(PREMARKET_ORDER_LINE).toBe("Ranked by the pre-market move: the top 10 of the model's 30.")
+  })
+})
+
+describe('bestOf (owner 2026-12-15)', () => {
+  /** A morning ranked by the pre-market move whose #1 is the model's #3, priced +25% before the open. */
+  const DAY = '2026-12-11'
+  const morning = (over: Partial<ChancePick> = {}): ChancePick[] => [
+    { ...at(DAY, 1, 3, 'hit', 5), premarketMove: 0.25, ...over },
+    { ...at(DAY, 2, 1, 'miss', -3), premarketMove: 0.3 },
+    { ...at(DAY, 3, 2, 'hit', 5), premarketMove: 0.1 },
+  ]
+
+  it("is the morning's #1 when it is also in the model's top 5 and was up 20% or more before the open", () => {
+    expect(bestOf(morning())?.symbol).toBe('S1')
+    expect(bestOf(morning({ modelRank: 5, premarketMove: 0.2 }))?.symbol).toBe('S1')
+  })
+  it("is nothing when the #1 is outside the model's top 5, moved less than +20%, or was not priced", () => {
+    expect(bestOf(morning({ modelRank: 6 }))).toBeNull()
+    expect(bestOf(morning({ modelRank: null }))).toBeNull()
+    expect(bestOf(morning({ premarketMove: 0.1998 }))).toBeNull() // MOBX on Dec 10, 2026: +19.98%
+    expect(bestOf(morning({ premarketStatus: 'no_trades', premarketMove: null }))).toBeNull()
+  })
+  it('is nothing on a morning not ranked by the pre-market move, or without a #1', () => {
+    // two of three readings failed: under 80% answered, so the list fell back to the model's order
+    const fallback = morning().map((p, i): ChancePick => ({ ...p, premarketStatus: i === 0 ? 'priced' : 'failed' }))
+    expect(bestOf(fallback)).toBeNull()
+    expect(bestOf(morning().slice(1))).toBeNull()
+    expect(bestOf([])).toBeNull()
+  })
+})
+
+describe('bestRecordOf', () => {
+  /** Opened at 2.00: a high of 2.50 is +25%, 2.32 is +16%, 2.21 is +10.5%. */
+  const best = (day: string, high: number, status: ChanceStatus = 'hit'): ChancePick => ({
+    ...at(day, 1, 2, status, status === 'open' ? null : 5),
+    premarketMove: 0.3,
+    high: status === 'open' ? null : high,
+  })
+  const notBest = (day: string): ChancePick => ({ ...at(day, 1, 9, 'hit', 5), premarketMove: 0.3, high: 3 })
+
+  it('counts each settled Best pick and how many got +10%, +15% and +20% above the open', () => {
+    const picks = [best('2026-12-11', 2.5), best('2026-12-10', 2.32), best('2026-12-09', 2.21), notBest('2026-12-08')]
+    expect(bestRecordOf(picks)).toEqual({ settled: 3, reached10: 3, reached15: 2, reached20: 1 })
+  })
+  it('leaves out open Best picks and counts a pick given twice once', () => {
+    const twice = best('2026-12-11', 2.5)
+    expect(bestRecordOf([twice, twice, best('2026-12-15', 0, 'open')])).toEqual({ settled: 1, reached10: 1, reached15: 1, reached20: 1 })
+  })
+  it('is all zeros with no Best pick', () => {
+    expect(bestRecordOf([notBest('2026-12-08')])).toEqual({ settled: 0, reached10: 0, reached15: 0, reached20: 0 })
+  })
+  it('says what Best is and what the replay found', () => {
+    expect(BEST_LINE).toContain("the #1 here when it is also in the model's top 5 and was up 20% or more before the open")
+    expect(BEST_LINE).toContain('74%')
   })
 })

@@ -413,6 +413,9 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .dt-record .rn-split td:first-child { padding-left: 12px; white-space: normal; }
 /* Runners' finished list: the small "Fading" mark after a symbol. */
 .chip.rn-mark { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; }
+/* +5% Chance's Best pill (owner 2026-12-15): beside the symbol, on a folded morning's line, small like rn-mark */
+.chip.ch-best { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; color: var(--gain); background: var(--gain-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--gain) 40%, transparent); cursor: help; }
+.ch-best-rec { margin-top: 8px; }
 /* Runners: the backtest's row labels wrap, so its two columns fit a phone. */
 .rn-backtest td:first-child { white-space: normal; }
 /* Notes: costs, rules, limits. */

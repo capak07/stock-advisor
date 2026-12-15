@@ -232,6 +232,55 @@ export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison 
   }
 }
 
+/** Best's pre-market move: +20% or more on the previous close (a fraction, as `premarketMove`). */
+export const BEST_MOVE = 0.2
+
+/** Best's model rank: in the model's top 5. */
+export const BEST_MODEL_TOP = 5
+
+/** Under the record and in the Best pill's tooltip: what Best is, the replay that found it, and its limit. */
+export const BEST_LINE =
+  "Best: the #1 here when it is also in the model's top 5 and was up 20% or more before the open. In a six-year replay (2021 to Oct 2026, about one morning in six) its high reached +10% above the open on 74% of picks, +15% on 63% and +20% on 49%. The rule was found after looking at that data, so this live record is the real test."
+
+/**
+ * A morning's Best pick (owner 2026-12-15): its #1 by the pre-market move, on a morning ranked by it
+ * (`rankedByPremarket`), when that pick is also in the model's top 5 and its priced pre-market move is +20% or more.
+ * Null otherwise: a fallback morning, rows from before the reading, or a #1 that misses either test.
+ */
+export function bestOf(morning: ChancePick[]): ChancePick | null {
+  if (!rankedByPremarket(morning)) return null
+  const top = morning.find((p) => p.rank === 1)
+  if (!top || top.modelRank === null || top.modelRank > BEST_MODEL_TOP) return null
+  if (top.premarketStatus !== 'priced' || top.premarketMove === null || !(top.premarketMove >= BEST_MOVE)) return null
+  return top
+}
+
+/** The settled Best picks and how many of them got +10%, +15% and +20% above the open (their day high). */
+export interface BestTally {
+  settled: number
+  reached10: number
+  reached15: number
+  reached20: number
+}
+
+/**
+ * The Best picks' record (owner 2026-12-15: only the high counts): every morning among `picks` (each pick once, by
+ * `id`), its Best pick (`bestOf`) when settled, and how many got +10%, +15% and +20% above the open (`dayHighPct`).
+ */
+export function bestRecordOf(picks: ChancePick[]): BestTally {
+  const tally: BestTally = { settled: 0, reached10: 0, reached15: 0, reached20: 0 }
+  for (const morning of byDay(picks).values()) {
+    const best = bestOf(morning)
+    const high = best ? dayHighPct(best) : null
+    if (high === null) continue
+    tally.settled += 1
+    if (high >= 10) tally.reached10 += 1
+    if (high >= 15) tally.reached15 += 1
+    if (high >= 20) tally.reached20 += 1
+  }
+  return tally
+}
+
 /** "Model #4 of 30"; null on rows from before the pre-market reading. */
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`

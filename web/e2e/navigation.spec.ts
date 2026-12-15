@@ -1,7 +1,14 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { RECENT_KEY } from '../lib/recent'
 import { resetData, seedHealth, seedNews, seedPortfolio, seedRun, seedSources, seedSymbols, seedVerdict, sql } from './db'
 
 test.beforeEach(resetData)
+
+/**
+ * The phone's recent list as stored on this device. A ticker page stores its visit once it is interactive
+ * (RememberVisit's effect), a moment after its heading streams in (app/(app)/loading.tsx, 2026-12-13).
+ */
+const storedRecent = (page: Page) => page.evaluate((key) => localStorage.getItem(key), RECENT_KEY)
 
 test('the sidebar reaches every page and marks the current one', async ({ page }) => {
   await page.goto('/')
@@ -89,8 +96,10 @@ test.describe('on a phone', () => {
 
     await page.goto('/ticker/AAPL')
     await expect(page.getByRole('heading', { name: 'AAPL', level: 1 })).toBeVisible()
+    await expect.poll(() => storedRecent(page)).toBe('["AAPL"]') // stay until the visit is stored, as a reader would
     await page.goto('/ticker/RY.TO')
     await expect(page.getByRole('heading', { name: 'RY.TO', level: 1 })).toBeVisible()
+    await expect.poll(() => storedRecent(page)).toBe('["RY.TO","AAPL"]')
     await tabs.getByRole('button', { name: 'More' }).click()
     await expect(sheet.getByText('Recent', { exact: true })).toBeVisible()
     await expect(sheet.getByRole('listitem').getByRole('link')).toHaveText(['RY.TO', 'AAPL'])

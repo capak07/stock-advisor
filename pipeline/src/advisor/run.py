@@ -7,6 +7,7 @@ import argparse
 import contextlib
 import json
 import math
+import os
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -17,7 +18,7 @@ import httpx
 import pandas as pd
 import psycopg
 
-from advisor import screen_rank, screener
+from advisor import alerts, screen_rank, screener
 from advisor.coin_list import refresh_coin_list
 from advisor.collectors.base import (
     Category,
@@ -111,6 +112,9 @@ class RunDeps:
     premarket: Premarket | None = None
     # Yahoo float readings for Spike watch; tests leave it off (no fresh floats).
     floats: FloatLookup | None = None
+    # The email alerts' sender (advisor.alerts) and the site's address for their links; off when None.
+    mail: alerts.Send | None = None
+    app_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -684,6 +688,10 @@ def execute_run(
                 plus5_error = f"{type(exc).__name__}: {exc}"[:200]
         elif kind is RunKind.PRE_OPEN:
             plus5_error = "skipped: the universe did not load"
+        # The +5% Chance email: the stored list's Best and Strong stocks, once a day (display only, never raises).
+        plus5_alert = None
+        if kind is RunKind.PRE_OPEN and plus5_summary is not None and deps.mail is not None:
+            plus5_alert = alerts.plus5_email(conn, now_utc.astimezone(ET).date(), deps.mail, deps.app_url)
 
         # This week's top 5: the week's list on its first US session by the newest models, and every morning
         # the open picks followed through their 5-session plan (display only).
@@ -930,6 +938,8 @@ def execute_run(
             summary["plus5"] = plus5_summary
         if plus5_error is not None:
             summary["plus5_error"] = plus5_error
+        if plus5_alert is not None:
+            summary["plus5_alert"] = plus5_alert
         if weekly5_summary is not None:
             summary["weekly5"] = weekly5_summary
         if weekly5_error is not None:
@@ -1039,7 +1049,11 @@ def main(argv: list[str] | None = None) -> int:
                 sec=sec,
                 premarket=yahoo_premarket(YahooClient(), lambda: datetime.now(UTC)),
                 floats=yahoo_floats(),
+                mail=alerts.mailer_from_env(os.environ),
+                app_url=alerts.app_url_from_env(os.environ),
             )
+            if deps.mail is None:
+                print("Email alerts off: missing " + ", ".join(alerts.missing_settings(os.environ)))
             outcome = execute_run(deps, kind, now)
 
     print(json.dumps({"run_id": outcome.run_id, "status": outcome.status.value, **outcome.summary}))

@@ -13,6 +13,7 @@ from typing import Any
 
 import psycopg
 
+from advisor import alerts
 from advisor.collectors.yfinance_bars import to_yahoo
 from advisor.daytrade.bars import BAR_MIN, Bar, YahooClient, YahooError
 from advisor.daytrade.news import headlines
@@ -427,12 +428,15 @@ def run_job(
     sleep: Sleep,
     news_get: Get,
     log: Log = print,
+    mail: alerts.Send | None = None,
+    app_url: str | None = None,
 ) -> dict[str, Any]:
     """Loop cycles 30 s after each 5-minute bar close until the job's last bar. Each job's first
     cycle is a full scan, then one every 15 minutes (and again after a failed one); the cycles
     between re-check the last full scan's candidates. A cycle that raises is recorded as failed
     and the loop goes on. The job first closes any earlier unfinished day; the afternoon job
-    finalizes today."""
+    finalizes today. After each cycle, with `mail`, today's signals with a target over +50% not
+    emailed yet go out in one email (alerts.daytrade_email); an email failure never stops the job."""
     start = clock().astimezone(ET)
     day = start.date()
     sessions = open_sessions(day)
@@ -450,6 +454,7 @@ def run_job(
     charted: dict[str, tuple[float, datetime]] = {}  # stage 2's memory, for this job only
     last_full: datetime | None = None
     prev: datetime | None = None
+    emailed: set[str] = set()  # what this job emailed, so a failed record never sends a stock twice
     while True:
         now = clock().astimezone(ET)
         close = _next_close(now, first, prev)
@@ -479,6 +484,13 @@ def run_job(
         }
         cycles.append(summary)
         log(json.dumps({**summary, "at": at.isoformat(), "error": res.get("error")}))
+        if mail is not None:
+            try:
+                sent = alerts.daytrade_email(conn, day, mail, app_url, emailed)
+                if sent:
+                    log(f"emailed targets over +50%: {', '.join(sent)}")
+            except Exception as e:  # noqa: BLE001 - an email never stops the job
+                log(f"email alert failed: {type(e).__name__}: {e}"[:300])
     finalized = None
     if job == "afternoon":
         now = clock()

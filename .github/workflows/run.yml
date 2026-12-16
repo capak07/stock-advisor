@@ -58,6 +58,13 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           ADVISOR_CACHE_DIR: .cache
           FORCE_KIND: ${{ inputs.kind }}
+          # Email alerts (advisor/alerts.py). Without these secrets the alerts are off; nothing else changes.
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
           # kind=auto (the outside scheduler) takes the guarded path: slot window + once per kind per ET date
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$FORCE_KIND" != "auto" ]; then

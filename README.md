@@ -84,6 +84,24 @@ after applying it. Before deploying Plan 2d's code, add the `SEC_USER_AGENT` sec
 `0021` added two columns for a Day trade push alert that was withdrawn the same day; `0022` drops them. Apply
 both in order (no code reads or writes them, so the timing does not matter).
 
+`0034` for the email alerts (below); apply it before adding the mail secrets. Without it the alerts send but cannot
+record what they sent, so each Day trade cycle would email the same stock again.
+
+**Email alerts (optional).** The morning run emails the +5% Chance list's Best and Strong stocks, and the Day trade
+job emails any stock whose target is more than +50% above its entry. Each stock goes out once a day, to your own inbox,
+from your own mail account. To turn them on:
+
+1. Apply `0034`.
+2. In your mail account, create an app password. A Gmail account needs 2-Step Verification for that; a work Google
+   Workspace account may have app passwords switched off by its admin.
+3. Under Settings → Secrets and variables → Actions, add these secrets: `SMTP_HOST` (`smtp.gmail.com` for Gmail),
+   `SMTP_PORT` (`587`, or `465` for TLS from the start), `SMTP_USER` (the account), `SMTP_PASSWORD` (the app password)
+   and `ALERT_EMAIL_TO` (where the alerts go). Optionally add a variable, `APP_URL` (the site's address, such as
+   `https://your-app.vercel.app`), so the emails link to the page.
+4. Actions → `alert test` → Run workflow. A test email should arrive within a minute; if not, the job's log says why.
+
+Without the secrets the alerts are off and nothing else changes.
+
 ## Manual run
 
 From `pipeline/`, with secrets in a git-ignored `pipeline/.env.local`

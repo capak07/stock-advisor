@@ -9,11 +9,13 @@ so it waits and starts after the window ends: refused (or, if the first job died
 
 import argparse
 import json
+import os
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
+from advisor import alerts
 from advisor.config import Settings
 from advisor.daytrade.bars import YahooClient, _http_get
 from advisor.daytrade.cycle import CYCLE_DELAY, WINDOWS, last_close, open_sessions, run_job
@@ -61,6 +63,7 @@ def main(
     sleep: Callable[[float], None] = time.sleep,
     client: YahooClient | None = None,
     news_get: Callable[[str], str] = _http_get,
+    env: Mapping[str, str] | None = None,
 ) -> int:
     args = parse_args(argv)
     base = clock or (lambda: datetime.now(UTC))
@@ -87,10 +90,15 @@ def main(
         print(refusal)
         return 0
 
+    env = os.environ if env is None else env
+    mail = alerts.mailer_from_env(env)
+    if mail is None:
+        print("Email alerts off: missing " + ", ".join(alerts.missing_settings(env)))
     with connect(Settings.from_env().database_url) as conn:
         listings = repo.daytrade_listings(conn)
         out = run_job(
-            conn, client or YahooClient(), listings, args.job, clock=now_fn, sleep=sleep, news_get=news_get
+            conn, client or YahooClient(), listings, args.job, clock=now_fn, sleep=sleep, news_get=news_get,
+            mail=mail, app_url=alerts.app_url_from_env(env),
         )
     print(json.dumps({"job": args.job, "day": out["day"], "cycles": len(out["cycles"]),
                       "finalized": out.get("finalized")}))

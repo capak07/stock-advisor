@@ -1463,6 +1463,27 @@ def plus5_listed(conn: psycopg.Connection, day: date) -> bool:
     return conn.execute("select exists (select 1 from plus5_picks where day = %s) as ok", (day,)).fetchone()["ok"]
 
 
+def plus5_picks_on(conn: psycopg.Connection, day: date) -> list[dict]:
+    """`day`'s stored picks (all 30), by rank."""
+    return conn.execute("select * from plus5_picks where day = %s order by rank", (day,)).fetchall()
+
+
+def email_alerts_sent(conn: psycopg.Connection, day: date, kind: str) -> set[str]:
+    """The keys an email alert (`kind`) already sent on `day`."""
+    rows = conn.execute("select symbol from email_alerts where day = %s and kind = %s", (day, kind)).fetchall()
+    return {r["symbol"] for r in rows}
+
+
+def record_email_alerts(conn: psycopg.Connection, day: date, kind: str, keys: Sequence[str]) -> None:
+    """Record that `kind`'s email went out on `day` for `keys` (a key already recorded stays as it was)."""
+    with conn.transaction():
+        for key in keys:
+            conn.execute(
+                "insert into email_alerts (day, kind, symbol) values (%s, %s, %s) on conflict do nothing",
+                (day, kind, key),
+            )
+
+
 # Every column the pipeline may set when it stores a pick; the SQL names come only from here.
 _PLUS5_PICK_COLUMNS = (
     "day", "rank", "symbol", "name", "chance", "high_mid_pct", "prev_close", "prev_change", "spread_pct",

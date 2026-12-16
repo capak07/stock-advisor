@@ -1,6 +1,8 @@
 # Email alerts for Best/Strong mornings and Day trade targets over +50% — short design
 
-**Status:** waiting for the owner's approval (2026-12-16).
+**Status:** approved by the owner, 2026-12-16 ("approved, build it and push"), and built the same day. The morning
+run's summary says `plus5_alert: {"sent": [...]}` (an empty list when nothing qualified or all was sent) or
+`{"error": "..."}`, and has no `plus5_alert` key when the alerts are off.
 
 ## Why
 

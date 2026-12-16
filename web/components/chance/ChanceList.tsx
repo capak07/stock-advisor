@@ -8,8 +8,10 @@ import {
   BEST_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
+  STRONG_LINE,
   bestOf,
   dayHighPct,
+  isStrong,
   listedRankLine,
   modelOrderOf,
   modelRankLine,
@@ -74,18 +76,27 @@ const BestPill = () => (
   </span>
 )
 
+/** The Strong pill (owner 2026-12-15, lib/chance isStrong): beside the symbol of any Strong stock that is not Best. */
+const StrongPill = () => (
+  <span className="chip ch-strong" title={STRONG_LINE} data-testid="chance-strong">
+    Strong
+  </span>
+)
+
 function Row({
   p,
   place,
   order,
   now,
   best,
+  strong,
 }: {
   p: ChancePick
   place: number
   order: ChanceOrder
   now: NowPrices | null
   best: boolean
+  strong: boolean
 }) {
   const mid = reachedLikelyHigh(p)
   // under the chance, where the pick sits in the other order
@@ -99,7 +110,7 @@ function Row({
         <Link className="sym" href={tickerHref(p.symbol, 'stock')}>
           {p.symbol}
         </Link>
-        {best && <BestPill />}
+        {best ? <BestPill /> : strong && <StrongPill />}
         {p.name && <div className="sub ch-name">{p.name}</div>}
       </td>
       <td role="cell" className="ch-pre r" data-testid="chance-premarket">
@@ -168,7 +179,7 @@ function PickTable({
   now?: NowPrices | null
 }) {
   const rows = shownOf(picks, order)
-  // Best is +5% Chance's own mark: its #1 by the pre-market move, so never on the Model top 10 page
+  // Best and Strong are +5% Chance's own marks, so never on the Model top 10 page; a Best stock shows only Best
   const best = order === 'listed' ? bestOf(picks) : null
   const last = rows.at(-1)?.place ?? 0
   const cols = now ? 8 : 7
@@ -203,7 +214,15 @@ function PickTable({
         </thead>
         <tbody role="rowgroup">
           {rows.flatMap(({ p, place }) => [
-            <Row key={p.id} p={p} place={place} order={order} now={now} best={best?.id === p.id} />,
+            <Row
+              key={p.id}
+              p={p}
+              place={place}
+              order={order}
+              now={now}
+              best={best?.id === p.id}
+              strong={order === 'listed' && isStrong(p)}
+            />,
             ...(CUTS.includes(place) && last > place ? [<Cut key={`cut-${place}`} top={place} cols={cols} />] : []),
           ])}
         </tbody>
@@ -298,6 +317,8 @@ export function ChanceFold({ day, picks, order = 'listed' }: { day: string; pick
   const top = order === 'model' ? modelRecordOf(picks, 3) : recordOf(picks, 3)
   const line = topLine(top)
   const best = order === 'listed' ? bestOf(picks) : null
+  // the morning's shown Strong stocks other than Best, in the list's order
+  const strong = order === 'listed' ? shownOf(picks, order).filter(({ p }) => isStrong(p) && p.id !== best?.id) : []
   return (
     <details className="ch-fold" data-testid="chance-earlier">
       <summary>
@@ -313,6 +334,11 @@ export function ChanceFold({ day, picks, order = 'listed' }: { day: string; pick
         {best && (
           <span className="chip ch-best" title={BEST_LINE} data-testid="chance-fold-best">
             {`Best ${best.symbol}`}
+          </span>
+        )}
+        {strong.length > 0 && (
+          <span className="chip ch-strong" title={STRONG_LINE} data-testid="chance-fold-strong">
+            {`Strong ${strong.map(({ p }) => p.symbol).join(' ')}`}
           </span>
         )}
         {top.settled > 0 && (

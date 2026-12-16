@@ -346,3 +346,37 @@ test("Best: the #1 in the model's top 5 and up 20%+ before the open gets a pill,
   await expect(page.getByTestId('chance-best')).toHaveCount(0)
   await expect(page.getByTestId('chance-best-record')).toHaveCount(0)
 })
+
+test("Strong: stocks in the model's top 10 up 20%+ before the open get a pill, earlier mornings too, with their record", async ({ page }) => {
+  await seedPlus5Model()
+  // ZQ3 (the model's #4, +30%) and ZQ4 (#9, +25%) are Strong on both mornings; yesterday's settled at +10% (2.00 -> 2.20).
+  // Model ranks are unique a day, so ZQ27 and ZQ22 take ZQ3's and ZQ4's usual 28 and 27.
+  const SWAP: Record<number, number> = { 3: 4, 27: 28, 4: 9, 22: 27 }
+  const strong = {
+    modelOf: (rank: number) => SWAP[rank] ?? 31 - rank,
+    moveOf: (rank: number) => (rank === 3 ? 0.3 : rank === 4 ? 0.25 : 0.133 - rank / 100),
+  }
+  await seedMorning(today(), strong)
+  await seedMorning(lastWeekday(), { ...strong, status: () => 'hit' })
+
+  await page.goto('/chance')
+  const pills = lists(page).getByTestId('chance-strong')
+  await expect(pills).toHaveCount(2)
+  await expect(pills.first()).toHaveText('Strong')
+  await expect(lists(page).getByTestId('chance-pick').nth(2).getByTestId('chance-strong')).toBeVisible()
+  await expect(lists(page).getByTestId('chance-pick').nth(3).getByTestId('chance-strong')).toBeVisible()
+  await expect(lists(page).getByTestId('chance-best')).toHaveCount(0)
+
+  const fold = folds(page).first()
+  await expect(fold.getByTestId('chance-fold-strong')).toHaveText('Strong ZQ3 ZQ4')
+  await fold.locator('summary').click()
+  await expect(fold.getByTestId('chance-strong')).toHaveCount(2)
+
+  await expect(page.getByTestId('chance-strong-record')).toHaveText('Strong: 2 settled · high +10% on 2 · +15% on 0 · +20% on 0')
+  await expect(page.getByTestId('chance-strong-line')).toContainText("any stock here in the model's top 10")
+
+  await page.goto('/chance-model')
+  await expect(page.getByTestId('chance-list')).toHaveCount(1)
+  await expect(page.getByTestId('chance-strong')).toHaveCount(0)
+  await expect(page.getByTestId('chance-strong-record')).toHaveCount(0)
+})

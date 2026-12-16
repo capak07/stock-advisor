@@ -3,7 +3,16 @@ import type { Metadata } from 'next'
 import { ChanceFold, ChanceList } from '@/components/chance/ChanceList'
 import { ChanceRecord } from '@/components/chance/ChanceRecord'
 import { ownerClient } from '@/lib/auth'
-import { CHANCE_LINE, EMPTY_LINE, bestRecordOf, chanceNotice, comparisonOf, orderChangedLine, recordOf } from '@/lib/chance'
+import {
+  CHANCE_LINE,
+  EMPTY_LINE,
+  bestRecordOf,
+  chanceNotice,
+  comparisonOf,
+  orderChangedLine,
+  recordOf,
+  strongRecordOf,
+} from '@/lib/chance'
 import { loadChance } from '@/lib/data/chance'
 import { nyTime } from '@/lib/daytrade'
 import { refreshChanceNow } from './actions'
@@ -69,6 +78,7 @@ export default async function ChancePage() {
             changed={orderChangedLine([...settled, ...lists.flatMap((list) => list.picks)])}
             model={model}
             best={bestRecordOf(settled)}
+            strong={strongRecordOf(settled)}
           />
           {earlier.length > 0 && (
             <section className="card card-pad enter" aria-labelledby="chance-earlier-h">

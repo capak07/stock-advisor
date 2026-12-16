@@ -330,3 +330,32 @@ describe('the Best pill (owner 2026-12-15)', () => {
     expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={morning()} />)).not.toContain('chance-fold-best')
   })
 })
+
+describe('the Strong pill (owner 2026-12-15)', () => {
+  /** The made-up morning with #3 the model's #4 at +30% and #5 the model's #9 at +21%: two Strong stocks. */
+  const STRONG: Record<number, Partial<ChancePick>> = { 3: { modelRank: 4, premarketMove: 0.3 }, 5: { modelRank: 9, premarketMove: 0.21 } }
+  const strongMorning = (extra: Record<number, Partial<ChancePick>> = {}) =>
+    morning().map((p) => ({ ...p, ...STRONG[p.rank], ...extra[p.rank] }))
+  const pills = (html: string) => html.match(/data-testid="chance-strong"/g) ?? []
+
+  it("puts a Strong pill beside every stock in the model's top 10 that was up 20% or more before the open", () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={strongMorning()} />)
+    expect(pills(html)).toHaveLength(2)
+    expect(html).toMatch(/<a [^>]*>ZQD3<\/a><span [^>]*data-testid="chance-strong"[^>]*>Strong<\/span>/)
+    expect(html).toMatch(/<a [^>]*>ZQF5<\/a><span [^>]*data-testid="chance-strong"[^>]*>Strong<\/span>/)
+  })
+  it('shows only Best on a Best stock, none on a plain morning, and none on the Model top 10 page', () => {
+    const withBest = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={strongMorning({ 1: { modelRank: 2, premarketMove: 0.4 } })} />)
+    expect(pills(withBest)).toHaveLength(2)
+    expect(withBest).toMatch(/<a [^>]*>ZQB1<\/a><span [^>]*data-testid="chance-best"[^>]*>Best<\/span>/)
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} />))).toHaveLength(0)
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={strongMorning()} order="model" />))).toHaveLength(0)
+  })
+  it("names an earlier morning's Strong stocks other than Best on its folded line", () => {
+    const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={strongMorning({ 1: { modelRank: 2, premarketMove: 0.4 } })} />)
+    expect(html).toMatch(/data-testid="chance-fold-best"[^>]*>Best ZQB1</)
+    expect(html).toMatch(/data-testid="chance-fold-strong"[^>]*>Strong ZQD3 ZQF5</)
+    expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={morning()} />)).not.toContain('chance-fold-strong')
+  })
+})
+

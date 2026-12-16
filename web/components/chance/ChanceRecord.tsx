@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   BEST_LINE,
+  STRONG_LINE,
   STUDY_LINE,
   modelLine,
   testLine,
@@ -10,6 +11,7 @@ import {
   type ChanceModel,
   type ChanceOrder,
   type ChanceTally,
+  type StrongTally,
 } from '@/lib/chance'
 import { fmtMoney } from '@/lib/format'
 
@@ -150,6 +152,7 @@ export function ChanceRecord({
   model,
   order = 'listed',
   best,
+  strong,
 }: {
   records: ChanceTally[]
   comparisons: ChanceComparison[]
@@ -158,6 +161,8 @@ export function ChanceRecord({
   order?: ChanceOrder
   /** +5% Chance's Best picks (lib/chance bestRecordOf); the Model top 10 page passes none. */
   best?: BestTally
+  /** +5% Chance's Strong stocks (lib/chance strongRecordOf); the Model top 10 page passes none. */
+  strong?: StrongTally
 }) {
   const line = model ? testLine(model) : ''
   return (
@@ -178,6 +183,13 @@ export function ChanceRecord({
             : `Best: ${best.settled} settled · high +10% on ${best.reached10} · +15% on ${best.reached15} · +20% on ${best.reached20}`}
         </p>
       )}
+      {strong && (
+        <p className="sub ch-strong-rec" data-testid="chance-strong-record">
+          {strong.settled === 0
+            ? 'Strong: none settled yet'
+            : `Strong: ${strong.settled} settled · high +10% on ${strong.reached10} · +15% on ${strong.reached15} · +20% on ${strong.reached20}`}
+        </p>
+      )}
       <Comparison comparisons={comparisons} order={order} />
       <div className="ch-small">
         {changed && (
@@ -193,6 +205,11 @@ export function ChanceRecord({
         {best && (
           <p className="sub ch-fine" data-testid="chance-best-line">
             {BEST_LINE}
+          </p>
+        )}
+        {strong && (
+          <p className="sub ch-fine" data-testid="chance-strong-line">
+            {STRONG_LINE}
           </p>
         )}
         <p className="sub ch-fine" data-testid="chance-study-line">

@@ -227,3 +227,22 @@ describe('the Best record (owner 2026-12-15)', () => {
     expect(render()).not.toContain('chance-best')
   })
 })
+
+describe('the Strong record (owner 2026-12-15)', () => {
+  const render = (strong?: { settled: number; reached10: number; reached15: number; reached20: number }) =>
+    renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} strong={strong} />)
+
+  it('says how many settled Strong stocks got +10%, +15% and +20% above the open, and what Strong is', () => {
+    const html = render({ settled: 9, reached10: 6, reached15: 5, reached20: 4 })
+    const line = html.match(/data-testid="chance-strong-record"[^>]*>(.*?)<\/p>/)?.[1].replace(/<[^>]+>/g, '')
+    expect(line).toBe('Strong: 9 settled · high +10% on 6 · +15% on 5 · +20% on 4')
+    expect(html).toContain('data-testid="chance-strong-line"')
+  })
+  it('says no Strong stock has settled yet', () => {
+    expect(render({ settled: 0, reached10: 0, reached15: 0, reached20: 0 })).toMatch(/data-testid="chance-strong-record"[^>]*>Strong: none settled yet</)
+  })
+  it('leaves Strong out without `strong` (the Model top 10 page)', () => {
+    expect(render()).not.toContain('chance-strong')
+  })
+})
+

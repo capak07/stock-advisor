@@ -7,12 +7,14 @@ import {
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   PREMARKET_ORDER_LINE,
+  STRONG_LINE,
   STUDY_LINE,
   bestOf,
   bestRecordOf,
   chanceNotice,
   comparisonOf,
   dayHighPct,
+  isStrong,
   listedRankLine,
   modelLine,
   modelOrderOf,
@@ -23,6 +25,7 @@ import {
   rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
+  strongRecordOf,
   testLine,
   topLine,
   type ChanceModel,
@@ -469,5 +472,49 @@ describe('bestRecordOf', () => {
   it('says what Best is and what the replay found', () => {
     expect(BEST_LINE).toContain("the #1 here when it is also in the model's top 5 and was up 20% or more before the open")
     expect(BEST_LINE).toContain('74%')
+  })
+})
+
+describe('isStrong (owner 2026-12-15)', () => {
+  /** The model's #7, listed #4, priced +25% before the open. */
+  const strong = (over: Partial<ChancePick> = {}): ChancePick => ({ ...at('2026-12-11', 4, 7, 'hit', 5), premarketMove: 0.25, ...over })
+
+  it("is a stock in the model's top 10 that was up 20% or more before the open, at any rank here", () => {
+    expect(isStrong(strong())).toBe(true)
+    expect(isStrong(strong({ modelRank: 10, premarketMove: 0.2 }))).toBe(true)
+    expect(isStrong(strong({ rank: 22 }))).toBe(true)
+  })
+  it("is not a stock outside the model's top 10, under +20%, not priced, or from before the reading", () => {
+    expect(isStrong(strong({ modelRank: 11 }))).toBe(false)
+    expect(isStrong(strong({ modelRank: null }))).toBe(false)
+    expect(isStrong(strong({ premarketMove: 0.1998 }))).toBe(false)
+    expect(isStrong(strong({ premarketStatus: 'no_trades', premarketMove: null }))).toBe(false)
+    expect(isStrong(strong({ premarketStatus: 'failed' }))).toBe(false)
+  })
+})
+
+describe('strongRecordOf', () => {
+  /** Opened at 2.00: a high of 2.50 is +25%, 2.32 is +16%, 2.21 is +10.5%, 2.10 is +5%. */
+  const strong = (day: string, rank: number, high: number, status: ChanceStatus = 'hit'): ChancePick => ({
+    ...at(day, rank, rank + 1, status, status === 'open' ? null : 5),
+    premarketMove: 0.3,
+    high: status === 'open' ? null : high,
+  })
+  const weak = (day: string): ChancePick => ({ ...at(day, 5, 12, 'hit', 5), premarketMove: 0.3, high: 3 })
+
+  it('counts every settled Strong stock, several a morning, and how many got +10%, +15% and +20%', () => {
+    const picks = [strong('2026-12-11', 1, 2.5), strong('2026-12-11', 2, 2.32), strong('2026-12-10', 1, 2.21), strong('2026-12-09', 3, 2.1), weak('2026-12-09')]
+    expect(strongRecordOf(picks)).toEqual({ settled: 4, reached10: 3, reached15: 2, reached20: 1 })
+  })
+  it('leaves out open Strong stocks and counts a pick given twice once', () => {
+    const twice = strong('2026-12-11', 1, 2.5)
+    expect(strongRecordOf([twice, twice, strong('2026-12-15', 1, 0, 'open')])).toEqual({ settled: 1, reached10: 1, reached15: 1, reached20: 1 })
+  })
+  it('is all zeros with no Strong stock', () => {
+    expect(strongRecordOf([weak('2026-12-08')])).toEqual({ settled: 0, reached10: 0, reached15: 0, reached20: 0 })
+  })
+  it('says what Strong is and what the check found', () => {
+    expect(STRONG_LINE).toContain("any stock here in the model's top 10 that was up 20% or more before the open")
+    expect(STRONG_LINE).toContain('43%')
   })
 })

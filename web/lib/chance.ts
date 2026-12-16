@@ -281,6 +281,47 @@ export function bestRecordOf(picks: ChancePick[]): BestTally {
   return tally
 }
 
+/** Strong's pre-market move: +20% or more on the previous close (a fraction, as `premarketMove`). */
+export const STRONG_MOVE = 0.2
+
+/** Strong's model rank: in the model's top 10. */
+export const STRONG_MODEL_TOP = 10
+
+/** Under the record and in the Strong pill's tooltip: what Strong is, the replay that tested it, and its limit. */
+export const STRONG_LINE =
+  "Strong: any stock here in the model's top 10 that was up 20% or more before the open (Best is the strictest of them). The rule was set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: there its stocks' high reached +10% above the open on 66%, +15% on 53% and +20% on 43% (41% to 46% in every year; the whole list of 30: 17%). Past days, not a forecast."
+
+/**
+ * A Strong stock (owner 2026-12-15): in the model's top 10 with a priced pre-market move of +20% or more. Per stock,
+ * on any morning and at any rank here (the page's order does not matter); rows from before the pre-market reading
+ * have no model rank, so never.
+ */
+export function isStrong(p: ChancePick): boolean {
+  if (p.modelRank === null || p.modelRank > STRONG_MODEL_TOP) return false
+  return p.premarketStatus === 'priced' && p.premarketMove !== null && p.premarketMove >= STRONG_MOVE
+}
+
+/** The settled Strong stocks and how many of them got +10%, +15% and +20% above the open (their day high). */
+export type StrongTally = BestTally
+
+/**
+ * The Strong stocks' record: every pick among `picks` (each once, by `id`) that is Strong (`isStrong`) and settled,
+ * and how many got +10%, +15% and +20% above the open (`dayHighPct`). A morning can hold several.
+ */
+export function strongRecordOf(picks: ChancePick[]): StrongTally {
+  const tally: StrongTally = { settled: 0, reached10: 0, reached15: 0, reached20: 0 }
+  for (const morning of byDay(picks).values())
+    for (const p of morning) {
+      const high = isStrong(p) ? dayHighPct(p) : null
+      if (high === null) continue
+      tally.settled += 1
+      if (high >= 10) tally.reached10 += 1
+      if (high >= 15) tally.reached15 += 1
+      if (high >= 20) tally.reached20 += 1
+    }
+  return tally
+}
+
 /** "Model #4 of 30"; null on rows from before the pre-market reading. */
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`

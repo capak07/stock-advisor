@@ -174,7 +174,8 @@ flag, so the record's thin and not-thin groups use nothing a viewer could not ha
 
 ## Results and settle (Designer's call: the study's measures)
 
-From 9:50 AM on D (Alpaca serves D's 9:25 bar from about 9:45), each open row of night T gets, from Alpaca's consolidated five-minute bars:
+From 9:50 AM on D (Alpaca serves D's 9:25 bar from about 9:45), each open row of night T gets, from Alpaca's
+consolidated five-minute bars:
 
 - `high`: the highest five-minute high on the bars from the one in progress at the listing build's cutoff through D's
   9:25 bar (on a build that runs on time, the bar right after the met bar, as in the study), a bar's
@@ -280,7 +281,8 @@ after the first build of the night; the builder may do that from the start.
   found only at the settle voids it; on an early close a 1:30 PM met bar is listed by the 4:05 PM build at that
   build's price.
 - **First live night:** the GitHub keys return `feed=sip` bars (the overnight code only asks `feed=boats`; the study
-  used the same free plan's consolidated bars); builds every five minutes from 4:05 PM; flags appear one to four minutes after their bar's
+  used the same free plan's consolidated bars); builds every five minutes from 4:05 PM; flags appear one to four
+  minutes after their bar's
   end; `dollars_by_flag` filled 16 to 25 minutes after `met_at`; the 9:51 AM run settles the night; every row's
   `listed_at` minus `met_at` is under ten minutes.
 - **After 20 nights (pre-set):** the not-thin flags' share reaching +20% from the flag price is at least 20% (the study

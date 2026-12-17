@@ -292,6 +292,7 @@ describe('the check after 20 nights', () => {
     const settled = [...flags(1, 0.2, 100_000), ...flags(4, 0.1, 500_000), ...flags(5, 0.1, 50_000)]
     expect(flagCheckOf(counted(20), settled)).toEqual({
       kind: 'passed',
+      flags: 10,
       notThin: { hit: 1, of: 5 },
       thin: { hit: 0, of: 5 },
       apart: { hit: 0, of: 0 },
@@ -340,7 +341,7 @@ describe('the check after 20 nights', () => {
   })
 
   it('says the outcome in one line', () => {
-    const shares = { notThin: { hit: 130, of: 480 }, thin: { hit: 24, of: 200 }, apart: { hit: 14, of: 650 } }
+    const shares = { flags: 680, notThin: { hit: 130, of: 480 }, thin: { hit: 24, of: 200 }, apart: { hit: 14, of: 650 } }
     expect(flagCheckLine({ kind: 'passed', ...shares })).toBe(
       'Passed after 20 nights: 27.1% of the flags that were not thin reached +20% from the flag price (130 of 480; the bar was 20%), thin 12.0% (24 of 200). Flag price and consolidated price were more than 2% apart on 14 of 650. Past days, not a forecast.',
     )
@@ -351,12 +352,30 @@ describe('the check after 20 nights', () => {
 
   it('says so when no flag was thin, none had its dollars read, or no consolidated price was read', () => {
     const none = { hit: 0, of: 0 }
-    expect(flagCheckLine({ kind: 'passed', notThin: { hit: 1, of: 5 }, thin: none, apart: none })).toBe(
+    expect(flagCheckLine({ kind: 'passed', flags: 5, notThin: { hit: 1, of: 5 }, thin: none, apart: none })).toBe(
       'Passed after 20 nights: 20.0% of the flags that were not thin reached +20% from the flag price (1 of 5; the bar was 20%), no thin flags. No consolidated price was read. Past days, not a forecast.',
     )
-    expect(flagCheckLine({ kind: 'failed', notThin: none, thin: none, apart: none })).toBe(
+    expect(flagCheckLine({ kind: 'failed', flags: 5, notThin: none, thin: none, apart: none })).toBe(
       'Failed after 20 nights: no flag had its dollars read. No consolidated price was read. The list is under review. Past days, not a forecast.',
     )
+  })
+
+  it('names the real reason when every flag was thin, or none was settled', () => {
+    // Alpaca answered but had no consolidated bars: every flag stored at US$0, so every flag is thin
+    const allThin = flagCheckOf(counted(20), flags(5, 0.3, 0))
+    expect(allThin).toEqual({ kind: 'failed', flags: 5, notThin: { hit: 0, of: 0 }, thin: { hit: 5, of: 5 }, apart: { hit: 0, of: 0 } })
+    expect(flagCheckLine(allThin)).toBe(
+      'Failed after 20 nights: no flag that was not thin, thin 100.0% (5 of 5). No consolidated price was read. The list is under review. Past days, not a forecast.',
+    )
+    // 20 counted nights without a settled flag
+    const unsettled = flagCheckOf(counted(20), [])
+    expect(unsettled).toMatchObject({ kind: 'failed', flags: 0 })
+    expect(flagCheckLine(unsettled)).toBe(
+      'Failed after 20 nights: no flag was settled. No consolidated price was read. The list is under review. Past days, not a forecast.',
+    )
+    // dollars never read, flags settled
+    expect(flagCheckLine(flagCheckOf(counted(20), flags(5, 0.3, null)))).toMatch(/^Failed after 20 nights: no flag had its dollars read\. /)
+    for (const check of [allThin, unsettled]) expect(flagCheckLine(check)).not.toMatch(/\b(buy|sell|should|will)\b/i)
   })
 })
 

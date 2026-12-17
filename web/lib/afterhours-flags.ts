@@ -322,8 +322,11 @@ export const flagNightTally = (rows: FlagRow[]): FlagTally => tally(rows.filter(
 /** `hit` of `of`. */
 export type Share = { hit: number; of: number }
 
-/** Until 20 nights are counted, how many are; then the not-thin and thin shares reaching +20% and the cross-check. */
-export type FlagCheck = { kind: 'counting'; done: number } | { kind: 'passed' | 'failed'; notThin: Share; thin: Share; apart: Share }
+/** Until 20 nights are counted, how many are; then the settled flags over them (`flags`, read or not), the not-thin and
+ * thin shares reaching +20%, and the cross-check. */
+export type FlagCheck =
+  | { kind: 'counting'; done: number }
+  | { kind: 'passed' | 'failed'; flags: number; notThin: Share; thin: Share; apart: Share }
 
 /** A night counts once settled when its first check was on the night's New York day by 4:35 PM. */
 const counts = (n: FlagNight): boolean => {
@@ -357,7 +360,7 @@ export function flagCheckOf(allNights: FlagNight[], settled: FlagResult[]): Flag
   }
   const rate = (s: Share) => s.hit / s.of
   const passed = notThin.of > 0 && rate(notThin) >= FLAG_CHECK_MIN - EPS && (thin.of === 0 || rate(notThin) > rate(thin))
-  return { kind: passed ? 'passed' : 'failed', notThin, thin, apart }
+  return { kind: passed ? 'passed' : 'failed', flags: rows.length, notThin, thin, apart }
 }
 
 /** "27.1%" */
@@ -367,6 +370,7 @@ const pctOf = (s: Share): string => `${((s.hit / s.of) * 100).toFixed(1)}%`
  * "Check after 20 nights: 7 of 20 so far"; then "Passed after 20 nights: 27.1% of the flags that were not thin reached
  * +20% from the flag price (130 of 480; the bar was 20%), thin 12.0% (24 of 200). Flag price and consolidated price were
  * more than 2% apart on 14 of 650. Past days, not a forecast."; failed the same, with "The list is under review."
+ * Without a not-thin flag the line says why: no flag settled, none with its dollars read, or every one thin.
  */
 export function flagCheckLine(check: FlagCheck): string {
   if (check.kind === 'counting') return `Check after ${FLAG_CHECK_NIGHTS} nights: ${check.done} of ${FLAG_CHECK_NIGHTS} so far`
@@ -374,9 +378,13 @@ export function flagCheckLine(check: FlagCheck): string {
   const bar = `${Math.round(FLAG_CHECK_MIN * 100)}%`
   const thinPart = thin.of === 0 ? 'no thin flags' : `thin ${pctOf(thin)} (${thin.hit} of ${thin.of})`
   const result =
-    notThin.of === 0
-      ? 'no flag had its dollars read.'
-      : `${pctOf(notThin)} of the flags that were not thin reached +${Math.round(FLAG_UP20 * 100)}% from the flag price (${notThin.hit} of ${notThin.of}; the bar was ${bar}), ${thinPart}.`
+    check.flags === 0
+      ? 'no flag was settled.'
+      : notThin.of > 0
+        ? `${pctOf(notThin)} of the flags that were not thin reached +${Math.round(FLAG_UP20 * 100)}% from the flag price (${notThin.hit} of ${notThin.of}; the bar was ${bar}), ${thinPart}.`
+        : thin.of > 0
+          ? `no flag that was not thin, ${thinPart}.`
+          : 'no flag had its dollars read.'
   const gap = `${Math.round(FLAG_PRICE_GAP * 100)}%`
   const cross =
     apart.of === 0

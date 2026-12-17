@@ -1012,6 +1012,69 @@ def test_a_mover_is_one_row_per_stock_per_day_and_goes_with_its_first_build(db):
     assert db.execute("select count(*) as n from premarket_movers").fetchone()["n"] == 0
 
 
+FLAG_NIGHT = (
+    "insert into afterhours_flag_nights (night, result_day, close_at, first_cutoff, last_cutoff, universe, answered,"
+    " in_band, flagged) values ('2026-12-07', '2026-12-08', '2026-12-07 21:00+00', '2026-12-07 21:36+00',"
+    " '2026-12-07 21:36+00', 5600, 5400, 1500, 2)"
+)
+FLAG_ROW = (
+    "insert into afterhours_flags (night, symbol, base, met_at, met_price, met_bars, listed_at, listed_price,"
+    " listed_move) values ('2026-12-07', %(symbol)s, 1.2, %(met_at)s, 1.35, %(met_bars)s, %(listed_at)s, 1.4, 0.1667)"
+)
+
+
+def flag_row(symbol: str, **over) -> dict:
+    """FLAG_ROW's parameters: met by the 4:35 PM bar (its 7th), listed at 4:36 PM unless given."""
+    return {"symbol": symbol, "met_at": "2026-12-07 21:35+00", "met_bars": 7, "listed_at": "2026-12-07 21:36+00",
+            **over}
+
+
+def test_afterhours_flag_tables_are_owner_read_pipeline_write(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(FLAG_NIGHT)
+        owned_db.execute(FLAG_ROW, flag_row("ZAA"))  # status defaults to 'open'
+        assert owned_db.execute("update afterhours_flags set status = 'settled', settled_at = now()").rowcount == 1
+        assert owned_db.execute("update afterhours_flag_nights set settled_at = now()").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        for table in ("afterhours_flag_nights", "afterhours_flags"):
+            assert owned_db.execute(f"select count(*) as n from {table}").fetchone()["n"] == 1
+        assert owned_db.execute("update afterhours_flags set status = 'void'").rowcount == 0
+        assert owned_db.execute("update afterhours_flag_nights set flagged = 0").rowcount == 0
+        assert owned_db.execute("delete from afterhours_flags").rowcount == 0
+        assert owned_db.execute("delete from afterhours_flag_nights").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(FLAG_NIGHT.replace("'2026-12-07', '2026-12-08'", "'2026-12-08', '2026-12-09'"))
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from afterhours_flag_nights").fetchall() == []
+        assert owned_db.execute("select * from afterhours_flags").fetchall() == []
+    assert owned_db.execute("select status from afterhours_flags").fetchone()["status"] == "settled"
+    assert owned_db.execute("select flagged from afterhours_flag_nights").fetchone()["flagged"] == 2
+
+
+def test_a_flag_is_one_row_per_stock_per_night_and_goes_with_its_night(db):
+    db.execute(FLAG_NIGHT)
+    db.execute(FLAG_ROW, flag_row("ZAA"))  # status defaults to 'open'
+    for params, error in [
+        (flag_row("ZAA"), psycopg.errors.UniqueViolation),  # one row per stock per night
+        (flag_row("ZBB", met_bars=4), psycopg.errors.CheckViolation),  # the 5th window bar at the earliest
+        (flag_row("ZBB", listed_at="2026-12-07 21:31+00"), psycopg.errors.CheckViolation),  # listed before it met
+    ]:
+        with pytest.raises(error):
+            db.execute(FLAG_ROW, params)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute("update afterhours_flags set status = 'late'")
+    with pytest.raises(psycopg.errors.CheckViolation):  # the result day is a later session
+        db.execute(FLAG_NIGHT.replace("'2026-12-07', '2026-12-08'", "'2026-12-09', '2026-12-09'"))
+    with pytest.raises(psycopg.errors.CheckViolation):  # dollars come with the time Alpaca answered
+        db.execute("update afterhours_flags set dollars_by_flag = 85000")
+    # the owner applies the file by hand: it runs again without an error or a lost row
+    db.execute((MIGRATIONS_DIR / "0035_afterhours_flags.sql").read_text(encoding="utf-8"))
+    assert db.execute("select count(*) as n from afterhours_flag_nights").fetchone()["n"] == 1
+    assert db.execute("select symbol, status from afterhours_flags").fetchall() == [{"symbol": "ZAA", "status": "open"}]
+    db.execute("delete from afterhours_flag_nights")
+    assert db.execute("select count(*) as n from afterhours_flags").fetchone()["n"] == 0
+
+
 FORECAST_DAY = (
     "insert into extended_forecast_days (day, result_day, cutoff, universe, answered, in_band, scored, model_version)"
     " values ('2026-12-07', '2026-12-08', '2026-12-08 01:00+00', 5600, 5400, 1500, 1480, 'l2-2026-12-08')"

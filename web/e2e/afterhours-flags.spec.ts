@@ -1,0 +1,302 @@
+import { expect, test, type Page } from '@playwright/test'
+import { FLAGS_EMPTY_LINE, FLAGS_WAIT_LINE } from '../lib/afterhours-flags'
+import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
+import { E2E_NOW_COOKIE } from '../lib/clock'
+import { addDays } from '../lib/dates'
+import { nyAt, resetData, seedFlag, seedFlagNight, sql } from './db'
+
+const card = (page: Page) => page.getByTestId('fl-card')
+const rows = (page: Page) => card(page).getByTestId('fl-row')
+/** The newest night's rows (the earlier nights' folds hold rows too). */
+const newestRows = (page: Page) => card(page).locator('table.fl-table').first().getByTestId('fl-row')
+const folds = (page: Page) => card(page).getByTestId('fl-earlier')
+/** A record row's values as shown (the phone labels are hidden at this width). */
+const recordCells = (page: Page, id: string) => card(page).getByTestId('fl-record').getByTestId(id).getByRole('cell').allInnerTexts()
+/** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts). */
+const pinServerClock = (page: Page, at: Date) =>
+  page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
+/** Pins the server's clock and the browser's to the same moment: the card's re-read (components/extended/FlagsReread)
+ * follows the browser's clock, the page's rendering and the price action the server's. */
+async function pinClocks(page: Page, at: Date) {
+  await pinServerClock(page, at)
+  await page.clock.install({ time: at })
+}
+const STATUS_TIME = String.raw`\d{1,2}:\d{2} [AP]M New York time\.`
+/** Counts the page's server-action calls from now on (with no forecast night seeded, only the flags'
+ * `refreshFlagsNow`; the re-read's `router.refresh` is not one). */
+function countAsks(page: Page): () => number {
+  let asks = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.headers()['next-action'] !== undefined) asks += 1
+  })
+  return () => asks
+}
+
+/**
+ * Mon 2026-11-23's night, live (the Yahoo stub, e2e/yahoo-stub.mjs, trades a symbol starting AH from 4:00 to 5:00 PM
+ * that day, 100 rising to 112; any other symbol only that morning; NOPE fails): AH03 flagged at 4:51 PM with its
+ * dollars not read yet, ZH02 at 4:41 PM thin (US$42,000 traded), AH01 at 4:36 PM (the default) and NOPE at 4:31 PM.
+ * `name` names AH01.
+ */
+async function seedLiveMonday(name = 'Ah One Corp') {
+  await seedFlagNight({ flagged: 4 })
+  await seedFlag({ symbol: 'AH03', name: 'Ah Three Corp', base: 96, listedAt: '2026-11-23T21:51:20Z', listedPrice: 106.5, listedMove: 0.1094, dollarsByFlag: null })
+  await seedFlag({ symbol: 'ZH02', name: 'Zh Two Inc', base: 4, listedAt: '2026-11-23T21:41:20Z', listedPrice: 4.5, listedMove: 0.125, dollarsByFlag: 42_000 })
+  await seedFlag({ name })
+  await seedFlag({ symbol: 'NOPE', name: 'Nope Corp', base: 2, listedAt: '2026-11-23T21:31:20Z', listedPrice: 2.25, listedMove: 0.125 })
+}
+
+test.beforeEach(resetData)
+
+test('the flags card is first, above both forecasts, under the page\'s new line', async ({ page }) => {
+  await page.goto('/extended')
+  await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+  const line = (await page.getByText(AH_PAGE_LINE).boundingBox())!
+  const flags = (await card(page).boundingBox())!
+  const afterhours = (await page.getByTestId('ah-card').boundingBox())!
+  const premarket = (await page.getByTestId('xf-card').boundingBox())!
+  expect(line.y + line.height).toBeLessThanOrEqual(flags.y)
+  expect(flags.y + flags.height).toBeLessThanOrEqual(afterhours.y)
+  expect(afterhours.y + afterhours.height).toBeLessThanOrEqual(premarket.y)
+})
+
+test('with nothing stored the card says when the list starts', async ({ page }) => {
+  await page.goto('/extended')
+  await expect(card(page).getByRole('heading', { name: 'After-hours flags', level: 2 })).toBeVisible()
+  await expect(card(page).getByTestId('fl-empty')).toHaveText(FLAGS_EMPTY_LINE)
+  await expect(rows(page)).toHaveCount(0)
+  await expect(card(page).getByTestId('fl-record')).toHaveCount(0)
+})
+
+test('a live night lists the flags newest first with a Price now from the flag price', async ({ page }) => {
+  await pinClocks(page, nyAt('2026-11-23', '17:02'))
+  await seedLiveMonday()
+  const asks = countAsks(page)
+  await page.goto('/extended')
+
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['AH03', 'ZH02', 'AH01', 'NOPE'])
+  await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 4 flags')
+  expect(await rows(page).locator('[data-testid="fl-at"] .num').allTextContents()).toEqual(['4:51 PM', '4:41 PM', '4:36 PM', '4:31 PM'])
+  expect(await rows(page).locator('[data-testid="fl-traded"] .num').allTextContents()).toEqual(['checking', 'thin · US$42K', 'US$310K', 'US$310K'])
+  // the thin row alone is dimmed, never hidden
+  await expect(card(page).locator('tr.fl-thin')).toHaveCount(1)
+  await expect(rows(page).nth(1)).toHaveClass('fl-thin')
+
+  const ah01 = rows(page).nth(2)
+  await expect(ah01.getByTestId('fl-flag')).toContainText('US$105.00')
+  await expect(ah01.getByTestId('fl-flag')).toContainText('+10.5% vs close')
+  // the latest after-hours trade (US$112) against the flag price (US$105)
+  await expect(ah01.getByTestId('fl-now')).toContainText('US$112.00')
+  await expect(ah01.getByTestId('fl-now')).toContainText('+6.7%')
+  // ZH02 traded only that morning, before its flag; NOPE has no quote
+  await expect(rows(page).nth(1).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
+  await expect(rows(page).nth(3).getByTestId('fl-now')).toHaveText(/No live price$/)
+  const status = card(page).getByTestId('fl-now-status')
+  await expect(status).toHaveText(new RegExp(`^Live prices for 3 of 4, pre- and after-hours included\\. ${STATUS_TIME} Updates every minute\\.$`))
+  await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
+  expect(asks()).toBe(1)
+  await page.clock.runFor(61_000)
+  await expect.poll(asks).toBe(2)
+})
+
+test('a new flag appears without a reload', async ({ page }) => {
+  await pinClocks(page, nyAt('2026-11-23', '17:02'))
+  await seedFlagNight()
+  await seedFlag()
+  await page.goto('/extended')
+  await expect(rows(page)).toHaveCount(1)
+  await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 1 flag')
+
+  await seedFlag({ symbol: 'AH02', name: 'Ah Two Corp', listedAt: '2026-11-23T22:01:20Z' })
+  await page.clock.runFor(61_000)
+  await expect(rows(page)).toHaveCount(2)
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['AH02', 'AH01'])
+  await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 2 flags')
+})
+
+test('the next night takes the card over at its first build, without a reload', async ({ page }) => {
+  await pinClocks(page, nyAt('2026-11-23', '16:07'))
+  // Friday's night, settled at Monday's 9:51 AM
+  const fri = { night: '2026-11-20' }
+  await seedFlagNight({ ...fri, resultDay: '2026-11-23', closeAt: '2026-11-20T21:00:00Z', firstCutoff: '2026-11-20T21:06:20Z', lastCutoff: '2026-11-21T11:56:20Z', settledAt: '2026-11-23T14:51:00Z' })
+  await seedFlag({ ...fri, symbol: 'ZH01', name: 'Zh One Inc', listedAt: '2026-11-20T21:36:20Z', status: 'settled', highChange: 0.12, endChange: -0.05 })
+  await page.goto('/extended')
+  await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Friday, Nov 20 · last check 6:56 AM · 1 flag')
+  await expect(folds(page)).toHaveCount(0)
+
+  // Monday's first build, at 4:06 PM
+  await seedFlagNight({ builds: 1, lastCutoff: '2026-11-23T21:06:20Z' })
+  await seedFlag({ listedAt: '2026-11-23T21:06:20Z' })
+  await page.clock.runFor(61_000)
+  await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 4:06 PM · 1 flag')
+  expect(await newestRows(page).locator('a.sym').allTextContents()).toEqual(['AH01'])
+  await expect(folds(page).first().locator('summary')).toContainText('Friday, Nov 20')
+})
+
+test('from 8 PM the cells wait and Yahoo is not asked every minute', async ({ page }) => {
+  await pinClocks(page, nyAt('2026-11-23', '20:30'))
+  await seedLiveMonday()
+  const asks = countAsks(page)
+  await page.goto('/extended')
+
+  await expect(card(page).getByTestId('fl-now-status')).toHaveText(FLAGS_WAIT_LINE)
+  const now = card(page).getByTestId('fl-now')
+  await expect(now).toHaveCount(4)
+  for (const text of await now.allInnerTexts()) expect(text).toMatch(/From 4:00 AM$/)
+  expect(asks()).toBe(1)
+  await page.clock.runFor(120_000)
+  expect(asks()).toBe(1)
+})
+
+test('a settled night shows each result from the flag price, and the record', async ({ page }) => {
+  // Monday's night, first checked at 4:06 PM and settled: it counts toward the check
+  await seedFlagNight({ flagged: 3, settledAt: '2026-11-24T14:51:00Z' })
+  await seedFlag({ status: 'settled', highChange: 0.312, endChange: -0.08 })
+  await seedFlag({ symbol: 'AH02', name: 'Ah Two Corp', listedAt: '2026-11-23T21:31:20Z', status: 'void' })
+  await seedFlag({ symbol: 'AH03', name: 'Ah Three Corp', listedAt: '2026-11-23T21:26:20Z', status: 'no_price' })
+  // Friday's night, first checked at 6:00 PM: shown and in the record, never in the check
+  const fri = { night: '2026-11-20' }
+  await seedFlagNight({ ...fri, resultDay: '2026-11-23', closeAt: '2026-11-20T21:00:00Z', firstCutoff: '2026-11-20T23:00:20Z', lastCutoff: '2026-11-21T11:56:20Z', settledAt: '2026-11-23T14:51:00Z' })
+  await seedFlag({ ...fri, symbol: 'ZH05', name: 'Zh Five Inc', listedAt: '2026-11-20T23:00:20Z', dollarsByFlag: 42_000, status: 'settled', highChange: 0.05, endChange: -0.1 })
+  await page.goto('/extended')
+
+  await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 3 flags')
+  const results = newestRows(page).getByTestId('fl-result')
+  await expect(results).toHaveCount(3)
+  await expect(results.nth(0).locator('.xf-start-sub')).toHaveText('High +31.2% · 9:25 −8.0%')
+  await expect(results.nth(0).locator('div.sub')).toHaveText('from US$105.00 at 4:36 PM')
+  await expect(results.nth(1)).toHaveText(/split, not counted$/)
+  await expect(results.nth(2)).toHaveText(/No price$/)
+  await expect(card(page).getByTestId('fl-now')).toHaveCount(0)
+  await expect(card(page).getByTestId('fl-now-status')).toHaveCount(0)
+  await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
+
+  // the record: AH01 (not thin, +31.2%, 9:25 −8.0%) and ZH05 (thin, +5.0%, 9:25 −10.0%); the void and no-price rows
+  // are not counted
+  expect(await recordCells(page, 'fl-record-all')).toEqual(['2', '1 of 2', '0 of 2', '+18.1%', '−9.0%'])
+  expect(await recordCells(page, 'fl-record-notthin')).toEqual(['1', '1 of 1', '0 of 1', '+31.2%', '−8.0%'])
+  expect(await recordCells(page, 'fl-record-thin')).toEqual(['1', '0 of 1', '0 of 1', '+5.0%', '−10.0%'])
+  await expect(card(page).getByTestId('fl-record-label')).toHaveText('since Nov 20 · 2 nights')
+  // Friday's night was first checked after 4:35 PM: Monday's alone counts
+  await expect(card(page).getByTestId('fl-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
+
+  await expect(folds(page)).toHaveCount(1)
+  await expect(folds(page).first().locator('summary')).toContainText('Friday, Nov 20')
+  await expect(folds(page).first().locator('summary')).toContainText('1 flag · 0 reached +20%')
+  await folds(page).first().locator('summary').click()
+  expect(await folds(page).first().locator('a.sym').allTextContents()).toEqual(['ZH05'])
+  await expect(folds(page).first().getByTestId('fl-now')).toHaveCount(0)
+})
+
+test('after 20 counted nights the check says passed or failed', async ({ page }) => {
+  // 20 nights from Mon Nov 2 (New York is on standard time: 21:06 UTC is 4:06 PM), each first checked at 4:06 PM and
+  // settled, each with one flag that is not thin (the first 5 reaching +20%) and one thin flag (the first reaching it);
+  // every flag has a consolidated price, the first night's thin one 3% from its flag price
+  for (let i = 0; i < 20; i += 1) {
+    const night = `2026-11-${String(i + 2).padStart(2, '0')}`
+    const resultDay = addDays(night, 1)
+    await seedFlagNight({
+      night,
+      resultDay,
+      closeAt: `${night}T21:00:00Z`,
+      firstCutoff: `${night}T21:06:20Z`,
+      lastCutoff: `${resultDay}T11:56:20Z`,
+      flagged: 2,
+      settledAt: `${resultDay}T14:51:00Z`,
+    })
+    await seedFlag({ night, listedAt: `${night}T21:36:20Z`, sipListedPrice: 105, status: 'settled', highChange: i < 5 ? 0.25 : 0.1, endChange: -0.05 })
+    await seedFlag({
+      night,
+      symbol: 'ZH01',
+      name: 'Zh One Inc',
+      listedAt: `${night}T21:31:20Z`,
+      listedPrice: 2,
+      sipListedPrice: i === 0 ? 2.06 : 2,
+      dollarsByFlag: 42_000,
+      status: 'settled',
+      highChange: i < 1 ? 0.3 : 0.05,
+      endChange: -0.1,
+    })
+  }
+  await page.goto('/extended')
+  await expect(card(page).getByTestId('fl-check')).toHaveText(
+    'Passed after 20 nights: 25.0% of the flags that were not thin reached +20% from the flag price (5 of 20; the bar was 20%), thin 5.0% (1 of 20). Flag price and consolidated price were more than 2% apart on 1 of 40. Past days, not a forecast.',
+  )
+
+  // two fewer: 15% of the not-thin flags is under the bar
+  await sql`update afterhours_flags set high_change = 0.1 where symbol = 'AH01' and night in ('2026-11-02', '2026-11-03')`
+  await page.reload()
+  await expect(card(page).getByTestId('fl-check')).toHaveText(
+    'Failed after 20 nights: 15.0% of the flags that were not thin reached +20% from the flag price (3 of 20; the bar was 20%), thin 5.0% (1 of 20). Flag price and consolidated price were more than 2% apart on 1 of 40. The list is under review. Past days, not a forecast.',
+  )
+})
+
+test('when the flags cannot be read the page says so and still shows both forecasts', async ({ page }) => {
+  await sql`revoke select on afterhours_flag_nights from authenticated`
+  try {
+    await page.goto('/extended')
+    await expect(page.getByTestId('fl-error')).toHaveText(/^The after-hours flags could not load: permission denied/)
+    await expect(card(page)).toHaveCount(0)
+    await expect(page.getByTestId('ah-card')).toBeVisible()
+    await expect(page.getByTestId('xf-card')).toBeVisible()
+    await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
+  } finally {
+    await sql`grant select on afterhours_flag_nights to authenticated`
+  }
+})
+
+test('nothing scrolls sideways at any width, and on a phone each flag is a block', async ({ page }) => {
+  // live (Price now shown): Monday's night at 5:02 PM, as in the Price now test, with a long name and a thin row
+  await pinServerClock(page, nyAt('2026-11-23', '17:02'))
+  await seedLiveMonday('A Rather Long Company Name Holdings Inc')
+  // Friday's night, settled, with the longest result: a high under the flag price and the 9:25 AM price
+  const fri = { night: '2026-11-20' }
+  await seedFlagNight({ ...fri, resultDay: '2026-11-23', closeAt: '2026-11-20T21:00:00Z', firstCutoff: '2026-11-20T21:06:20Z', lastCutoff: '2026-11-21T11:56:20Z', settledAt: '2026-11-23T14:51:00Z' })
+  await seedFlag({ ...fri, symbol: 'ZH05', name: 'A Rather Long Company Name Holdings Inc', listedAt: '2026-11-20T21:36:20Z', base: 0.399, listedPrice: 0.5421, listedMove: 0.3586, dollarsByFlag: 42_000, status: 'settled', highChange: -0.0123, endChange: -0.1234 })
+  await page.goto('/extended')
+  await folds(page).first().locator('summary').click()
+  await expect(folds(page).first().getByTestId('fl-row').first()).toBeVisible()
+  await expect(newestRows(page).nth(2).getByTestId('fl-now')).toContainText('US$112.00')
+
+  const overflows = () =>
+    page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await overflows()
+    expect(sideways, `at ${width}px`).toHaveLength(3)
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
+  }
+
+  // on a phone each flag is a block: the stock beside its flag price, when flagged beside the dollars traded under
+  // them, then Price now beside the result; the values are labelled
+  await page.setViewportSize({ width: 390, height: 844 })
+  const first = newestRows(page).nth(2)
+  const stock = (await first.locator('td.ch-stock').boundingBox())!
+  const flag = (await first.getByTestId('fl-flag').boundingBox())!
+  const at = (await first.getByTestId('fl-at').boundingBox())!
+  const traded = (await first.getByTestId('fl-traded').boundingBox())!
+  const now = (await first.getByTestId('fl-now').boundingBox())!
+  const result = (await first.getByTestId('fl-result').boundingBox())!
+  expect(flag.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
+  expect(Math.abs(flag.y - stock.y)).toBeLessThan(2)
+  expect(at.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
+  expect(traded.x).toBeGreaterThanOrEqual(at.x + at.width - 1)
+  expect(Math.abs(traded.y - at.y)).toBeLessThan(2)
+  expect(now.y).toBeGreaterThanOrEqual(at.y + at.height - 1)
+  expect(result.x).toBeGreaterThanOrEqual(now.x + now.width - 1)
+  expect(Math.abs(result.y - now.y)).toBeLessThan(2)
+  await expect(first.locator('[data-testid="fl-flag"] .ch-k')).toHaveText('Flag price')
+  await expect(first.locator('[data-testid="fl-flag"] .ch-k')).toBeVisible()
+  await expect(first.locator('[data-testid="fl-at"] .ch-k')).toHaveText('Flagged')
+  await expect(first.locator('[data-testid="fl-traded"] .ch-k')).toHaveText('Traded by flag')
+  await expect(first.locator('[data-testid="fl-now"] .ch-k')).toHaveText('Price now')
+  await expect(first.locator('[data-testid="fl-result"] .ch-k')).toHaveText('Result (after 9:30 AM)')
+  await expect(first.locator('[data-testid="fl-result"] .ch-k')).toBeVisible()
+  // the settled flag in the opened fold: its result under its label, the high (under the flag price) with its sign
+  const settled = folds(page).first().getByTestId('fl-row').first()
+  await expect(settled.getByTestId('fl-result').locator('.xf-start-sub')).toHaveText('High −1.2% · 9:25 −12.3%')
+  await expect(settled.getByTestId('fl-result').locator('.ch-k')).toBeVisible()
+  await expect(card(page).getByTestId('fl-record').locator('.ch-k').first()).toBeVisible()
+})

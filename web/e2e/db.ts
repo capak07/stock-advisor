@@ -1,6 +1,7 @@
 import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
+import type { FlagNight, FlagRow } from '../lib/afterhours-flags'
 import type { AhNight, AhRow } from '../lib/afterhours-forecast'
 import type { ChancePick } from '../lib/chance'
 import type { ExtendedDay, ExtendedRow } from '../lib/extended'
@@ -25,7 +26,8 @@ export async function resetData() {
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
             avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks,
             spike_watch, spike_days, spike_floats, extended_watch, extended_days, extended_forecast, extended_forecast_days,
-            afterhours_forecast, afterhours_forecast_days, premarket_movers, premarket_mover_builds
+            afterhours_forecast, afterhours_forecast_days, premarket_movers, premarket_mover_builds,
+            afterhours_flags, afterhours_flag_nights
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -1165,6 +1167,97 @@ export async function seedAhRow(over: Partial<AhRow> & { rawChance?: number } = 
     high_change: r.highChange,
     spiked: r.spiked,
     status: r.status,
+  })}`
+}
+
+/** One `afterhours_flag_nights` row (an After-hours flags night). Defaults: Mon 2026-11-23's night (the Yahoo stub trades
+ * a symbol starting AH from 4:00 to 5:00 PM that day), result day Tue 2026-11-24, close at 4:00 PM New York, 8 builds
+ * from the 4:06 PM cutoff to the 5:01 PM one, 5,412 of 5,584 stocks answered, 2,210 in the band, 1 flagged, none left
+ * out for a split, Alpaca's keys there, not partial, not settled. */
+export async function seedFlagNight(over: Partial<FlagNight> = {}) {
+  const n: FlagNight = {
+    night: '2026-11-23',
+    resultDay: '2026-11-24',
+    closeAt: '2026-11-23T21:00:00Z',
+    builds: 8,
+    firstCutoff: '2026-11-23T21:06:20Z',
+    lastCutoff: '2026-11-23T22:01:20Z',
+    universe: 5584,
+    answered: 5412,
+    inBand: 2210,
+    flagged: 1,
+    droppedSplit: 0,
+    partial: false,
+    alpaca: true,
+    settledAt: null,
+    ...over,
+  }
+  await sql`insert into afterhours_flag_nights ${sql({
+    night: n.night,
+    result_day: n.resultDay,
+    close_at: n.closeAt,
+    builds: n.builds,
+    first_cutoff: n.firstCutoff,
+    last_cutoff: n.lastCutoff,
+    universe: n.universe,
+    answered: n.answered,
+    in_band: n.inBand,
+    flagged: n.flagged,
+    dropped_split: n.droppedSplit,
+    partial: n.partial,
+    alpaca: n.alpaca,
+    settled_at: n.settledAt,
+  })}`
+}
+
+/** One `afterhours_flags` row (its night must be seeded before it). Defaults: AH01, "Ah One Corp", on Mon 2026-11-23's
+ * night: closed at US$95, met the rule on the bar ending 4:35 PM New York (its close US$104.50, 6 traded bars), listed
+ * at the 4:36:20 PM cutoff at US$105 (+10.5% over the close), US$310,000 traded by the flag (read 16 minutes after the
+ * bar), open. The met bar ends 80 seconds before the listing unless given. A settled row stores the high and the 9:25
+ * AM price its changes imply (from the flag price), settled at 9:51 AM New York the next day. */
+export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; metBars?: number } = {}) {
+  const listedAt = over.listedAt ?? '2026-11-23T21:36:20Z'
+  const r: FlagRow & { metPrice: number; metBars: number } = {
+    night: '2026-11-23',
+    symbol: 'AH01',
+    name: 'Ah One Corp',
+    base: 95,
+    metAt: new Date(Date.parse(listedAt) - 80_000).toISOString(),
+    metPrice: 104.5,
+    metBars: 6,
+    listedAt,
+    listedPrice: 105,
+    listedMove: 0.1053,
+    sipListedPrice: null,
+    dollarsByFlag: 310_000,
+    status: 'open',
+    highChange: null,
+    endChange: null,
+    ...over,
+  }
+  const resultDay = addDays(r.night, 1)
+  const after = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString()
+  await sql`insert into afterhours_flags ${sql({
+    night: r.night,
+    symbol: r.symbol,
+    name: r.name,
+    base: r.base,
+    met_at: r.metAt,
+    met_price: r.metPrice,
+    met_bars: r.metBars,
+    listed_at: r.listedAt,
+    listed_price: r.listedPrice,
+    listed_move: r.listedMove,
+    sip_listed_price: r.sipListedPrice,
+    dollars_by_flag: r.dollarsByFlag,
+    dollars_at: r.dollarsByFlag === null ? null : after(r.metAt, 16),
+    status: r.status,
+    high: r.highChange === null ? null : r.listedPrice * (1 + r.highChange),
+    high_at: r.highChange === null ? null : nyAt(resultDay, '09:30').toISOString(),
+    high_change: r.highChange,
+    end_925: r.endChange === null ? null : r.listedPrice * (1 + r.endChange),
+    end_change: r.endChange,
+    settled_at: r.status === 'open' ? null : nyAt(resultDay, '09:51').toISOString(),
   })}`
 }
 

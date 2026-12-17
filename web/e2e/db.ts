@@ -1,3 +1,4 @@
+import type { Page, Request } from '@playwright/test'
 import postgres, { type JSONValue } from 'postgres'
 import { addDays, todayInToronto } from '../lib/dates'
 import { nyTime } from '../lib/daytrade'
@@ -438,6 +439,41 @@ export async function seedDaytradeDay(d: {
 
 export const REPLAY = { replays: 10000, target_first: 0.341, stop_first: 0.52, neither: 0.139, green: 0.48, avg_r: 0.4, close_p05: 1, close_p50: 2, close_p95: 3, sessions: 55 }
 export const HISTORY = { sessions: 55, fired: 37, target: 5, stop: 20, neither: 12, avg_r: 1.6 }
+
+/**
+ * Moves the page's installed clock on `minutes` minutes a minute at a time, letting the page's requests of each minute
+ * (a re-read's `router.refresh`, a Price now ask) finish in real time before the next: as a page left open lives
+ * through them. One long `page.clock.runFor` fires a minute timer 60 times in a fraction of a second instead, which no
+ * page sees: on Pre & after hours the flags card's re-read then stacks 60 refreshes, React gives up on the suspended
+ * page (error #482: the shell suspended more than 100 times without a commit) and the error page replaces it.
+ */
+export async function passMinutes(page: Page, minutes: number) {
+  let open = 0
+  const isPage = (r: Request) => r.headers()['rsc'] !== undefined || r.headers()['next-action'] !== undefined
+  const begin = (r: Request) => {
+    if (isPage(r)) open += 1
+  }
+  const end = (r: Request) => {
+    if (isPage(r)) open -= 1
+  }
+  page.on('request', begin)
+  page.on('requestfinished', end)
+  page.on('requestfailed', end)
+  try {
+    for (let i = 0; i < minutes; i += 1) {
+      await page.clock.runFor(60_000)
+      // a request the minute started is announced a moment later: settle twice
+      for (let settle = 0; settle < 2; settle += 1) {
+        await page.waitForTimeout(50)
+        while (open > 0) await page.waitForTimeout(20)
+      }
+    }
+  } finally {
+    page.off('request', begin)
+    page.off('requestfinished', end)
+    page.off('requestfailed', end)
+  }
+}
 
 /** `hhmm` on New York's clock on `day` (EST or EDT, whichever that day has). */
 export function nyAt(day: string, hhmm: string): Date {

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { EMPTY_LINE, FORECAST_LINE, NONE_SCORED_LINE, NOTES, PARTIAL_LINE, RECORD_LINE } from '../lib/extended-forecast'
-import { nyAt, resetData, seedAhNight, seedAhRow, seedExtendedDay, seedExtendedRow, seedForecastNight, seedForecastRow, sql } from './db'
+import { nyAt, passMinutes, resetData, seedAhNight, seedAhRow, seedExtendedDay, seedExtendedRow, seedForecastNight, seedForecastRow, sql } from './db'
 
 const card = (page: Page) => page.getByTestId('xf-card')
 const rows = (page: Page) => card(page).getByTestId('xf-row')
@@ -187,8 +187,28 @@ test("the newest night shows its 10 highest chances, and before 4:00 AM on the r
   await expect(rows(page).first().getByTestId('xf-now')).toContainText('—')
   await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
   expect(asks()).toBe(1)
-  await page.clock.runFor(3_601_000)
+  await passMinutes(page, 61)
   await expect.poll(asks).toBe(2)
+})
+
+test("while the flags card re-reads the page every minute, the forecast's Price now still asks again within the hour", async ({ page }) => {
+  // the browser's clock at 5:00 PM on a weekday, inside the flags card's re-read window (FlagsReread: router.refresh
+  // once a minute), whatever time the suite runs; the server's at 9:00 PM, before the forecast's Price now starts
+  await pinServerClock(page, nyAt('2026-12-07', '21:00'))
+  await page.clock.install({ time: nyAt('2026-12-07', '17:00') })
+  await seedTwelve()
+  const asks = countAsks(page)
+  let rereads = 0
+  page.on('request', (r) => {
+    if (r.method() === 'GET' && r.headers()['rsc'] !== undefined && new URL(r.url()).pathname === '/extended') rereads += 1
+  })
+  await page.goto('/extended')
+  await expect(card(page).getByTestId('xf-now-status')).toHaveText('Price now starts at 4:00 AM New York time on Tuesday.')
+  await expect.poll(asks).toBe(1)
+  await passMinutes(page, 61)
+  await expect.poll(asks).toBe(2)
+  expect(rereads).toBeGreaterThanOrEqual(60)
+  await expect(card(page).getByTestId('xf-now-status')).toHaveText('Price now starts at 4:00 AM New York time on Tuesday.')
 })
 
 test('Price now from 4:00 AM on the result day: the latest trade, and its change from the 8 PM price', async ({ page }) => {

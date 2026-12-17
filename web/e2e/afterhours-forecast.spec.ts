@@ -3,6 +3,7 @@ import { AH_EMPTY_LINE, AH_LINE, AH_NOTES, AH_PAGE_LINE, AH_RECORD_LINE } from '
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import {
   nyAt,
+  passMinutes,
   resetData,
   seedAhNight,
   seedAhRow,
@@ -160,8 +161,9 @@ test('after 8 PM it says after hours is over and asks nothing of Yahoo', async (
   for (const text of await rows(page).getByTestId('ah-result').allInnerTexts()) expect(text).toMatch(/Not settled yet$/)
   await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
   expect(asks()).toBe(1)
-  await page.clock.runFor(3_601_000)
+  await passMinutes(page, 61)
   expect(asks()).toBe(1)
+  await expect(card(page).getByTestId('ah-now-status')).toHaveText('After hours over.') // still the page, not the error page
 })
 
 test('a settled night shows its results and no Price now', async ({ page }) => {

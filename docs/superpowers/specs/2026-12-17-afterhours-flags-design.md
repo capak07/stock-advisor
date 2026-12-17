@@ -263,7 +263,7 @@ in this order:
 
 1. settle every night whose D is past 9:50 AM New York time (Alpaca);
 2. fill `dollars_by_flag` for rows whose `met_at` is at least 16 minutes past (Alpaca);
-3. if the window is open (from T's close plus 5 minutes to 8:05 PM, or 4:00 to 7:05 AM on D), scan the US universe
+3. if the window is open (from T's close plus 5 minutes to 8:10 PM, or 4:00 to 7:10 AM on D), scan the US universe
    (`repo.daytrade_listings`) with the existing Yahoo spark pass (`yahoo_scan`, two days, pre- and post-market bars),
    find met bars, store new flags and update the night row, in one transaction.
 
@@ -274,11 +274,11 @@ window still stores the flags whose met bar was inside it. No build on a day wit
 `DATABASE_URL`, `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY`.
 
 `supabase/manual/afterhours_flags_dispatch_cron.sql` (the owner pastes it, like the movers file): starts at minute
-1, 6, 11, ... past each hour that covers 4:00-8:05 PM and 4:00-7:05 AM New York time in both DST offsets, plus a
+1, 6, 11, ... past each hour that covers 4:00-8:10 PM and 4:00-7:10 AM New York time in both DST offsets, plus a
 settle start at 9:51 AM and a retry at 10:51 AM. The job judges every start on New York time, so a start an hour off
 does nothing. That is about 100 starts a day, half of them idle; the repo is public, so the runs cost nothing.
 
-**Yahoo load (Designer's note).** About 85 full scans a day of about 280 spark requests each. If Yahoo starts refusing
+**Yahoo load (Designer's note).** About 87 full scans a day of about 280 spark requests each. If Yahoo starts refusing
 (the scan's existing stop after 10 failures in a row), the first remedy is to scan only the night's in-band symbols
 after the first build of the night; the builder may do that from the start.
 

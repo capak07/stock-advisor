@@ -189,7 +189,7 @@ describe('Price now', () => {
     expect(flagNow(row(), quote('2026-12-07T21:30:00Z'), o)).toEqual({ kind: 'no_trade' }) // the met bar: before the flag
     expect(flagNow(row(), undefined, o)).toEqual({ kind: 'none' })
     expect(flagNow(row({ listedAt: '2026-12-07T22:06:10Z' }), undefined, o)).toEqual({ kind: 'blank' }) // newer than the answer
-    expect(flagNow(row(), quote('2026-12-07T21:35:00Z'), { ...o, asked: false })).toEqual({ kind: 'blank' }) // past the newest 60
+    expect(flagNow(row(), quote('2026-12-07T21:35:00Z'), { ...o, asked: false })).toEqual({ kind: 'blank' }) // past the first 60 shown
     expect(flagNow(row(), undefined, { ...o, updates: 'early' })).toEqual({ kind: 'wait' })
     expect(flagNow(row(), undefined, { ...o, updates: null })).toEqual({ kind: 'over' })
   })

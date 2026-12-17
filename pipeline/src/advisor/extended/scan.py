@@ -18,7 +18,8 @@ once the next day's pre-market has started) still gets J's after-hours bars. Eac
   a 1:00 PM early close.
 - `recent`: the closes of the last RECENT of those bars, oldest first (the rule's confirmation).
 
-`traded_reading` also gives the starts of those bars, for a rule that asks which of the last few bars traded.
+`traded_reading` also gives the starts of those bars, for a rule that asks which of the last few bars traded, and
+`traded_bars` gives each of those bars' close by its start.
 
 Display only: nothing here places an order.
 """
@@ -120,10 +121,22 @@ def traded_reading(
         volume=volume if volume is not None and volume >= 0 else None,
         name=name if isinstance(name, str) else None,
     )
+    traded = traded_bars(resp, window)
+    if not traded:
+        return found, ()
+    starts = sorted(traded)
+    priced = Reading(found.base_close, found.base_at, found.prev_close, found.volume, found.name,
+                     traded[starts[-1]], starts[-1] + BAR, len(starts), tuple(traded[s] for s in starts[-RECENT:]))
+    return priced, tuple(starts)
+
+
+def traded_bars(resp: Mapping[str, Any], window: Window) -> dict[datetime, float]:
+    """The close of each of the window's bars with a trade, on the 5-minute grid and complete at the cutoff, keyed
+    by its start (New York time); {} when the closes are not lined up with their times."""
     stamps = resp.get("timestamp") or []
     closes = ((resp.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
     if len(closes) > len(stamps):
-        return found, ()  # closes not lined up with their times: no price to trust
+        return {}  # closes not lined up with their times: no price to trust
     traded: dict[datetime, float] = {}
     for ts, close in zip(stamps, closes, strict=False):
         price, start = _positive(close), _number(ts)
@@ -135,12 +148,7 @@ def traded_reading(
         if begins.second or begins.microsecond or begins.minute % BAR_MIN or begins + BAR > window.cutoff:
             continue  # the live tick off the 5-minute grid, or a bar still forming at the cutoff
         traded[begins] = price
-    if not traded:
-        return found, ()
-    starts = sorted(traded)
-    priced = Reading(found.base_close, found.base_at, found.prev_close, found.volume, found.name,
-                     traded[starts[-1]], starts[-1] + BAR, len(starts), tuple(traded[s] for s in starts[-RECENT:]))
-    return priced, tuple(starts)
+    return traded
 
 
 @dataclass(frozen=True)

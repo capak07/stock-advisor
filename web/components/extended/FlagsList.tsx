@@ -4,7 +4,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { Fragment } from 'react'
 import { K, dayTitle, toneOf } from '@/components/ListCells'
-import { useLiveNow } from '@/components/useLiveNow'
+import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   FLAGS_LINE,
   FLAGS_NONE_LINE,
@@ -18,21 +18,58 @@ import {
   flagsHeadLabel,
   tradedCell,
   type FlagNight,
+  type FlagNow,
   type FlagRow,
   type RefreshFlagsNow,
 } from '@/lib/afterhours-flags'
 import { etClock } from '@/lib/daytrade'
 import { fmtPct, fmtPrice } from '@/lib/format'
-import { nowStatus, type NowQuote, type Updates } from '@/lib/spikes-now'
+import { askedSymbols, nowStatus, type NowResult, type Updates } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
-/** The live prices for the Price now column: the quotes, the symbols asked, how the prices update and when the server
- * answered (ms). */
+/** An answer for the flags' Price now: the action's, with the symbols it was asked for (askFlags). An answer made on
+ * the page when the action itself failed (components/useLiveNow) has none. */
+export type FlagsAnswer = NowResult & { asked?: readonly string[] }
+
+/**
+ * The page's refresh for a night: the action `refresh` for the night and its result day, its answer carrying the
+ * symbols asked (the newest 60, as the action asks them: lib/spikes-now askedSymbols), so they land with the answer.
+ */
+export const askFlags =
+  (refresh: RefreshFlagsNow, night: Pick<FlagNight, 'night' | 'resultDay'>): RefreshNow =>
+  async (wanted) => {
+    const answer = await refresh(wanted, night.night, night.resultDay)
+    return { ...answer, asked: askedSymbols(wanted) } satisfies FlagsAnswer
+  }
+
+/**
+ * The symbols the last answer covers: those it was asked for; for an answer made on the page when the action failed,
+ * those with a price kept. Never the rows the page shows now: a flag the re-read brought in after the answer is not in
+ * it, so its Price now stays empty until the next answer (not "No live price"). None before the first answer.
+ */
+export function answeredSymbols(result: FlagsAnswer | null): Set<string> {
+  if (result === null) return new Set()
+  return new Set(result.asked ?? Object.keys(result.quotes))
+}
+
+/** How the prices update, from the last answer; a failed answer with none (the action failed before any answer said,
+ * or refused) is not the 9:30 AM open: its cells read as unpriced, never "Ended at 9:30 AM". */
+export function flagsUpdates(result: NowResult | null): Updates {
+  if (result === null) return null
+  return !result.ok && result.updates === null ? 'minute' : result.updates
+}
+
+/** A flag's Price now from the last answer (lib/afterhours-flags flagNow): empty before the first answer and for a flag
+ * the answer did not cover. */
+export function flagNowOf(row: FlagRow, result: FlagsAnswer | null, asked: Set<string> = answeredSymbols(result)): FlagNow {
+  if (result === null) return { kind: 'blank' }
+  return flagNow(row, result.quotes[row.symbol], { asked: asked.has(row.symbol), updates: flagsUpdates(result), answeredAt: result.at })
+}
+
+/** The Price now column's answer, while it shows: the last one (null before the first) and the symbols it covers. */
 interface Now {
-  quotes: Record<string, NowQuote>
+  result: FlagsAnswer | null
   asked: Set<string>
-  updates: Updates
-  at: number
 }
 
 /** A line that breaks only between its parts ("High +31.2% ·" / "9:25 −8.0%"), so a narrow column never scrolls
@@ -61,7 +98,7 @@ function Parts({ text, className }: { text: string; className: string }) {
  * over its change from the flag price.
  */
 function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
-  const cell = flagNow(row, now.quotes[row.symbol], { asked: now.asked.has(row.symbol), updates: now.updates, answeredAt: now.at })
+  const cell = flagNowOf(row, now.result, now.asked)
   switch (cell.kind) {
     case 'blank':
       return null
@@ -217,16 +254,9 @@ function Foot({ night, flags }: { night: FlagNight; flags: number }) {
 export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: FlagRow[]; refresh?: RefreshFlagsNow }) {
   const open = rows.some((r) => r.status === 'open')
   const symbols = rows.map((r) => r.symbol)
-  const { live, result, pending, ask, quotes, asked } = useLiveNow(
-    open && refresh ? (wanted) => refresh(wanted, night.night, night.resultDay) : undefined,
-    symbols,
-    night.night,
-  )
-  // a failed answer with no schedule (the action failed before any answer said one, or refused) is not the open: its
-  // cells read as unpriced, never "Ended at 9:30 AM"
-  const failedEarly = result !== null && !result.ok && result.updates === null
-  const updates: Updates = failedEarly ? 'minute' : (result?.updates ?? null)
-  const over = result !== null && updates === null
+  const { live, result, pending, ask } = useLiveNow(open && refresh ? askFlags(refresh, night) : undefined, symbols, night.night)
+  const answer: FlagsAnswer | null = result
+  const over = answer !== null && flagsUpdates(answer) === null
   return (
     <>
       <div className="section-head ch-head">
@@ -258,7 +288,7 @@ export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: 
         </p>
       )}
       {rows.length > 0 && (
-        <FlagsTable night={night} rows={rows} labelledBy="fl-h" now={live ? { quotes, asked, updates, at: result?.at ?? 0 } : null} />
+        <FlagsTable night={night} rows={rows} labelledBy="fl-h" now={live ? { result: answer, asked: answeredSymbols(answer) } : null} />
       )}
       <Foot night={night} flags={rows.length} />
     </>

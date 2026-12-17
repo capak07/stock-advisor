@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { FlagsCard } from './FlagsCard'
-import { FlagsNewest } from './FlagsList'
+import { FlagsNewest, answeredSymbols, askFlags, flagNowOf, flagsUpdates, type FlagsAnswer } from './FlagsList'
 import {
   FLAGS_EMPTY_LINE,
   FLAGS_LINE,
@@ -19,7 +19,7 @@ import {
   type FlagsData,
 } from '@/lib/afterhours-flags'
 import { addDays } from '@/lib/dates'
-import type { NowResult } from '@/lib/spikes-now'
+import { askedSymbols, type NowQuote, type NowResult } from '@/lib/spikes-now'
 
 /** `hhmm` on New York's clock on `day`, in December (EST, UTC-5), as ISO. */
 const iso = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-05:00`).toISOString()
@@ -292,5 +292,72 @@ describe('FlagsCard', () => {
     expect(cells).toHaveLength(75)
     expect(cells.every((c) => c === 'Price now')).toBe(true)
     expect(html).not.toContain('No live price')
+  })
+})
+
+describe('Price now on a page left open', () => {
+  /** A made-up quote: the latest trade at 4:39 PM New York. */
+  const quote = (price: number): NowQuote => ({ price, dayHigh: null, open: null, at: iso('2026-12-07', '16:39') })
+  /** An answer at 4:40 PM New York (after ZF1's 4:36 PM listing), every minute, asked for `asked`. */
+  const answer = (over: Partial<FlagsAnswer> = {}): FlagsAnswer => ({
+    ok: true,
+    message: 'Live prices for 1 of 1, pre- and after-hours included.',
+    quotes: {},
+    at: Date.parse(iso('2026-12-07', '16:40')),
+    updates: 'minute',
+    next: 60_000,
+    asked: ['ZF1'],
+    ...over,
+  })
+
+  it("asks for the night and its result day, and carries the symbols asked with the answer: the newest 60", async () => {
+    const calls: [string[], string, string][] = []
+    const action = async (symbols: string[], n: string, d: string): Promise<NowResult> => {
+      calls.push([symbols, n, d])
+      return { ok: true, message: 'ok', quotes: {}, at: 0, updates: 'minute', next: 60_000 }
+    }
+    const symbols = Array.from({ length: 75 }, (_, i) => `ZN${75 - i}`)
+    const got: FlagsAnswer = await askFlags(action, night())(symbols, '2026-12-07')
+    expect(calls).toEqual([[symbols, '2026-12-07', '2026-12-08']])
+    expect(got.asked).toEqual(askedSymbols(symbols))
+    expect(got.asked).toHaveLength(60)
+    expect(got.message).toBe('ok')
+  })
+
+  it('covers only the symbols the last answer was asked for; a failed answer made on the page, those with a price', () => {
+    expect([...answeredSymbols(null)]).toEqual([])
+    expect([...answeredSymbols(answer({ asked: ['ZF1', 'ZF2'] }))]).toEqual(['ZF1', 'ZF2'])
+    const failed: FlagsAnswer = { ok: false, message: 'Live prices could not load.', quotes: { ZF2: quote(1.5) }, at: 0, updates: 'minute', next: 60_000 }
+    expect([...answeredSymbols(failed)]).toEqual(['ZF2'])
+  })
+
+  it('leaves a flag the last answer did not cover empty, never "No live price", though it was listed before the answer', () => {
+    // ZNEW: listed at 4:36 PM (the build's start), stored after the 4:40 PM answer, brought in by the re-read
+    const fresh = row({ symbol: 'ZNEW' })
+    expect(Date.parse(fresh.listedAt)).toBeLessThan(answer().at)
+    expect(flagNowOf(fresh, answer())).toEqual({ kind: 'blank' })
+    // a covered flag Yahoo didn't price reads "No live price"; one it priced, its change from the flag price
+    expect(flagNowOf(row(), answer())).toEqual({ kind: 'none' })
+    expect(flagNowOf(row(), answer({ quotes: { ZF1: quote(1.562) } }))).toMatchObject({ kind: 'price', price: 1.562 })
+    // nothing before the first answer
+    expect(flagNowOf(row(), null)).toEqual({ kind: 'blank' })
+  })
+
+  it('prices only the newest 60 of 75: the older 15 stay empty', () => {
+    const rows = Array.from({ length: 75 }, (_, i) => row({ symbol: `ZN${75 - i}` }))
+    const last = answer({ asked: askedSymbols(rows.map((r) => r.symbol)) })
+    const cells = rows.map((r) => flagNowOf(r, last).kind)
+    expect(cells.slice(0, 60)).toEqual(Array(60).fill('none'))
+    expect(cells.slice(60)).toEqual(Array(15).fill('blank'))
+  })
+
+  it('reads a failed answer with no schedule as unpriced, never as the 9:30 AM open', () => {
+    const refused = answer({ ok: false, message: 'Only the owner can refresh prices.', updates: null, next: null, asked: ['ZF1'] })
+    expect(flagsUpdates(refused)).toBe('minute')
+    expect(flagNowOf(row(), refused)).toEqual({ kind: 'none' })
+    const over = answer({ message: 'Price now ended at the 9:30 AM open.', updates: null, next: null })
+    expect(flagsUpdates(over)).toBeNull()
+    expect(flagNowOf(row(), over)).toEqual({ kind: 'over' })
+    expect(flagNowOf(row(), answer({ updates: 'early' }))).toEqual({ kind: 'wait' })
   })
 })

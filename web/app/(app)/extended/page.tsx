@@ -1,15 +1,13 @@
 import { TriangleAlert } from 'lucide-react'
 import type { Metadata } from 'next'
-import { AutoRefresh } from '@/components/daytrade/AutoRefresh'
 import { AfterhoursCard } from '@/components/extended/AfterhoursCard'
 import { FlagsCard } from '@/components/extended/FlagsCard'
+import { FlagsReread } from '@/components/extended/FlagsReread'
 import { ForecastCard } from '@/components/extended/ForecastCard'
-import { flagsRereadOpen } from '@/lib/afterhours-flags'
 import { AH_PAGE_LINE } from '@/lib/afterhours-forecast'
 import { ownerClient } from '@/lib/auth'
 import { loadFlags } from '@/lib/data/afterhours-flags'
 import { loadAfterhours } from '@/lib/data/afterhours-forecast'
-import { serverNow } from '@/lib/data/clock'
 import { loadForecast } from '@/lib/data/extended-forecast'
 import { refreshAfterhoursNow, refreshFlagsNow, refreshForecastNow } from './actions'
 
@@ -30,11 +28,11 @@ const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { val
  * then from 4:00 to 7:00 AM New York time, the cheap US stocks that held 10% or more over the 4:00 PM close, each
  * flagged once a night at the price the list first showed, newest first, with the dollars traded by the flag (thin
  * ones marked, never hidden), its own Price now from the flag price to the 9:30 AM open (`refreshFlagsNow`), the
- * record from the flag price, the 20-night check, earlier nights and notes. While its windows are open (to ten minutes
- * after each) the page re-reads itself every minute (AutoRefresh) so new flags appear without a reload. Unlike the
- * movers lists removed on 2026-12-09 (below), its rule was tested on a year of nights, it flags the first moment a
- * stock qualifies rather than listing every stock already up, and its results count from the flag price, not from the
- * close.
+ * record from the flag price, the 20-night check, earlier nights and notes. With the card, FlagsReread re-reads the
+ * page every minute while the browser's clock is in its windows (to ten minutes after each), so new flags and the next
+ * night appear without a reload, however long the page was left open. Unlike the movers lists removed on 2026-12-09
+ * (below), its rule was tested on a year of nights, it flags the first moment a stock qualifies rather than listing
+ * every stock already up, and its results count from the flag price, not from the close.
  *
  * Then the After-hours forecast (owner 2026-12-09; components/extended/AfterhoursCard): from 4:10 PM on a trading
  * day, the cheap US stocks a model gives the highest chance to spike in that evening's after hours, with its own Price
@@ -65,8 +63,6 @@ export default async function ExtendedPage() {
   const { value: forecast, error: forecastError } = forecastLoad
   // null with no error: the after-hours forecast's tables are missing (migration 0028 not applied yet)
   const { value: afterhours, error: afterhoursError } = afterhoursLoad
-  // the flags' windows (and ten minutes after each): re-read the stored list every minute
-  const reread = flags !== null && flagsRereadOpen(await serverNow())
 
   return (
     <main className="page ch-page">
@@ -98,7 +94,7 @@ export default async function ExtendedPage() {
         </div>
       )}
       {forecast && <ForecastCard data={forecast} refresh={refreshForecastNow} />}
-      {reread && <AutoRefresh />}
+      {flags && <FlagsReread />}
     </main>
   )
 }

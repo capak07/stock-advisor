@@ -1,0 +1,296 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { FlagsCard } from './FlagsCard'
+import { FlagsNewest } from './FlagsList'
+import {
+  FLAGS_EMPTY_LINE,
+  FLAGS_LINE,
+  FLAGS_NONE_LINE,
+  FLAGS_NOTES,
+  FLAGS_PARTIAL_LINE,
+  FLAGS_RECORD_LINE,
+  FLAGS_TITLE,
+  flagCheckLine,
+  flagCheckOf,
+  flagsFootLine,
+  type FlagNight,
+  type FlagResult,
+  type FlagRow,
+  type FlagsData,
+} from '@/lib/afterhours-flags'
+import { addDays } from '@/lib/dates'
+import type { NowResult } from '@/lib/spikes-now'
+
+/** `hhmm` on New York's clock on `day`, in December (EST, UTC-5), as ISO. */
+const iso = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-05:00`).toISOString()
+
+/** A made-up night: Mon 2026-12-07, result day Tue 2026-12-08, first check 4:05 PM, last 6:41 PM, with Alpaca. */
+const night = (over: Partial<FlagNight> = {}): FlagNight => ({
+  night: '2026-12-07',
+  resultDay: '2026-12-08',
+  closeAt: '2026-12-07T21:00:00Z',
+  builds: 31,
+  firstCutoff: '2026-12-07T21:05:00Z',
+  lastCutoff: '2026-12-07T23:41:00Z',
+  universe: 5584,
+  answered: 5412,
+  inBand: 2210,
+  flagged: 23,
+  droppedSplit: 0,
+  partial: false,
+  alpaca: true,
+  settledAt: null,
+  ...over,
+})
+
+/** A made-up flag: ZF1, closed at US$1.25, met at the 4:30 PM bar, listed at 4:36 PM at US$1.42 (+13.6%), open. */
+const row = (over: Partial<FlagRow> = {}): FlagRow => ({
+  night: '2026-12-07',
+  symbol: 'ZF1',
+  name: 'Zf One Corp',
+  base: 1.25,
+  metAt: '2026-12-07T21:35:00Z',
+  listedAt: '2026-12-07T21:36:20Z',
+  listedPrice: 1.42,
+  listedMove: 0.136,
+  sipListedPrice: null,
+  dollarsByFlag: null,
+  status: 'open',
+  highChange: null,
+  endChange: null,
+  ...over,
+})
+
+/** A settled flag as the record reads it. */
+const result = (over: Partial<FlagResult> = {}): FlagResult => ({
+  night: '2026-12-07',
+  listedPrice: 1.42,
+  sipListedPrice: null,
+  dollarsByFlag: 310_000,
+  highChange: 0.25,
+  endChange: -0.05,
+  ...over,
+})
+
+const refresh = async (): Promise<NowResult> => ({ ok: true, message: 'Live prices for 0 of 0.', quotes: {}, at: 0, updates: null, next: null })
+
+const data = (over: Partial<FlagsData> = {}): FlagsData => ({
+  nights: [{ night: night(), rows: [row()] }],
+  settled: [],
+  allNights: [night()],
+  ...over,
+})
+
+/** The text of markup, tags dropped, entities read. */
+const text = (html: string): string =>
+  html.replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'").replaceAll('&quot;', '"').replaceAll('&amp;', '&')
+
+/** Each table row's markup, in order. */
+const rowsOf = (html: string): string[] => html.split('data-testid="fl-row"').slice(1)
+
+/** A row's cell markup by its test id. */
+const cellOf = (rowHtml: string, testId: string): string => rowHtml.match(new RegExp(`data-testid="${testId}"[^>]*>(.*?)</td>`))?.[1] ?? ''
+
+/** The first table's column heads, in order. */
+const heads = (html: string): string[] =>
+  [...html.split('</thead>')[0].matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => text(m[1]))
+
+/** A record row's text by its test id. */
+const recordText = (html: string, testId: string): string =>
+  text(html.match(new RegExp(`<tr[^>]*data-testid="${testId}"[^>]*>(.*?)</tr>`))?.[1] ?? '')
+
+/** An element's text by its test id (a p, a div or a span). */
+const lineOf = (html: string, testId: string): string =>
+  text(html.match(new RegExp(`data-testid="${testId}"[^>]*>(.*?)</(p|div|span)>`))?.[1] ?? '')
+
+/** Each fold's summary text, in order. */
+const summaries = (html: string): string[] => [...html.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => text(m[1]))
+
+describe('FlagsCard', () => {
+  it('before the first night says when the list starts, with no table', () => {
+    const html = renderToStaticMarkup(<FlagsCard data={{ nights: [], settled: [], allNights: [] }} />)
+    expect(html).toContain(FLAGS_EMPTY_LINE)
+    expect(html).not.toContain('<table')
+    expect(html).toContain('data-testid="fl-card"')
+    expect(html).toContain(`>${FLAGS_TITLE}</h2>`)
+    expect(html).toContain('data-testid="fl-empty"')
+    expect(html).not.toContain('Notes')
+    expect(html).not.toContain('Record')
+  })
+
+  it('lists every flag in the order given, thin ones dimmed and never hidden', () => {
+    const rows = [row({ symbol: 'ZF3', dollarsByFlag: null }), row({ symbol: 'ZF2', dollarsByFlag: 42_000 }), row({ symbol: 'ZF1', dollarsByFlag: 310_000 })]
+    const html = renderToStaticMarkup(<FlagsCard data={{ nights: [{ night: night(), rows }], settled: [], allNights: [night()] }} />)
+    expect([...html.matchAll(/class="sym"[^>]*>(\w+)</g)].map((m) => m[1])).toEqual(['ZF3', 'ZF2', 'ZF1'])
+    expect(html.match(/data-testid="fl-row"/g)).toHaveLength(3)
+    expect(html.match(/fl-thin/g)).toHaveLength(1)
+    // read as text: the record line's quotes ("All flags") are escaped in the markup
+    for (const t of ['checking', 'thin · US$42K', 'US$310K', 'US$1.42', '+13.6% vs close', '4:36 PM', FLAGS_LINE, FLAGS_RECORD_LINE]) expect(text(html)).toContain(t)
+    expect(html).toContain('Night of Monday, Dec 7 · last check')
+    expect(html).not.toContain('Price now') // no refresh action given
+    // the thin row is the second, by its class
+    expect(rowsOf(html).map((r) => r.includes('fl-thin'))).toEqual([false, true, false])
+    expect(html).toMatch(/<h2 id="fl-h">After-hours flags<\/h2>/)
+    expect(lineOf(html, 'fl-head')).toBe('Night of Monday, Dec 7 · last check 6:41 PM · 3 flags')
+    expect(heads(html)).toEqual(['Stock', 'Flagged', 'Flag price', 'Traded by flag', 'Result (after 9:30 AM)'])
+    const [first] = rowsOf(html)
+    expect(text(cellOf(first, 'fl-at'))).toBe('Flagged4:36 PM')
+    expect(text(cellOf(first, 'fl-flag'))).toBe('Flag priceUS$1.42+13.6% vs close')
+    expect(text(cellOf(first, 'fl-traded'))).toBe('Traded by flagchecking')
+    expect(text(cellOf(first, 'fl-result'))).toBe('Result (after 9:30 AM)—')
+    expect(lineOf(html, 'fl-foot')).toBe(flagsFootLine(night()))
+    expect(html).toContain('Zf One Corp')
+    expect(html).not.toContain('data-testid="fl-partial"')
+    // display only: no ranks, no orders
+    expect(html).not.toMatch(/\b(buy|sell|should|will)\b/i)
+    expect(html).not.toContain('ch-rk')
+  })
+
+  it('says "not checked" on a night without the dollars read', () => {
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night({ alpaca: false }), rows: [row()] }] })} />)
+    expect(text(cellOf(rowsOf(html)[0], 'fl-traded'))).toBe('Traded by flagnot checked')
+  })
+
+  it('adds Price now and Refresh while a flag is open and a refresh action is given; never once all are settled', () => {
+    const open = [row({ symbol: 'ZF2' }), row({ status: 'settled', highChange: 0.3, endChange: 0.01 })]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows: open }] })} refresh={refresh} />)
+    expect(heads(html)).toEqual(['Stock', 'Flagged', 'Flag price', 'Traded by flag', 'Price now', 'Result (after 9:30 AM)'])
+    expect(html).toContain('ch-live')
+    expect(html).toContain('Refresh live prices')
+    expect(html.match(/data-testid="fl-now"/g)).toHaveLength(2)
+    // nothing asked before the first answer: the cells are empty, never "No live price"
+    for (const r of rowsOf(html)) expect(text(cellOf(r, 'fl-now'))).toBe('Price now')
+    expect(html).not.toContain('No live price')
+    expect(html).not.toContain('data-testid="fl-now-status"')
+
+    const settled = [row({ status: 'settled', highChange: 0.3, endChange: 0.01 }), row({ symbol: 'ZF2', status: 'void' })]
+    const done = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows: settled }] })} refresh={refresh} />)
+    expect(done).not.toContain('Price now')
+    expect(done).not.toContain('Refresh')
+    expect(done).not.toContain('ch-live')
+    expect(done).not.toContain('data-testid="fl-now"')
+  })
+
+  it('shows a settled night: High and 9:25 from the flag price, "split, not counted" and "No price"', () => {
+    const rows = [
+      row({ symbol: 'ZA', status: 'settled', highChange: 0.312, endChange: -0.08, dollarsByFlag: 310_000 }),
+      row({ symbol: 'ZB', status: 'settled', highChange: -0.02, endChange: 0.041, dollarsByFlag: 42_000 }),
+      row({ symbol: 'ZC', status: 'void' }),
+      row({ symbol: 'ZD', status: 'no_price' }),
+      row({ symbol: 'ZE' }),
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
+    expect(rowsOf(html).map((r) => text(cellOf(r, 'fl-result')))).toEqual([
+      'Result (after 9:30 AM)High +31.2% · 9:25 −8.0%from US$1.42 at 4:36 PM',
+      'Result (after 9:30 AM)High −2.0% · 9:25 +4.1%from US$1.42 at 4:36 PM',
+      'Result (after 9:30 AM)split, not counted',
+      'Result (after 9:30 AM)No price',
+      'Result (after 9:30 AM)—',
+    ])
+    // toned by the 9:25 AM change from the flag price
+    const [a, b] = rowsOf(html)
+    expect(cellOf(a, 'fl-result')).toContain('loss')
+    expect(cellOf(b, 'fl-result')).toContain('gain')
+  })
+
+  it('says no stock has met the rule on a night with no flag, and marks a partial night', () => {
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night({ partial: true }), rows: [] }] })} refresh={refresh} />)
+    expect(lineOf(html, 'fl-none')).toBe(FLAGS_NONE_LINE)
+    expect(lineOf(html, 'fl-partial')).toBe(FLAGS_PARTIAL_LINE)
+    expect(lineOf(html, 'fl-head')).toBe('Night of Monday, Dec 7 · last check 6:41 PM · 0 flags')
+    expect(html).not.toContain('data-testid="fl-row"')
+    expect(html).not.toContain('dt-scroll')
+    expect(html).not.toContain('Refresh')
+    expect(lineOf(html, 'fl-foot')).toBe(flagsFootLine(night({ partial: true })))
+  })
+
+  it('keeps the record of all, not-thin and thin flags, and "Nothing settled yet" without any', () => {
+    const settled = [
+      result({ night: '2026-12-04', dollarsByFlag: 310_000, highChange: 0.25, endChange: -0.05 }),
+      result({ dollarsByFlag: 42_000, highChange: 0.6, endChange: 0.1 }),
+      result({ dollarsByFlag: null, highChange: 0.05, endChange: -0.1 }),
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ settled })} />)
+    expect(html).toContain('data-testid="fl-record"')
+    expect(html).toContain('class="ch-rec xf-rec"')
+    expect(lineOf(html, 'fl-record-label')).toBe('since Dec 4 · 2 nights')
+    expect(recordText(html, 'fl-record-all')).toBe(
+      'All flagsFlags3Reached +20%2 of 3Reached +50%1 of 3Median high+25.0%Median 9:25−5.0%',
+    )
+    expect(recordText(html, 'fl-record-notthin')).toBe(
+      'Not thinFlags1Reached +20%1 of 1Reached +50%0 of 1Median high+25.0%Median 9:25−5.0%',
+    )
+    expect(recordText(html, 'fl-record-thin')).toBe('ThinFlags1Reached +20%1 of 1Reached +50%1 of 1Median high+60.0%Median 9:25+10.0%')
+    expect(lineOf(html, 'fl-record-line')).toBe(FLAGS_RECORD_LINE)
+
+    const none = renderToStaticMarkup(<FlagsCard data={data()} />)
+    for (const id of ['fl-record-all', 'fl-record-notthin', 'fl-record-thin']) expect(recordText(none, id)).toMatch(/Nothing settled yet$/)
+    expect(lineOf(none, 'fl-record-label')).toBe('no night settled yet')
+  })
+
+  it('shows the check: counting, passed, failed', () => {
+    const counting = renderToStaticMarkup(<FlagsCard data={data()} />)
+    expect(lineOf(counting, 'fl-check')).toBe('Check after 20 nights: 0 of 20 so far')
+
+    const days = Array.from({ length: 20 }, (_, i) => addDays('2026-12-01', i))
+    const allNights = days.map((d) => night({ night: d, resultDay: addDays(d, 1), firstCutoff: iso(d, '16:05'), settledAt: iso(addDays(d, 1), '09:51') }))
+    const passing = [
+      result({ night: days[0], dollarsByFlag: 310_000, highChange: 0.3 }),
+      result({ night: days[1], dollarsByFlag: 200_000, highChange: 0.05 }),
+      result({ night: days[2], dollarsByFlag: 42_000, highChange: 0.1 }),
+    ]
+    const passed = renderToStaticMarkup(<FlagsCard data={data({ allNights, settled: passing })} />)
+    expect(lineOf(passed, 'fl-check')).toBe(flagCheckLine(flagCheckOf(allNights, passing)))
+    expect(lineOf(passed, 'fl-check')).toMatch(/^Passed after 20 nights: /)
+
+    const failing = passing.map((r) => ({ ...r, highChange: 0.05 }))
+    const failed = renderToStaticMarkup(<FlagsCard data={data({ allNights, settled: failing })} />)
+    expect(lineOf(failed, 'fl-check')).toBe(flagCheckLine(flagCheckOf(allNights, failing)))
+    expect(lineOf(failed, 'fl-check')).toMatch(/^Failed after 20 nights: .*The list is under review\./)
+  })
+
+  it('folds the 6 nights before the newest with their tallies, and the notes', () => {
+    const days = ['2026-12-07', '2026-12-04', '2026-12-03', '2026-12-02', '2026-12-01', '2026-11-30', '2026-11-27', '2026-11-26']
+    const settledRows = (day: string) => [
+      row({ night: day, symbol: 'ZA', status: 'settled', highChange: 0.25, endChange: -0.05 }),
+      row({ night: day, symbol: 'ZB', status: 'settled', highChange: 0.05, endChange: -0.1 }),
+      row({ night: day, symbol: 'ZC', status: 'void' }),
+    ]
+    const nights = days.map((day, i) => {
+      const n = night({ night: day, resultDay: addDays(day, 1), settledAt: i === 2 ? null : iso(addDays(day, 1), '09:51') })
+      const rows = i === 3 ? [] : i === 2 ? [row({ night: day })] : settledRows(day)
+      return { night: n, rows }
+    })
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights })} refresh={refresh} />)
+    expect(html.match(/data-testid="fl-earlier"/g)).toHaveLength(6)
+    const folds = summaries(html).slice(0, 6)
+    expect(folds).toEqual([
+      'Friday, Dec 42 flags · 1 reached +20%',
+      'Thursday, Dec 3Not settled yet',
+      'Wednesday, Dec 2No flags',
+      'Tuesday, Dec 12 flags · 1 reached +20%',
+      'Monday, Nov 302 flags · 1 reached +20%',
+      'Friday, Nov 272 flags · 1 reached +20%',
+    ])
+    expect(html).not.toContain('Thursday, Nov 26')
+    // open, the same table without Price now, and its foot line
+    const fold = html.split('data-testid="fl-earlier"')[1]
+    expect(fold).toContain('data-testid="fl-row"')
+    expect(fold).not.toContain('Price now')
+    expect(fold).toContain(flagsFootLine(nights[1].night))
+    // the notes, folded
+    const notes = html.split('data-testid="fl-notes"')[1]
+    expect(notes).toContain('<details')
+    for (const note of FLAGS_NOTES) expect(text(notes)).toContain(note)
+  })
+
+  it('prices only the newest 60 of 75 flags: the rest have an empty Price now', () => {
+    const rows = Array.from({ length: 75 }, (_, i) => row({ symbol: `ZN${75 - i}` }))
+    const html = renderToStaticMarkup(<FlagsNewest night={night()} rows={rows} refresh={refresh} />)
+    expect(rowsOf(html)).toHaveLength(75)
+    const cells = rowsOf(html).map((r) => text(cellOf(r, 'fl-now')))
+    expect(cells).toHaveLength(75)
+    expect(cells.every((c) => c === 'Price now')).toBe(true)
+    expect(html).not.toContain('No live price')
+  })
+})

@@ -623,6 +623,20 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
   .ch-rec.xf-rec tr:not(:has(td[colspan])) td:first-child { grid-row: 1 / 4; }
 }
 
+/* ---------- Pre & after hours: After-hours flags (owner 2026-12-17) ---------- */
+/* The forecasts' table, record, folds and notes; no rank column (the rows are in time order). A thin row is dimmed to
+   the muted foreground, never hidden; no new colour. Where the table has too little room, each flag a stacked block of
+   two columns: stock and flag price, flagged and traded by flag, then the result (beside Price now while live). */
+.ch-table.fl-table tr.fl-thin td, .ch-table.fl-table tr.fl-thin td .sym { color: var(--muted-foreground); }
+@container ch-list (max-width: 759.98px) {
+  .ch-table.fl-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "stock flag" "at traded" "result result"; }
+  .ch-table.fl-table.ch-live tbody tr { grid-template-areas: "stock flag" "at traded" "now result"; }
+  .ch-table.fl-table td.fl-flag { grid-area: flag; text-align: right; }
+  .ch-table.fl-table td.fl-at { grid-area: at; text-align: left; }
+  .ch-table.fl-table td.fl-traded { grid-area: traded; text-align: right; }
+  .ch-table.fl-table:not(.ch-live) td.ch-result { text-align: left; }
+}
+
 /* ---------- today_1.html ---------- */
 .today-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .today-col { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }

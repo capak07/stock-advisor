@@ -1,0 +1,40 @@
+name: afterhours-flags
+
+# After-hours flags (display only). Each run of advisor.flags.job settles the flags of every night whose next session
+# is past 9:50 AM ET (Alpaca's consolidated bars), reads the thin mark's dollars of the flags listed at least 16
+# minutes ago, then, while a night's window is open (from the close plus 5 minutes to 8:05 PM ET, and from 4:00 to
+# 7:05 AM ET on the next session), scans the US stocks and lists the ones that met the rule.
+# Started only by supabase/manual/afterhours_flags_dispatch_cron.sql (pg_cron calling GitHub's dispatch API), because
+# GitHub's own schedules arrive hours late here and a late five-minute list is no use. The job judges every start on
+# New York time, so a start an hour off (the other DST offset), on a holiday or outside the windows builds nothing and
+# exits 0. GitHub keeps only one pending run in a concurrency group, so a newer pending start can replace an older
+# one: correctness rests on the job (a stock keeps the listing first stored), not on the workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: afterhours-flags
+  cancel-in-progress: false
+
+jobs:
+  afterhours-flags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false  # this job never restores or saves a cache
+      - run: uv sync --locked --no-dev
+      - name: Settle, read the dollars, then build the list that is due
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: uv run python -m advisor.flags.job

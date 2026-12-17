@@ -1,0 +1,384 @@
+"""The After-hours flags job: settle the nights due, read the thin mark's dollars, then build the night's list.
+
+A night is a US session T and the next session D (`advisor.flags.rule`). Its list is built every five minutes while
+its window is open: from T's close plus OPEN_AFTER to EVENING_END (8:05 PM), then on D from MORNING_FROM (4:00 AM)
+to MORNING_END (7:05 AM) New York time, so a Friday night carries on at 4:00 AM on Monday. Nothing is due on a day
+without a US session or outside those hours, so a start in the other DST offset's hour does nothing. Each build scans
+the US universe with Yahoo's spark pass, reads each stock's night at the build's cutoff (the scan's start, read after
+the settle and the dollars) and stores the stocks that met the rule and are not on the night's list yet, each at the
+cutoff and its last price; a stock already listed keeps its first row. A new stock with a split dated after T and on or
+before D is kept off; so is one up MOVE_CHECK or more that the split check did not answer for. Nothing is written when
+Yahoo answered for fewer than FAILED_BELOW of the universe (a later start tries again); under PARTIAL_BELOW the build
+is stored and marked partial.
+
+Each run, in this order:
+
+1. `settle`: every open flag of a night whose D is past 9:50 AM New York (`results.settle_through`) is settled from
+   Alpaca's consolidated bars (`results.result`, one request a night from T's close to D's 9:30 AM), voided by a
+   split dated after T and on or before D, or `no_price` once its request has failed or its split check had no
+   answer until GIVE_UP sessions after D. A night is marked settled once none of its flags is open.
+2. `fill_dollars`: the dollars traded by each flag and Alpaca's price at its listing, read once the listing is at
+   least `alpaca.LAG` old (one request a night, never past D's 9:30 AM), settled flags included.
+3. `build`, when a window is open.
+
+Without Alpaca's keys flags are still listed and the summary says what was skipped. Run as `python -m
+advisor.flags.job` with DATABASE_URL (and ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY) set. It prints one JSON summary
+line and exits 0 when nothing is due, when it built, settled or read dollars, and while the tables are missing
+(`{"skipped": "tables missing: apply migration 0035"}`); 1 on a failed build (no stocks, or too few answered); an
+unexpected error is raised. Display only: nothing here places an order or sends an alert, and nothing says what a
+price will do.
+
+Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md ("The job and its schedule").
+"""
+
+import json
+import logging
+import os
+import sys
+import time
+from collections import defaultdict
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dtime
+from typing import Any
+
+import psycopg
+
+from advisor.daytrade.bars import OPEN, YahooClient
+from advisor.daytrade.scan import Listing
+from advisor.extended.job import ERROR_CHARS, Clock, Scanner
+from advisor.extended.rule import FAILED_BELOW, MOVE_CHECK, PARTIAL_BELOW, TOLERANCE, split_between
+from advisor.extended.scan import Scan, yahoo_scan
+from advisor.flags import alpaca, results, store
+from advisor.flags.alpaca import LAG, SipBar, SipFetch, error_line
+from advisor.flags.rule import Flag, Night, Seen, flag, in_band, seen
+from advisor.models import ET, Market
+from advisor.run import runner_splits
+from advisor.runners.live import Splits
+from advisor.schedule import market_close_et, previous_sessions, sessions_after
+from advisor.spikes.live import GIVE_UP
+from advisor.spikes.rule import SplitEvents
+from advisor.store import repo
+from advisor.store.db import connect
+from advisor.training.prices import training_download
+
+log = logging.getLogger(__name__)
+
+OPEN_AFTER = timedelta(minutes=5)  # T's list opens this long after its close: the first bar is complete then
+EVENING_END = dtime(20, 5)  # no evening build from here: the 7:55 PM bar ended at 8:00
+MORNING_FROM = dtime(4, 0)
+MORNING_END = dtime(7, 5)  # no morning build from here: the 6:55 AM bar ended at 7:00
+MISSING = "tables missing: apply migration 0035"
+NO_KEYS = "no Alpaca keys"
+
+
+@dataclass(frozen=True)
+class Due:
+    """A build to make: its night and its cutoff (the scan's start)."""
+
+    night: Night
+    cutoff: datetime
+
+    @property
+    def label(self) -> str:
+        return f"{self.night.night.isoformat()} {self.cutoff.astimezone(ET):%H:%M}"
+
+
+def due_build(now_utc: datetime) -> Due | None:
+    """The night whose window is open at `now_utc`, New York time; None outside both windows or on a day without a
+    US session. `cutoff` is `now_utc`."""
+    now = now_utc.astimezone(ET)
+    today = now.date()
+    close = market_close_et(today)
+    if close is None:
+        return None
+    if MORNING_FROM <= now.time() < MORNING_END:
+        before = previous_sessions(today - timedelta(days=1), 1)[0]
+        return Due(Night(before, today, market_close_et(before)), now_utc)
+    if datetime.combine(today, close, tzinfo=ET) + OPEN_AFTER <= now and now.time() < EVENING_END:
+        return Due(Night(today, sessions_after(Market.US, today, 1), close), now_utc)
+    return None
+
+
+def _read(symbol: str, resp: Mapping[str, Any], night: Night, cutoff: datetime) -> Seen | None:
+    """`seen`, or None (logged) when this symbol's answer is a shape not foreseen: the others still count."""
+    try:
+        return seen(resp, night, cutoff)
+    except Exception:
+        log.warning("after-hours flags answer for %s not understood", symbol, exc_info=True)
+        return None
+
+
+def list_rows(
+    due: Due,
+    found: Mapping[str, Flag],
+    names: Mapping[str, str | None],
+    listed: Collection[str],
+    events: Mapping[str, SplitEvents] | None,
+) -> tuple[int, list[dict]]:
+    """How many new stocks were dropped, and the store.FLAG_COLUMNS rows of the rest, by symbol (nothing is written
+    here). A stock in `listed` is already on the night's list and is neither.
+
+    A new stock with a split dated after T and on or before D is dropped; so is one whose met or listed price is up
+    MOVE_CHECK or more and that the split check did not answer for (`events` None: the check failed; or a symbol it
+    leaves out), since a reverse split may not be in Yahoo's events yet. The name is Yahoo's, else the universe's.
+    """
+
+    def drop(symbol: str) -> bool:
+        f = found[symbol]
+        checked = None if events is None else events.get(symbol)
+        if checked is None:
+            return max(f.met_price, f.listed_price) / f.base - 1 >= MOVE_CHECK - TOLERANCE
+        return split_between(checked, due.night.night, due.night.result_day)
+
+    new = [s for s in sorted(found) if s not in listed]
+    dropped = {s for s in new if drop(s)}
+    rows = []
+    for symbol in new:
+        if symbol in dropped:
+            continue
+        f = found[symbol]
+        rows.append({
+            "night": due.night.night, "symbol": symbol, "name": f.name or names.get(symbol), "base": f.base,
+            "met_at": f.met_at, "met_price": f.met_price, "met_bars": f.met_bars, "listed_at": due.cutoff,
+            "listed_price": f.listed_price, "listed_move": f.listed_move,
+        })
+    return len(dropped), rows
+
+
+def build(
+    conn: psycopg.Connection,
+    due: Due,
+    universe: Sequence[Listing],
+    scanner: Scanner,
+    splits: Splits,
+    alpaca: bool,
+) -> dict:
+    """Scan the universe and store the build `due` in one transaction after all reading. Returns the summary keys:
+    `built` (the label, else None), `universe`, `answered`, `partial`, `in_band`, `flagged` (every stock flagged at
+    the cutoff, listed before or not), `dropped_split` and `listed` (new rows stored); `failed_requests`,
+    `scan_stopped`, `split_error` and `split_unchecked` when they apply; `failed` on a failed build (no stocks, or too
+    few answered): nothing is written then. `alpaca` is whether Alpaca's keys are set, stored on the night."""
+    names = {listing.symbol: listing.name for listing in universe}
+    symbols = sorted(names)
+    summary: dict = {"built": None, "universe": len(symbols)}
+    if not symbols:
+        summary["failed"] = "no active US stocks in symbols"
+        return summary
+
+    scan = scanner(symbols)
+    read = {s: _read(s, resp, due.night, due.cutoff) for s, resp in scan.answers.items() if s in names}
+    answered_seen = {s: v for s, v in read.items() if v is not None}
+    answered = len(answered_seen)
+    partial = answered < PARTIAL_BELOW * len(symbols)
+    summary.update(answered=answered, partial=partial)
+    if scan.failed:
+        summary["failed_requests"] = scan.failed
+    if scan.stopped:
+        summary["scan_stopped"] = True
+    if answered < FAILED_BELOW * len(symbols):
+        summary["failed"] = f"Yahoo answered for only {answered} of {len(symbols)} stocks"
+        return summary
+
+    band = sum(1 for v in answered_seen.values() if in_band(v))
+    flagged = {s: f for s, v in sorted(answered_seen.items()) if (f := flag(v)) is not None}
+    listed = store.listed_symbols(conn, due.night.night)
+    new = [s for s in flagged if s not in listed]
+    events: dict[str, SplitEvents] | None = {}
+    if new:
+        try:
+            events = dict(splits(new))
+        except Exception as exc:  # noqa: BLE001 - display only: a failed split check drops only the unchecked +300%
+            events = None
+            summary["split_error"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
+        else:
+            unchecked = sum(1 for s in new if s not in events)
+            if unchecked:
+                summary["split_unchecked"] = unchecked
+
+    dropped, rows = list_rows(due, flagged, names, listed, events)
+    made = {"night": due.night.night, "result_day": due.night.result_day, "close_at": due.night.close_at,
+            "cutoff": due.cutoff, "universe": len(symbols), "answered": answered, "in_band": band,
+            "flagged": len(flagged), "dropped_split": dropped, "partial": partial, "alpaca": alpaca}
+    with conn.transaction():
+        stored = store.store_build(conn, made, rows)
+    summary.update(built=due.label, in_band=band, flagged=len(flagged), dropped_split=dropped, listed=stored)
+    return summary
+
+
+def _night_of(row: Mapping[str, Any]) -> Night:
+    """The night of a stored row (with `night`, `result_day` and `close_at`)."""
+    return Night(row["night"], row["result_day"], row["close_at"].astimezone(ET).time())
+
+
+def _open_of(day: date) -> datetime:
+    return datetime.combine(day, OPEN, tzinfo=ET)
+
+
+def row_result(
+    row: Mapping[str, Any], bars: Sequence[SipBar] | None, events: SplitEvents | None, gave_up: bool,
+) -> dict:
+    """A flag's settle fields (store.SETTLE_FIELDS), or {} while it waits. `void` on a split dated after T and on or
+    before D; with no bars (no keys, or a failed request) or no split answer it waits, and is `no_price` once
+    `gave_up`; otherwise its result from the bars (`results.result`, the flag price kept when there are none)."""
+    if events is not None and split_between(events, row["night"], row["result_day"]):
+        return {"status": "void"}
+    if bars is None or events is None:
+        return {"status": "no_price"} if gave_up else {}
+    return results.result(bars, _night_of(row), row["listed_at"], float(row["listed_price"]))
+
+
+def _by_night(rows: Sequence[Mapping[str, Any]]) -> dict[date, list[Mapping[str, Any]]]:
+    out: dict[date, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        out[row["night"]].append(row)
+    return out
+
+
+def settle(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | None, splits: Splits) -> dict:
+    """Settle the open flags of every night whose D is past 9:50 AM New York, and mark each such night settled once
+    none of its flags is open (a night that flagged nothing is marked when it is due).
+
+    One `fetch` a night, from T's close to D's 9:30 AM, for its open flags: a failed request is named under
+    `settle_error` and that night's flags wait; without keys (`fetch` None) every flag waits, named under
+    `settle_skipped`. One `splits` call for the flags that can settle now (bars answered, or given up): an error is
+    named under `settle_split_error` and those flags wait (or are `no_price` once given up); a symbol its answer
+    leaves out is counted under `settle_unchecked`. Writes in one transaction. The first statement reads
+    afterhours_flag_nights, so missing tables raise psycopg.errors.UndefinedTable before any fetch."""
+    through = results.settle_through(now_utc)
+    nights = store.nights_to_settle(conn, through)
+    rows = store.open_rows(conn, through)
+    counts: dict = {"settled": 0, "void": 0, "no_price": 0, "open": 0, "nights_settled": 0}
+    updates: list[tuple[int, dict]] = []
+    if rows:
+        answers: dict[date, Mapping[str, list[SipBar]] | None] = {}
+        if fetch is None:
+            counts["settle_skipped"] = NO_KEYS
+        else:
+            for night, its in _by_night(rows).items():
+                symbols = sorted({row["symbol"] for row in its})
+                try:
+                    answers[night] = fetch(symbols, its[0]["close_at"], _open_of(its[0]["result_day"]))
+                except Exception as exc:  # noqa: BLE001 - display only: the night's flags wait for a later run
+                    counts["settle_error"] = error_line(exc)
+
+        def bars_of(row: Mapping[str, Any]) -> list[SipBar] | None:
+            got = answers.get(row["night"])
+            return None if got is None else list(got.get(row["symbol"], []))
+
+        give_up_day = {day: sessions_after(Market.US, day, GIVE_UP) for day in {row["result_day"] for row in rows}}
+        gave_up = {row["id"]: give_up_day[row["result_day"]] <= through for row in rows}
+        asked = sorted({row["symbol"] for row in rows if bars_of(row) is not None or gave_up[row["id"]]})
+        events: Mapping[str, SplitEvents] | None = {}
+        if asked:
+            try:
+                events = dict(splits(asked))
+            except Exception as exc:  # noqa: BLE001 - the flags wait: a split's fake move must not be stored
+                events = None
+                counts["settle_split_error"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
+            else:
+                missing = sum(1 for s in asked if s not in events)
+                if missing:
+                    counts["settle_unchecked"] = missing
+        for row in rows:
+            checked = None if events is None else events.get(row["symbol"])
+            fields = row_result(row, bars_of(row), checked, gave_up[row["id"]])
+            if not fields:
+                counts["open"] += 1
+                continue
+            updates.append((row["id"], fields))
+            counts[fields["status"]] += 1
+    with conn.transaction():
+        for row_id, fields in updates:
+            store.settle_row(conn, row_id, **fields)
+        for night in nights:
+            counts["nights_settled"] += store.close_night(conn, night["night"])
+    return counts
+
+
+def fill_dollars(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | None) -> dict:
+    """Read the thin mark of every open or settled flag listed at least `LAG` ago whose dollars are not read yet: the
+    dollars traded by its met bar (`results.dollars_by`) and Alpaca's price at its listing (`results.sip_price_at`).
+
+    One `fetch` a night, from T's close to `LAG` ago (never past D's 9:30 AM). Returns {} when nothing is due;
+    `dollars_skipped` without keys; else `dollars_filled` (rows written, in one transaction) and `dollars_error`
+    naming a night whose request failed (its flags wait for a later run)."""
+    ready = now_utc - LAG
+    rows = store.dollars_due(conn, ready)
+    if not rows:
+        return {}
+    if fetch is None:
+        return {"dollars_skipped": NO_KEYS}
+    out: dict = {}
+    writes: list[tuple[int, float, float | None]] = []
+    for its in _by_night(rows).values():
+        night = _night_of(its[0])
+        symbols = sorted({row["symbol"] for row in its})
+        try:
+            got = fetch(symbols, its[0]["close_at"], min(ready, _open_of(night.result_day)))
+        except Exception as exc:  # noqa: BLE001 - display only: the night's flags wait for a later run
+            out["dollars_error"] = error_line(exc)
+            continue
+        for row in its:
+            bars = got.get(row["symbol"], [])
+            writes.append((row["id"], results.dollars_by(bars, night, row["met_at"]),
+                           results.sip_price_at(bars, night, row["listed_at"])))
+    with conn.transaction():
+        for row_id, dollars, price in writes:
+            store.set_dollars(conn, row_id, dollars, price)
+    return {"dollars_filled": len(writes), **out}
+
+
+def run_job(
+    conn: psycopg.Connection,
+    now_utc: datetime,
+    *,
+    scanner: Scanner | None = None,
+    fetch: SipFetch | None = None,
+    splits: Splits | None = None,
+    now: Clock | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict:
+    """Settle and read the dollars at `now_utc`, then build the night whose window is open; returns the summary (see
+    the module docstring) with `seconds`. `fetch` None means no Alpaca keys. `now` is the wall clock (by default the
+    real one), read after the settle and the dollars for the night due and the cutoff. The first statement reads
+    afterhours_flag_nights, so missing tables raise psycopg.errors.UndefinedTable before any fetch."""
+    started = clock()
+    wall = now or _wall_clock
+    if splits is None:
+        splits = runner_splits(training_download, now_utc.astimezone(ET).date())
+    summary = settle(conn, now_utc, fetch, splits)
+    summary.update(fill_dollars(conn, now_utc, fetch))
+    due = due_build(wall())  # the settle and the dollars can take a while: the scan starts now
+    if due is None:
+        summary.update(built=None, skipped="nothing due")
+    else:
+        universe = [listing for listing in repo.daytrade_listings(conn) if listing.market is Market.US]
+        summary.update(build(conn, due, universe, scanner or _yahoo_scanner, splits, fetch is not None))
+    summary["seconds"] = round(clock() - started, 1)
+    return summary
+
+
+def _yahoo_scanner(symbols: Sequence[str]) -> Scan:
+    return yahoo_scan(YahooClient(), symbols)
+
+
+def _wall_clock() -> datetime:
+    return datetime.now(UTC)
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # it logs an ERROR line per 404
+    try:
+        with connect(os.environ["DATABASE_URL"]) as conn:
+            summary = run_job(conn, datetime.now(UTC), fetch=alpaca.from_env())
+    except psycopg.errors.UndefinedTable:  # migration 0035 not applied yet: not a failure
+        summary = {"skipped": MISSING}
+    print(json.dumps(summary))
+    return 1 if "failed" in summary else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

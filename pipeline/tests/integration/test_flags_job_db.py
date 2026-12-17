@@ -88,7 +88,7 @@ def test_an_evening_of_builds_lists_each_flag_once_at_the_build_that_first_sees_
         "dropped_split": 0, "listed": 1}
     assert run(db, et(T, 16, 41), calls)["listed"] == 1 and calls.splits[-1] == ["TWG"]  # asked for the new one only
     assert run(db, et(T, 20, 1), calls)["listed"] == 1
-    assert run(db, et(T, 20, 6), calls)["skipped"] == "nothing due"
+    assert run(db, et(T, 20, 11), calls)["skipped"] == "nothing due"
     got = flags(db)
     assert {s: (r["met_at"], r["listed_at"], r["listed_price"]) for s, r in got.items()} == {
         "FGL": (et(T, 16, 35), et(T, 16, 36), Decimal("1.2901")),
@@ -140,6 +140,18 @@ def test_a_friday_night_carries_on_at_4_am_on_monday(db):
     assert (n["builds"], n["result_day"]) == (2, mon)
 
 
+def test_the_summary_counts_the_answers_with_a_traded_bar_in_each_part_of_the_night(db):
+    fri, mon = date(2026, 12, 4), date(2026, 12, 7)
+    evening, morning = every5(fri, (19, 40), (19, 55), 2.1), every5(mon, (4, 0), (4, 5), 2.1)
+    answers = {"ZEV": answer(2.0, evening, base_day=fri), "ZMO": answer(2.0, morning, base_day=fri),
+               "ZBO": answer(2.0, [*evening, *morning], base_day=fri), "ZNO": answer(2.0, [], base_day=fri)}
+    universe(db, answers)
+    got = run(db, et(fri, 20, 1), Calls(answers))
+    assert (got["answered"], got["evening_answers"], got["morning_answers"]) == (4, 2, 0)
+    got = run(db, et(mon, 4, 11), Calls(answers))
+    assert (got["answered"], got["evening_answers"], got["morning_answers"]) == (4, 2, 2)
+
+
 def test_the_thin_mark_waits_16_minutes_then_is_read_once(db):
     universe(db, STORED)
     calls = Calls(STORED)
@@ -150,8 +162,8 @@ def test_the_thin_mark_waits_16_minutes_then_is_read_once(db):
     assert calls.sips == [(["FGL"], et(T, 16, 0), et(T, 16, 40))]
     fgl = flags(db)["FGL"]
     assert (float(fgl["dollars_by_flag"]), fgl["sip_listed_price"]) == (pytest.approx(73_500.0), Decimal("1.29"))
-    run(db, et(T, 17, 1), calls)
-    assert all("FGL" not in asked for asked, *_ in calls.sips[1:])
+    run(db, et(T, 17, 1), calls)  # FGL read; TWG (listed 4:51 PM) not 16 minutes old: no request
+    assert len(calls.sips) == 1
 
 
 def test_without_alpacas_keys_flags_are_still_listed_and_the_summary_says_so(db):

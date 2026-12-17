@@ -222,6 +222,8 @@ describe('FlagsCard', () => {
     )
     expect(recordText(html, 'fl-record-thin')).toBe('ThinFlags1Reached +20%1 of 1Reached +50%1 of 1Median high+60.0%Median 9:25+10.0%')
     expect(lineOf(html, 'fl-record-line')).toBe(FLAGS_RECORD_LINE)
+    // the group column's hidden head names the groups, not a second "Flags"
+    expect(heads(html.split('data-testid="fl-record"')[1])).toEqual(['Group', 'Flags', 'Reached +20%', 'Reached +50%', 'Median high', 'Median 9:25'])
 
     const none = renderToStaticMarkup(<FlagsCard data={data()} />)
     for (const id of ['fl-record-all', 'fl-record-notthin', 'fl-record-thin']) expect(recordText(none, id)).toMatch(/Nothing settled yet$/)

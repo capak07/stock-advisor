@@ -98,7 +98,7 @@ function Record({ data }: { data: FlagsData }) {
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader">
-              <span className="sr-only">Flags</span>
+              <span className="sr-only">Group</span>
             </th>
             <th role="columnheader">Flags</th>
             <th role="columnheader">Reached +20%</th>

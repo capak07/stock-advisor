@@ -28,6 +28,7 @@ import {
   flagsHeadLabel,
   flagsNowSchedule,
   flagsRereadOpen,
+  flagsWaitLine,
   isMissingFlags,
   tradedCell,
   type FlagNight,
@@ -98,6 +99,9 @@ describe('the numbers and the copy', () => {
     )
     expect(FLAGS_NOTES).toHaveLength(8)
     expect(FLAGS_NOTES[0]).toMatch(/^The rule: a five-minute close 10% or more over the 4:00 PM close/)
+    expect(FLAGS_NOTES[6]).toBe(
+      'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
+    )
     expect(FLAGS_NOTES[7]).toBe(
       'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
     )
@@ -118,8 +122,24 @@ describe('the cells', () => {
     expect(tradedCell(row({ dollarsByFlag: 99_999.99 }), night()).kind).toBe('thin')
     expect(tradedCell(row({ dollarsByFlag: 42_000 }), night())).toEqual({ kind: 'thin', text: 'thin · US$42K' })
     expect(tradedCell(row({ dollarsByFlag: 0 }), night())).toEqual({ kind: 'thin', text: 'thin · US$0' })
+    // a thin value is floored to whole thousands: never "thin · US$100K"; not thin is rounded as before
+    expect(tradedCell(row({ dollarsByFlag: 99_600 }), night())).toEqual({ kind: 'thin', text: 'thin · US$99K' })
+    expect(tradedCell(row({ dollarsByFlag: 99_999 }), night())).toEqual({ kind: 'thin', text: 'thin · US$99K' })
+    expect(tradedCell(row({ dollarsByFlag: 42_600 }), night())).toEqual({ kind: 'thin', text: 'thin · US$42K' })
+    expect(tradedCell(row({ dollarsByFlag: 310_600 }), night())).toEqual({ kind: 'traded', text: 'US$311K' })
     expect(tradedCell(row(), night({ alpaca: true }))).toEqual({ kind: 'checking', text: 'checking' })
     expect(tradedCell(row(), night({ alpaca: false }))).toEqual({ kind: 'not_checked', text: 'not checked' })
+  })
+
+  it('says "not read" for a split or no-price flag whose dollars were never read, never "checking" for ever', () => {
+    for (const status of ['void', 'no_price'] as const) {
+      expect(tradedCell(row({ status }), night({ alpaca: true }))).toEqual({ kind: 'not_checked', text: 'not read' })
+      expect(tradedCell(row({ status }), night({ alpaca: false }))).toEqual({ kind: 'not_checked', text: 'not read' })
+      // read before the split or the give-up: shown as read
+      expect(tradedCell(row({ status, dollarsByFlag: 42_000 }), night())).toEqual({ kind: 'thin', text: 'thin · US$42K' })
+    }
+    // a settled flag with a price still has its dollars read by a later run
+    expect(tradedCell(row({ status: 'settled', highChange: 0.1, endChange: -0.1 }), night())).toEqual({ kind: 'checking', text: 'checking' })
   })
 
   it('reads a result from the flag price', () => {
@@ -186,17 +206,36 @@ describe('Price now', () => {
   it.each([
     ['15:59', false],
     ['16:00', true],
-    ['20:09', true],
-    ['20:10', false],
+    ['20:14', true],
+    ['20:15', false],
     ['03:59', false],
     ['04:00', true],
-    ['07:09', true],
-    ['07:10', false],
+    ['07:14', true],
+    ['07:15', false],
+    ['09:49', false],
+    ['09:50', true],
+    ['10:04', true],
+    ['10:05', false],
   ])('re-reads the list at %s on a weekday: %s', (hhmm, open) => {
     expect(flagsRereadOpen(iso('2026-12-07', hhmm))).toBe(open)
     expect(flagsRereadOpen(iso('2026-12-11', hhmm))).toBe(open) // Friday
     expect(flagsRereadOpen(iso('2026-12-05', hhmm))).toBe(false) // Saturday
     expect(flagsRereadOpen(iso('2026-12-06', hhmm))).toBe(false) // Sunday
+  })
+})
+
+describe('the wait line', () => {
+  const DATED = (day: string) => `No live prices until 4:00 AM New York time on ${day}.`
+
+  it.each([
+    ['2026-12-18', '2026-12-21', iso('2026-12-18', '21:00'), DATED('Monday, Dec 21')], // Friday 9 PM
+    ['2026-12-18', '2026-12-21', iso('2026-12-19', '12:00'), DATED('Monday, Dec 21')], // Saturday noon
+    ['2026-12-18', '2026-12-21', iso('2026-12-20', '23:00'), DATED('Monday, Dec 21')], // Sunday 11 PM
+    ['2026-12-15', '2026-12-16', iso('2026-12-15', '21:00'), FLAGS_WAIT_LINE], // Tuesday 9 PM
+    ['2026-11-25', '2026-11-27', iso('2026-11-25', '21:00'), DATED('Friday, Nov 27')], // Wednesday before Thanksgiving
+  ])('waits for the night of %s (result day %s) at %s', (n, d, now, line) => {
+    expect(flagsNowSchedule(n, d, now).updates).toBe('early')
+    expect(flagsWaitLine(n, d)).toBe(line)
   })
 })
 

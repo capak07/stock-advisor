@@ -30,31 +30,37 @@ describe('FlagsReread', () => {
     expect(renderToStaticMarkup(<FlagsReread />)).toBe('')
   })
 
-  it('re-reads every minute inside the evening window and stops at 8:10 PM', () => {
-    vi.setSystemTime(iso('2026-12-07', '20:07')) // a Monday
+  it('re-reads every minute inside the evening window and stops at 8:15 PM', () => {
+    vi.setSystemTime(iso('2026-12-07', '20:12')) // a Monday
     const refresh = vi.fn()
     startFlagsReread(refresh, page() as unknown as Document)
-    vi.advanceTimersByTime(MINUTE) // 8:08
-    vi.advanceTimersByTime(MINUTE) // 8:09
+    vi.advanceTimersByTime(MINUTE) // 8:13
+    vi.advanceTimersByTime(MINUTE) // 8:14
     expect(refresh).toHaveBeenCalledTimes(2)
-    vi.advanceTimersByTime(MINUTE) // 8:10: closed
-    vi.advanceTimersByTime(60 * MINUTE) // to 9:10 PM
+    vi.advanceTimersByTime(MINUTE) // 8:15: closed
+    vi.advanceTimersByTime(60 * MINUTE) // to 9:15 PM
     expect(refresh).toHaveBeenCalledTimes(2)
   })
 
-  it('left open overnight, starts again at 4:00 AM, stops at 7:10 AM and comes back at 4:00 PM', () => {
+  it('left open overnight, starts again at 4:00 AM, stops at 7:15 AM, picks up the 9:51 AM results and comes back at 4:00 PM', () => {
     vi.setSystemTime(iso('2026-12-07', '23:00'))
     const refresh = vi.fn()
     startFlagsReread(refresh, page() as unknown as Document)
     vi.advanceTimersByTime(5 * 60 * MINUTE) // to 4:00 AM Tuesday: the last tick at 4:00 is in the window
     expect(refresh).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(189 * MINUTE) // to 7:09 AM
-    expect(refresh).toHaveBeenCalledTimes(190)
-    vi.advanceTimersByTime(MINUTE) // 7:10 AM: closed
-    vi.advanceTimersByTime(529 * MINUTE) // to 3:59 PM
-    expect(refresh).toHaveBeenCalledTimes(190)
+    vi.advanceTimersByTime(194 * MINUTE) // to 7:14 AM
+    expect(refresh).toHaveBeenCalledTimes(195)
+    vi.advanceTimersByTime(MINUTE) // 7:15 AM: closed
+    vi.advanceTimersByTime(154 * MINUTE) // to 9:49 AM
+    expect(refresh).toHaveBeenCalledTimes(195)
+    vi.advanceTimersByTime(MINUTE) // 9:50 AM
+    vi.advanceTimersByTime(14 * MINUTE) // to 10:04 AM
+    expect(refresh).toHaveBeenCalledTimes(210)
+    vi.advanceTimersByTime(MINUTE) // 10:05 AM: closed
+    vi.advanceTimersByTime(354 * MINUTE) // to 3:59 PM
+    expect(refresh).toHaveBeenCalledTimes(210)
     vi.advanceTimersByTime(MINUTE) // 4:00 PM
-    expect(refresh).toHaveBeenCalledTimes(191)
+    expect(refresh).toHaveBeenCalledTimes(211)
   })
 
   it('never on a weekend, nor while the tab is out of view; at once when it comes back in a window', () => {

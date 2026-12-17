@@ -143,8 +143,9 @@ test('from 8 PM the cells wait and Yahoo is not asked every minute', async ({ pa
   const now = card(page).getByTestId('fl-now')
   await expect(now).toHaveCount(4)
   for (const text of await now.allInnerTexts()) expect(text).toMatch(/From 4:00 AM$/)
-  expect(asks()).toBe(1)
+  await expect.poll(asks).toBe(1)
   await page.clock.runFor(120_000)
+  await page.waitForTimeout(500) // a request the clock run started lands before the count is read
   expect(asks()).toBe(1)
 })
 

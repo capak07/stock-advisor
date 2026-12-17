@@ -29,10 +29,11 @@ const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { val
  * flagged once a night at the price the list first showed, newest first, with the dollars traded by the flag (thin
  * ones marked, never hidden), its own Price now from the flag price to the 9:30 AM open (`refreshFlagsNow`), the
  * record from the flag price, the 20-night check, earlier nights and notes. With the card, FlagsReread re-reads the
- * page every minute while the browser's clock is in its windows (to ten minutes after each), so new flags and the next
- * night appear without a reload, however long the page was left open. Unlike the movers lists removed on 2026-12-09
- * (below), its rule was tested on a year of nights, it flags the first moment a stock qualifies rather than listing
- * every stock already up, and its results count from the flag price, not from the close.
+ * page every minute while the browser's clock is in its windows (to 15 minutes after each, and 9:50 to 10:05 AM for
+ * the results), so new flags, the results and the next night appear without a reload, however long the page was left
+ * open. Unlike the movers lists removed on 2026-12-09 (below), its rule was tested on a year of nights, it flags the
+ * first moment a stock qualifies rather than listing every stock already up, and its results count from the flag
+ * price, not from the close.
  *
  * Then the After-hours forecast (owner 2026-12-09; components/extended/AfterhoursCard): from 4:10 PM on a trading
  * day, the cheap US stocks a model gives the highest chance to spike in that evening's after hours, with its own Price

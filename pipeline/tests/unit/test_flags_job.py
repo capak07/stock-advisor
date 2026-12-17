@@ -10,11 +10,11 @@ import pytest
 
 from advisor.flags import job
 from advisor.flags.job import Due, due_build, list_rows, row_result
-from advisor.flags.rule import Flag, Night
+from advisor.flags.rule import Flag, Night, seen
 from advisor.models import Market
 from advisor.schedule import previous_sessions, sessions_after
 from advisor.spikes.live import GIVE_UP
-from flags_data import NIGHT, D, T, et
+from flags_data import NIGHT, D, T, answer, et, every5
 
 
 def fl(base: float, listed_price: float, *, met_price: float | None = None) -> Flag:
@@ -28,14 +28,14 @@ def fl(base: float, listed_price: float, *, met_price: float | None = None) -> F
 
 def test_the_windows_edges_and_the_missing_tables_message():
     assert (job.OPEN_AFTER, job.EVENING_END, job.MORNING_FROM, job.MORNING_END) == (
-        timedelta(minutes=5), time(20, 5), time(4, 0), time(7, 5))
+        timedelta(minutes=5), time(20, 10), time(4, 0), time(7, 10))
     assert job.MISSING == "tables missing: apply migration 0035" and GIVE_UP == 5
 
 
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # Tuesdays: New York on EST, then on EDT
 @pytest.mark.parametrize(("hh", "mm", "night"), [
-    (3, 59, None), (4, 0, "before"), (7, 4, "before"), (7, 5, None), (9, 51, None),
-    (16, 4, None), (16, 5, "today"), (20, 4, "today"), (20, 5, None)])
+    (3, 59, None), (4, 0, "before"), (7, 5, "before"), (7, 9, "before"), (7, 10, None), (9, 51, None),
+    (16, 4, None), (16, 5, "today"), (20, 5, "today"), (20, 9, "today"), (20, 10, None)])
 def test_the_window_open_at_each_edge_in_both_dst_offsets(day, hh, mm, night):
     now = et(day, hh, mm).astimezone(UTC)
     got = due_build(now)
@@ -43,6 +43,19 @@ def test_the_window_open_at_each_edge_in_both_dst_offsets(day, hh, mm, night):
     want = {None: None, "before": Night(before, day, time(16, 0)),
             "today": Night(day, sessions_after(Market.US, day, 1), time(16, 0))}[night]
     assert (got and got.night) == want and (got is None or got.cutoff == now)
+
+
+def test_a_late_start_still_builds_and_its_bars_stop_at_the_windows_last_bar():
+    """A start up to ten minutes late still builds (a missed run only delays a flag), on bars capped at 8:00 PM and
+    7:00 AM; from 8:10 PM and 7:10 AM nothing is due."""
+    resp = answer(2.0, [*every5(T, (19, 40), (20, 5), 2.5), *every5(D, (6, 40), (7, 5), 2.6)])
+    evening = due_build(et(T, 20, 7).astimezone(UTC))
+    assert evening is not None and evening.night == NIGHT
+    assert seen(resp, evening.night, evening.cutoff).bars[-1][0] == et(T, 19, 55)
+    morning = due_build(et(D, 7, 7).astimezone(UTC))
+    assert morning is not None and morning.night == NIGHT
+    assert seen(resp, morning.night, morning.cutoff).bars[-1][0] == et(D, 6, 55)
+    assert due_build(et(T, 20, 10).astimezone(UTC)) is None and due_build(et(D, 7, 10).astimezone(UTC)) is None
 
 
 @pytest.mark.parametrize(("now", "night"), [

@@ -1,15 +1,16 @@
 """The After-hours flags job: settle the nights due, read the thin mark's dollars, then build the night's list.
 
 A night is a US session T and the next session D (`advisor.flags.rule`). Its list is built every five minutes while
-its window is open: from T's close plus OPEN_AFTER to EVENING_END (8:05 PM), then on D from MORNING_FROM (4:00 AM)
-to MORNING_END (7:05 AM) New York time, so a Friday night carries on at 4:00 AM on Monday. Nothing is due on a day
-without a US session or outside those hours, so a start in the other DST offset's hour does nothing. Each build scans
-the US universe with Yahoo's spark pass, reads each stock's night at the build's cutoff (the scan's start, read after
-the settle and the dollars) and stores the stocks that met the rule and are not on the night's list yet, each at the
-cutoff and its last price; a stock already listed keeps its first row. A new stock with a split dated after T and on or
-before D is kept off; so is one up MOVE_CHECK or more that the split check did not answer for. Nothing is written when
-Yahoo answered for fewer than FAILED_BELOW of the universe (a later start tries again); under PARTIAL_BELOW the build
-is stored and marked partial.
+its window is open: from T's close plus OPEN_AFTER to EVENING_END (8:10 PM), then on D from MORNING_FROM (4:00 AM) to
+MORNING_END (7:10 AM) New York time, so a Friday night carries on at 4:00 AM on Monday. The bars still stop at 8:00 PM
+and 7:00 AM (`rule.windows`): the ends leave ten minutes of slack so a late or lost last start (8:01 PM, 7:01 AM) is
+made up by the next one. Nothing is due on a day without a US session or outside those hours, so a start in the other
+DST offset's hour does nothing. Each build scans the US universe with Yahoo's spark pass, reads each stock's night at
+the build's cutoff (the scan's start, read after the settle and the dollars) and stores the stocks that met the rule
+and are not on the night's list yet, each at the cutoff and its last price; a stock already listed keeps its first
+row. A new stock with a split dated after T and on or before D is kept off; so is one up MOVE_CHECK or more that the
+split check did not answer for. Nothing is written when Yahoo answered for fewer than FAILED_BELOW of the universe (a
+later start tries again); under PARTIAL_BELOW the build is stored and marked partial.
 
 Each run, in this order:
 
@@ -66,9 +67,9 @@ from advisor.training.prices import training_download
 log = logging.getLogger(__name__)
 
 OPEN_AFTER = timedelta(minutes=5)  # T's list opens this long after its close: the first bar is complete then
-EVENING_END = dtime(20, 5)  # no evening build from here: the 7:55 PM bar ended at 8:00
+EVENING_END = dtime(20, 10)  # no evening build from here: the 7:55 PM bar ended at 8:00; an 8:06 start still builds
 MORNING_FROM = dtime(4, 0)
-MORNING_END = dtime(7, 5)  # no morning build from here: the 6:55 AM bar ended at 7:00
+MORNING_END = dtime(7, 10)  # no morning build from here: the 6:55 AM bar ended at 7:00; a 7:06 start still builds
 MISSING = "tables missing: apply migration 0035"
 NO_KEYS = "no Alpaca keys"
 
@@ -156,10 +157,12 @@ def build(
     alpaca: bool,
 ) -> dict:
     """Scan the universe and store the build `due` in one transaction after all reading. Returns the summary keys:
-    `built` (the label, else None), `universe`, `answered`, `partial`, `in_band`, `flagged` (every stock flagged at
-    the cutoff, listed before or not), `dropped_split` and `listed` (new rows stored); `failed_requests`,
-    `scan_stopped`, `split_error` and `split_unchecked` when they apply; `failed` on a failed build (no stocks, or too
-    few answered): nothing is written then. `alpaca` is whether Alpaca's keys are set, stored on the night."""
+    `built` (the label, else None), `universe`, `answered`, `partial`, `evening_answers` and `morning_answers` (the
+    answered stocks with a traded window bar in T's after hours, and in D's 4:00 to 7:00 AM: 0 in an evening build;
+    summary only, never stored), `in_band`, `flagged` (every stock flagged at the cutoff, listed before or not),
+    `dropped_split` and `listed` (new rows stored); `failed_requests`, `scan_stopped`, `split_error` and
+    `split_unchecked` when they apply; `failed` on a failed build (no stocks, or too few answered): nothing is written
+    then. `alpaca` is whether Alpaca's keys are set, stored on the night."""
     names = {listing.symbol: listing.name for listing in universe}
     symbols = sorted(names)
     summary: dict = {"built": None, "universe": len(symbols)}
@@ -172,7 +175,10 @@ def build(
     answered_seen = {s: v for s, v in read.items() if v is not None}
     answered = len(answered_seen)
     partial = answered < PARTIAL_BELOW * len(symbols)
-    summary.update(answered=answered, partial=partial)
+    # the window bars are in time order, T's evening before D's morning: the first and the last tell which parts traded
+    evening = sum(1 for v in answered_seen.values() if v.bars and v.bars[0][0].date() == due.night.night)
+    morning = sum(1 for v in answered_seen.values() if v.bars and v.bars[-1][0].date() == due.night.result_day)
+    summary.update(answered=answered, partial=partial, evening_answers=evening, morning_answers=morning)
     if scan.failed:
         summary["failed_requests"] = scan.failed
     if scan.stopped:
@@ -347,7 +353,9 @@ def run_job(
     started = clock()
     wall = now or _wall_clock
     if splits is None:
-        splits = runner_splits(training_download, now_utc.astimezone(ET).date())
+        made = runner_splits(training_download, now_utc.astimezone(ET).date())
+        assert made is not None  # runner_splits answers None only without a downloader
+        splits = made
     summary = settle(conn, now_utc, fetch, splits)
     summary.update(fill_dollars(conn, now_utc, fetch))
     due = due_build(wall())  # the settle and the dollars can take a while: the scan starts now

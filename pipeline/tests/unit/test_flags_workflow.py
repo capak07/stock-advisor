@@ -57,7 +57,8 @@ def test_the_starts_build_every_five_minutes_of_both_windows_and_nothing_else(da
               for h in hours for m in map(int, MINUTES.split(","))]
     built = [s.astimezone(ET).strftime("%H:%M") for s in starts if due_build(s)]
     every5 = lambda a, b: [f"{m // 60:02d}:{m % 60:02d}" for m in range(a, b + 1, 5)]  # noqa: E731
-    assert built == every5(4 * 60 + 1, 7 * 60 + 1) + every5(16 * 60 + 6, 20 * 60 + 1)  # 37 + 48 = 85 builds
+    assert built == every5(4 * 60 + 1, 7 * 60 + 6) + every5(16 * 60 + 6, 20 * 60 + 6)  # 38 + 49 = 87 builds
+    assert len(built) == 87
     assert len(starts) == 132
 
 

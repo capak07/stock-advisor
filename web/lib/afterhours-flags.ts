@@ -11,7 +11,7 @@
  */
 
 import { etClock, nyTime } from './daytrade'
-import { shortDay } from './dates'
+import { addDays, shortDay } from './dates'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import { AUTO_EVERY, type NowQuote, type NowResult, type Updates } from './spikes-now'
 
@@ -121,7 +121,7 @@ export const FLAGS_NOTES: readonly string[] = [
   'Thin flags did worse in the test: 12.5% reached +20%, against 28.4% of the rest. They are marked, not hidden: a thin flag can still run. The dollars come from consolidated bars that arrive about 16 minutes late, so a new flag says "checking" first.',
   'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: the rows are in time order, with no rank, score or chance.',
   'Unlike the movers lists removed on Dec 9, this rule was tested on a year of nights, it flags the first moment a stock qualifies, and its record counts from the flag price.',
-  'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list still starts after 4:00 PM.',
+  'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
   'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
 ]
 
@@ -150,17 +150,23 @@ export const flagPriceCell = (row: FlagRow): { price: string; change: string } =
   change: `${fmtPct(row.listedMove * 100)} vs close`,
 })
 
+/** A thin value floored to whole thousands (whole dollars under US$1,000), so 99,600 never reads "US$100K". */
+const thinFloor = (dollars: number): number => (dollars >= 1_000 ? Math.floor(dollars / 1_000) * 1_000 : Math.floor(dollars))
+
 /**
- * Traded by flag: "US$310K"; under US$100,000 "thin · US$42K" (US$0 when Alpaca had nothing); not read yet "checking"
- * on a night with Alpaca's keys, "not checked" on one without.
+ * Traded by flag: "US$310K"; under US$100,000 "thin · US$42K", floored (US$0 when Alpaca had nothing); not read yet
+ * "checking" on a night with Alpaca's keys, "not checked" on one without; never read on a split or no-price flag (the
+ * pipeline no longer asks for those) "not read".
  */
 export function tradedCell(
   row: FlagRow,
   night: FlagNight,
 ): { kind: 'traded' | 'thin' | 'checking' | 'not_checked'; text: string } {
-  if (row.dollarsByFlag === null) return night.alpaca ? { kind: 'checking', text: 'checking' } : { kind: 'not_checked', text: 'not checked' }
-  const dollars = fmtUsdShort(row.dollarsByFlag)
-  return isThin(row) ? { kind: 'thin', text: `thin · ${dollars}` } : { kind: 'traded', text: dollars }
+  if (row.dollarsByFlag === null) {
+    if (row.status === 'void' || row.status === 'no_price') return { kind: 'not_checked', text: 'not read' }
+    return night.alpaca ? { kind: 'checking', text: 'checking' } : { kind: 'not_checked', text: 'not checked' }
+  }
+  return isThin(row) ? { kind: 'thin', text: `thin · ${fmtUsdShort(thinFloor(row.dollarsByFlag))}` } : { kind: 'traded', text: fmtUsdShort(row.dollarsByFlag) }
 }
 
 /** A flag's Result cell. */
@@ -252,14 +258,25 @@ export function flagsNowSchedule(night: string, resultDay: string, now: string):
   return { updates: 'early', next: HOURLY }
 }
 
-/** The windows the card re-reads the stored list in, each minute: the builds' and ten minutes after the last. */
+/**
+ * The wait between the night's Price now and D's: FLAGS_WAIT_LINE when D is the New York day after T; else (a Friday
+ * night, or a holiday between) "No live prices until 4:00 AM New York time on Monday, Dec 21." naming D.
+ */
+export const flagsWaitLine = (night: string, resultDay: string): string =>
+  resultDay === addDays(night, 1)
+    ? FLAGS_WAIT_LINE
+    : `No live prices until 4:00 AM New York time on ${weekdayOf(resultDay)}, ${shortDay(resultDay)}.`
+
+/** The windows the card re-reads the stored list in, each minute: the builds' (the last starts at 8:06 PM and 7:06 AM)
+ * with a few minutes after the last, and the 9:51 AM settle's, so a page left open shows the results. */
 const REREAD = [
-  [16 * 60, 20 * 60 + 10],
-  [4 * 60, 7 * 60 + 10],
+  [16 * 60, 20 * 60 + 15],
+  [4 * 60, 7 * 60 + 15],
+  [9 * 60 + 50, 10 * 60 + 5],
 ] as const
 
-/** Whether the open page re-reads the stored list: Monday to Friday, New York time 4:00 PM to before 8:10 PM or 4:00 to
- * before 7:10 AM. */
+/** Whether the open page re-reads the stored list: Monday to Friday, New York time 4:00 PM to before 8:15 PM, 4:00 to
+ * before 7:15 AM, or 9:50 to before 10:05 AM. */
 export function flagsRereadOpen(now: string): boolean {
   const t = nyTime(now)
   if (t.weekday === 'Sat' || t.weekday === 'Sun') return false

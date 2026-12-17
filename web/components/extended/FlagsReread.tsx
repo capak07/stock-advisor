@@ -12,9 +12,10 @@ type Page = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEvent
 
 /**
  * Every `every` ms, and as soon as the tab is back in view, calls `refresh` while the tab is in view and the browser's
- * clock is in the flags' windows (lib/afterhours-flags flagsRereadOpen: weekdays 4:00 to 8:10 PM and 4:00 to 7:10 AM
- * New York time); outside them it only looks. Returns the cleanup. As components/daytrade/AutoRefresh, but always
- * running, so a page left open overnight picks up the 4:00 AM flags and moves to the next night at its first build.
+ * clock is in the flags' windows (lib/afterhours-flags flagsRereadOpen: weekdays 4:00 to 8:15 PM, 4:00 to 7:15 AM and
+ * 9:50 to 10:05 AM New York time); outside them it only looks. Returns the cleanup. As components/daytrade/AutoRefresh,
+ * but always running, so a page left open overnight picks up the 4:00 AM flags and the 9:51 AM results, and moves to the
+ * next night at its first build.
  */
 export function startFlagsReread(refresh: () => void, page: Page, every = EVERY): () => void {
   const due = () => page.visibilityState === 'visible' && flagsRereadOpen(new Date().toISOString())

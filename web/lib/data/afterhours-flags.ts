@@ -1,5 +1,5 @@
 import 'server-only'
-import { isMissingFlags, type FlagNight, type FlagResult, type FlagRow, type FlagStatus, type FlagsData } from '../afterhours-flags'
+import { isMissingFlags, sortFlags, type FlagNight, type FlagResult, type FlagRow, type FlagStatus, type FlagsData } from '../afterhours-flags'
 import type { Supabase } from '../supabase/server'
 import { fetchAll } from './fetch'
 
@@ -102,9 +102,10 @@ const toRow = (r: RowDb): FlagRow => ({
 })
 
 /**
- * The After-hours flags card: the newest 7 nights with their flags (newest flag first), every settled flag for the
- * record and every night for the 20-night check, each read in full a page at a time. Null when the tables are missing
- * (migration 0035 not applied yet): the page then shows the rest as before. Any other error throws.
+ * The After-hours flags card: the newest 7 nights with their flags (in lib/afterhours-flags sortFlags order: the move at
+ * the flag, biggest first; the query's order only pages them), every settled flag for the record and every night for
+ * the 20-night check, each read in full a page at a time. Null when the tables are missing (migration 0035 not applied
+ * yet): the page then shows the rest as before. Any other error throws.
  */
 export async function loadFlags(supabase: Supabase): Promise<FlagsData | null> {
   const newest = await supabase.from('afterhours_flag_nights').select(NIGHT_COLUMNS).order('night', { ascending: false }).limit(NIGHTS)
@@ -120,7 +121,7 @@ export async function loadFlags(supabase: Supabase): Promise<FlagsData | null> {
         .from('afterhours_flags')
         .select(ROW_COLUMNS)
         .in('night', nights.map((n) => n.night))
-        .order('listed_at', { ascending: false })
+        .order('night', { ascending: false })
         .order('symbol')
         .range(from, to),
     ),
@@ -140,7 +141,7 @@ export async function loadFlags(supabase: Supabase): Promise<FlagsData | null> {
   const byNight = new Map<string, FlagRow[]>(nights.map((n) => [n.night, []]))
   for (const r of (rows as RowDb[]).map(toRow)) byNight.get(r.night)?.push(r)
   return {
-    nights: nights.map((night) => ({ night, rows: byNight.get(night.night) ?? [] })),
+    nights: nights.map((night) => ({ night, rows: sortFlags(byNight.get(night.night) ?? []) })),
     settled: (settled as ResultDb[]).map(toResult),
     allNights: (everyNight as NightDb[]).map(toNight),
   }

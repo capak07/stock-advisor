@@ -624,17 +624,20 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 }
 
 /* ---------- Pre & after hours: After-hours flags (owner 2026-12-17) ---------- */
-/* The forecasts' table, record, folds and notes; no rank column (the rows are in time order). A thin row is dimmed to
-   the muted foreground, never hidden; no new colour. Where the table has too little room, each flag a stacked block of
-   two columns: stock and flag price, flagged and traded by flag, then the result (beside Price now while live). */
+/* The forecasts' table, record, folds and notes; no rank column (the rows are sorted by the move at the flag, a sort
+   and not a rank). A thin row is dimmed to the muted foreground, never hidden; no new colour. Where the table has too
+   little room, each flag a stacked block of two columns: stock and up at flag, flagged and flag price, then traded by
+   flag beside the result, or beside Price now while live with the result under them. */
 .ch-table.fl-table tr.fl-thin td, .ch-table.fl-table tr.fl-thin td .sym { color: var(--muted-foreground); }
 @container ch-list (max-width: 759.98px) {
-  .ch-table.fl-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "stock flag" "at traded" "result result"; }
-  .ch-table.fl-table.ch-live tbody tr { grid-template-areas: "stock flag" "at traded" "now result"; }
+  .ch-table.fl-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "stock up" "at flag" "traded result"; }
+  .ch-table.fl-table.ch-live tbody tr { grid-template-areas: "stock up" "at flag" "traded now" "result result"; }
+  .ch-table.fl-table td.fl-up { grid-area: up; text-align: right; }
   .ch-table.fl-table td.fl-flag { grid-area: flag; text-align: right; }
   .ch-table.fl-table td.fl-at { grid-area: at; text-align: left; }
-  .ch-table.fl-table td.fl-traded { grid-area: traded; text-align: right; }
-  .ch-table.fl-table:not(.ch-live) td.ch-result { text-align: left; }
+  .ch-table.fl-table td.fl-traded { grid-area: traded; text-align: left; }
+  .ch-table.fl-table.ch-live td.ch-now { text-align: right; }
+  .ch-table.fl-table.ch-live td.ch-result { text-align: left; }
 }
 
 /* ---------- today_1.html ---------- */

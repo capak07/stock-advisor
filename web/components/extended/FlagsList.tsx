@@ -14,6 +14,7 @@ import {
   flagNow,
   flagPriceCell,
   flagResultCell,
+  flagUpCell,
   flagsFootLine,
   flagsHeadLabel,
   tradedCell,
@@ -33,7 +34,8 @@ export type FlagsAnswer = NowResult & { asked?: readonly string[] }
 
 /**
  * The page's refresh for a night: the action `refresh` for the night and its result day, its answer carrying the
- * symbols asked (the newest 60, as the action asks them: lib/spikes-now askedSymbols), so they land with the answer.
+ * symbols asked (the first 60 as shown, as the action asks them: lib/spikes-now askedSymbols), so they land with the
+ * answer.
  */
 export const askFlags =
   (refresh: RefreshFlagsNow, night: Pick<FlagNight, 'night' | 'resultDay'>): RefreshNow =>
@@ -92,8 +94,8 @@ function Parts({ text, className }: { text: string; className: string }) {
 }
 
 /**
- * The Price now cell (lib/afterhours-flags flagNow): empty until asked (before the first answer, past the newest 60, or
- * flagged after the last answer); "From 4:00 AM" between 8:00 PM and 4:00 AM, nothing asked of Yahoo; "Ended at 9:30
+ * The Price now cell (lib/afterhours-flags flagNow): empty until asked (before the first answer, past the first 60 as
+ * shown, or flagged after the last answer); "From 4:00 AM" between 8:00 PM and 4:00 AM, nothing asked of Yahoo; "Ended at 9:30
  * AM" from the open; "No live price" for a stock Yahoo didn't price; "No trade since the flag"; else the latest trade
  * over its change from the flag price.
  */
@@ -143,7 +145,6 @@ function Result({ row }: { row: FlagRow }) {
 }
 
 function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | null }) {
-  const flag = flagPriceCell(row)
   const traded = tradedCell(row, night)
   return (
     <tr role="row" data-testid="fl-row" className={traded.kind === 'thin' ? 'fl-thin' : undefined}>
@@ -153,14 +154,17 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
         </Link>
         {row.name && <div className="sub ch-name">{row.name}</div>}
       </td>
+      <td role="cell" className="fl-up r" data-testid="fl-up">
+        <K>Up at flag</K>
+        <span className="num">{flagUpCell(row)}</span>
+      </td>
       <td role="cell" className="fl-at" data-testid="fl-at">
         <K>Flagged</K>
         <span className="num">{etClock(row.listedAt)}</span>
       </td>
       <td role="cell" className="fl-flag r" data-testid="fl-flag">
         <K>Flag price</K>
-        <span className="num">{flag.price}</span>
-        <div className="sub">{flag.change}</div>
+        <span className="num">{flagPriceCell(row)}</span>
       </td>
       <td role="cell" className="fl-traded r" data-testid="fl-traded">
         <K>Traded by flag</K>
@@ -181,10 +185,11 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
 }
 
 /**
- * A night's table: every flag in the order given (newest flag first), thin ones dimmed (class `fl-thin`), never hidden;
- * with `now` (the newest night, while a flag is open) a Price now column before the result. The forecasts' markup and
- * styles (components/extended/AfterhoursList): where it has less room than its columns need, each row becomes a stacked
- * block, each value under its label (K). No rank column: the rows are in time order.
+ * A night's table: every flag in the order given (the loader's: lib/afterhours-flags sortFlags, the move at the flag
+ * biggest first), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden; with `now`
+ * (the newest night, while a flag is open) a Price now column before the result. The forecasts' markup and styles
+ * (components/extended/AfterhoursList): where it has less room than its columns need, each row becomes a stacked block,
+ * each value under its label (K). No rank column: the order is a sort, not a rank.
  */
 function FlagsTable({ night, rows, labelledBy, now }: { night: FlagNight; rows: FlagRow[]; labelledBy: string; now: Now | null }) {
   return (
@@ -193,6 +198,9 @@ function FlagsTable({ night, rows, labelledBy, now }: { night: FlagNight; rows: 
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader">Stock</th>
+            <th role="columnheader" className="r">
+              Up at flag
+            </th>
             <th role="columnheader">Flagged</th>
             <th role="columnheader" className="r">
               Flag price
@@ -243,13 +251,14 @@ function Foot({ night, flags }: { night: FlagNight; flags: number }) {
 
 /**
  * The newest night, the top of the After-hours flags card: the title, the night with its last check and how many flags,
- * the line, every flag newest first (the stock; when the list first showed it; the flag price over its move from the
- * close; the dollars traded by the flag, thin under US$100,000; the result from the flag price once settled) and the
- * foot line. While a flag is open, with `refresh` (the page passes the server action `refreshFlagsNow`), a Price now
- * column for the newest 60 flags: each one's latest trade and its change from the flag price, asked when the page opens,
- * every minute in the night's windows and on Refresh (components/useLiveNow; lib/afterhours-flags flagsNowSchedule);
- * between 8:00 PM and 4:00 AM nothing is asked of Yahoo, and from the 9:30 AM open Price now ends. The card keys it by
- * the night, so a new night starts with fresh prices. Display only: nothing is ordered.
+ * the line, every flag in the order given, biggest move at the flag first (the stock; its move over the close at the
+ * flag; when the list first showed it; the flag price; the dollars traded by the flag, thin under US$100,000; the result
+ * from the flag price once settled) and the foot line. While a flag is open, with `refresh` (the page passes the server
+ * action `refreshFlagsNow`), a Price now column for the first 60 flags as shown: each one's latest trade and its change
+ * from the flag price, asked when the page opens, every minute in the night's windows and on Refresh
+ * (components/useLiveNow; lib/afterhours-flags flagsNowSchedule); between 8:00 PM and 4:00 AM nothing is asked of Yahoo,
+ * and from the 9:30 AM open Price now ends. The card keys it by the night, so a new night starts with fresh prices.
+ * Display only: nothing places an order.
  */
 export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: FlagRow[]; refresh?: RefreshFlagsNow }) {
   const open = rows.some((r) => r.status === 'open')

@@ -125,23 +125,25 @@ describe('FlagsCard', () => {
     expect(html.match(/data-testid="fl-row"/g)).toHaveLength(3)
     expect(html.match(/fl-thin/g)).toHaveLength(1)
     // read as text: the record line's quotes ("All flags") are escaped in the markup
-    for (const t of ['checking', 'thin · US$42K', 'US$310K', 'US$1.42', '+13.6% vs close', '4:36 PM', FLAGS_LINE, FLAGS_RECORD_LINE]) expect(text(html)).toContain(t)
+    for (const t of ['checking', 'thin · US$42K', 'US$310K', 'US$1.42', '+13.6%', '4:36 PM', FLAGS_LINE, FLAGS_RECORD_LINE]) expect(text(html)).toContain(t)
+    expect(html).not.toContain('vs close')
     expect(html).toContain('Night of Monday, Dec 7 · last check')
     expect(html).not.toContain('Price now') // no refresh action given
     // the thin row is the second, by its class
     expect(rowsOf(html).map((r) => r.includes('fl-thin'))).toEqual([false, true, false])
     expect(html).toMatch(/<h2 id="fl-h">After-hours flags<\/h2>/)
     expect(lineOf(html, 'fl-head')).toBe('Night of Monday, Dec 7 · last check 6:41 PM · 3 flags')
-    expect(heads(html)).toEqual(['Stock', 'Flagged', 'Flag price', 'Traded by flag', 'Result (after 9:30 AM)'])
+    expect(heads(html)).toEqual(['Stock', 'Up at flag', 'Flagged', 'Flag price', 'Traded by flag', 'Result (after 9:30 AM)'])
     const [first] = rowsOf(html)
+    expect(text(cellOf(first, 'fl-up'))).toBe('Up at flag+13.6%')
     expect(text(cellOf(first, 'fl-at'))).toBe('Flagged4:36 PM')
-    expect(text(cellOf(first, 'fl-flag'))).toBe('Flag priceUS$1.42+13.6% vs close')
+    expect(text(cellOf(first, 'fl-flag'))).toBe('Flag priceUS$1.42')
     expect(text(cellOf(first, 'fl-traded'))).toBe('Traded by flagchecking')
     expect(text(cellOf(first, 'fl-result'))).toBe('Result (after 9:30 AM)—')
     expect(lineOf(html, 'fl-foot')).toBe(flagsFootLine(night()))
     expect(html).toContain('Zf One Corp')
     expect(html).not.toContain('data-testid="fl-partial"')
-    // display only: no ranks, no orders
+    // display only: a sort, with no rank column and no orders
     expect(html).not.toMatch(/\b(buy|sell|should|will)\b/i)
     expect(html).not.toContain('ch-rk')
   })
@@ -154,7 +156,7 @@ describe('FlagsCard', () => {
   it('adds Price now and Refresh while a flag is open and a refresh action is given; never once all are settled', () => {
     const open = [row({ symbol: 'ZF2' }), row({ status: 'settled', highChange: 0.3, endChange: 0.01 })]
     const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows: open }] })} refresh={refresh} />)
-    expect(heads(html)).toEqual(['Stock', 'Flagged', 'Flag price', 'Traded by flag', 'Price now', 'Result (after 9:30 AM)'])
+    expect(heads(html)).toEqual(['Stock', 'Up at flag', 'Flagged', 'Flag price', 'Traded by flag', 'Price now', 'Result (after 9:30 AM)'])
     expect(html).toContain('ch-live')
     expect(html).toContain('Refresh live prices')
     expect(html.match(/data-testid="fl-now"/g)).toHaveLength(2)
@@ -286,7 +288,7 @@ describe('FlagsCard', () => {
     for (const note of FLAGS_NOTES) expect(text(notes)).toContain(note)
   })
 
-  it('prices only the newest 60 of 75 flags: the rest have an empty Price now', () => {
+  it('prices only the first 60 of 75 flags as shown: the rest have an empty Price now', () => {
     const rows = Array.from({ length: 75 }, (_, i) => row({ symbol: `ZN${75 - i}` }))
     const html = renderToStaticMarkup(<FlagsNewest night={night()} rows={rows} refresh={refresh} />)
     expect(rowsOf(html)).toHaveLength(75)
@@ -312,7 +314,7 @@ describe('Price now on a page left open', () => {
     ...over,
   })
 
-  it("asks for the night and its result day, and carries the symbols asked with the answer: the newest 60", async () => {
+  it('asks for the night and its result day, and carries the symbols asked with the answer: the first 60 as shown', async () => {
     const calls: [string[], string, string][] = []
     const action = async (symbols: string[], n: string, d: string): Promise<NowResult> => {
       calls.push([symbols, n, d])
@@ -345,7 +347,7 @@ describe('Price now on a page left open', () => {
     expect(flagNowOf(row(), null)).toEqual({ kind: 'blank' })
   })
 
-  it('prices only the newest 60 of 75: the older 15 stay empty', () => {
+  it('prices only the first 60 of 75 as shown: the last 15 stay empty', () => {
     const rows = Array.from({ length: 75 }, (_, i) => row({ symbol: `ZN${75 - i}` }))
     const last = answer({ asked: askedSymbols(rows.map((r) => r.symbol)) })
     const cells = rows.map((r) => flagNowOf(r, last).kind)

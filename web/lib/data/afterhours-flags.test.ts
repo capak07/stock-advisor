@@ -82,7 +82,8 @@ const ROW = {
   end_change: null,
 }
 
-const OLDER = { ...ROW, symbol: 'ZF1', name: null, met_at: '2026-12-08T21:35:00+00:00', listed_at: '2026-12-08T21:36:20+00:00' }
+/** Flagged earlier than ROW, at a bigger move: shown above it. */
+const OLDER = { ...ROW, symbol: 'ZF1', name: null, met_at: '2026-12-08T21:35:00+00:00', listed_at: '2026-12-08T21:36:20+00:00', listed_move: '0.25' }
 
 const SETTLED_ROW = {
   ...ROW,
@@ -128,7 +129,7 @@ describe('loadFlags', () => {
     expect(queries).toEqual([{ query: 0, table: 'afterhours_flag_nights' }])
   })
 
-  it('reads the newest 7 nights with their flags newest first, every settled flag and every night', async () => {
+  it('reads the newest 7 nights with their flags by the move at the flag, every settled flag and every night', async () => {
     const { client, calls, queries } = fakeClient({
       afterhours_flag_nights: [
         { data: [NIGHT, EARLIER], error: null },
@@ -141,8 +142,9 @@ describe('loadFlags', () => {
     })
     const flags = await loadFlags(client)
 
+    // the earlier flag with the bigger move first (lib/afterhours-flags sortFlags), whatever order the rows came in
     expect(flags?.nights.map((n) => [n.night.night, n.rows.map((r) => r.symbol)])).toEqual([
-      ['2026-12-08', ['ZF2', 'ZF1']],
+      ['2026-12-08', ['ZF1', 'ZF2']],
       ['2026-12-07', ['ZF9']],
     ])
     expect(flags?.nights[0].night).toEqual({
@@ -161,7 +163,7 @@ describe('loadFlags', () => {
       alpaca: true,
       settledAt: null,
     })
-    expect(flags?.nights[0].rows[0]).toEqual({
+    expect(flags?.nights[0].rows[1]).toEqual({
       night: '2026-12-08',
       symbol: 'ZF2',
       name: 'Zf Two Corp',
@@ -176,7 +178,7 @@ describe('loadFlags', () => {
       highChange: null,
       endChange: null,
     })
-    expect(flags?.nights[0].rows[1].name).toBeNull()
+    expect(flags?.nights[0].rows[0].name).toBeNull()
     expect(flags?.nights[1].rows[0]).toMatchObject({
       sipListedPrice: 1.41,
       dollarsByFlag: 310_000.5,
@@ -197,9 +199,9 @@ describe('loadFlags', () => {
     expect(queries.map((q) => q.table)).toEqual(['afterhours_flag_nights', 'afterhours_flags', 'afterhours_flags', 'afterhours_flag_nights'])
     expect(of(0, 'order')).toEqual([['night', { ascending: false }]])
     expect(of(0, 'limit')).toEqual([[7]])
-    // those nights' rows, newest flag first
+    // those nights' rows, paged in a fixed order (the card's order is sortFlags')
     expect(of(1, 'in')).toEqual([['night', ['2026-12-08', '2026-12-07']]])
-    expect(of(1, 'order')).toEqual([['listed_at', { ascending: false }], ['symbol']])
+    expect(of(1, 'order')).toEqual([['night', { ascending: false }], ['symbol']])
     expect(String(of(1, 'select')[0][0])).toContain('dollars_by_flag')
     expect(of(1, 'range')).toEqual([[0, 999]])
     // every settled flag, as the record reads it

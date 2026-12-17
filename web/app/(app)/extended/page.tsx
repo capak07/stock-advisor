@@ -26,7 +26,8 @@ const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { val
  *
  * First, After-hours flags (owner 2026-12-17; components/extended/FlagsCard): every five minutes from 4:05 to 8:00 PM,
  * then from 4:00 to 7:00 AM New York time, the cheap US stocks that held 10% or more over the 4:00 PM close, each
- * flagged once a night at the price the list first showed, newest first, with the dollars traded by the flag (thin
+ * flagged once a night at the price the list first showed, sorted by the move at the flag (biggest first, a sort and
+ * not a rank), with the dollars traded by the flag (thin
  * ones marked, never hidden), its own Price now from the flag price to the 9:30 AM open (`refreshFlagsNow`), the
  * record from the flag price, the 20-night check, earlier nights and notes. With the card, FlagsReread re-reads the
  * page every minute while the browser's clock is in its windows (to 15 minutes after each, and 9:50 to 10:05 AM for

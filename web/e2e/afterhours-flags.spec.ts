@@ -34,16 +34,17 @@ function countAsks(page: Page): () => number {
 
 /**
  * Mon 2026-11-23's night, live (the Yahoo stub, e2e/yahoo-stub.mjs, trades a symbol starting AH from 4:00 to 5:00 PM
- * that day, 100 rising to 112; any other symbol only that morning; NOPE fails): AH03 flagged at 4:51 PM with its
- * dollars not read yet, ZH02 at 4:41 PM thin (US$42,000 traded), AH01 at 4:36 PM (the default) and NOPE at 4:31 PM.
- * `name` names AH01.
+ * that day, 100 rising to 112; any other symbol only that morning; NOPE fails): AH03 flagged at 4:51 PM (+10.9% at
+ * the flag) with its dollars not read yet, ZH02 at 4:41 PM (+12.5%) thin (US$42,000 traded), AH01 at 4:36 PM (the
+ * default, +10.5%) and NOPE at 4:31 PM (+40.0%). Sorted by the move at the flag: NOPE, ZH02, AH03, AH01 (not their
+ * time order). `name` names AH01.
  */
 async function seedLiveMonday(name = 'Ah One Corp') {
   await seedFlagNight({ flagged: 4 })
   await seedFlag({ symbol: 'AH03', name: 'Ah Three Corp', base: 96, listedAt: '2026-11-23T21:51:20Z', listedPrice: 106.5, listedMove: 0.1094, dollarsByFlag: null })
   await seedFlag({ symbol: 'ZH02', name: 'Zh Two Inc', base: 4, listedAt: '2026-11-23T21:41:20Z', listedPrice: 4.5, listedMove: 0.125, dollarsByFlag: 42_000 })
   await seedFlag({ name })
-  await seedFlag({ symbol: 'NOPE', name: 'Nope Corp', base: 2, listedAt: '2026-11-23T21:31:20Z', listedPrice: 2.25, listedMove: 0.125 })
+  await seedFlag({ symbol: 'NOPE', name: 'Nope Corp', base: 2, listedAt: '2026-11-23T21:31:20Z', listedPrice: 2.8, listedMove: 0.4 })
 }
 
 test.beforeEach(resetData)
@@ -68,29 +69,31 @@ test('with nothing stored the card says when the list starts', async ({ page }) 
   await expect(card(page).getByTestId('fl-record')).toHaveCount(0)
 })
 
-test('a live night lists the flags newest first with a Price now from the flag price', async ({ page }) => {
+test('a live night lists the flags by the move at the flag, biggest first, with a Price now from the flag price', async ({ page }) => {
   await pinClocks(page, nyAt('2026-11-23', '17:02'))
   await seedLiveMonday()
   const asks = countAsks(page)
   await page.goto('/extended')
 
-  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['AH03', 'ZH02', 'AH01', 'NOPE'])
+  // biggest move at the flag first, not the time order (4:51, 4:41, 4:36, 4:31 PM)
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['NOPE', 'ZH02', 'AH03', 'AH01'])
+  expect(await rows(page).locator('[data-testid="fl-up"] .num').allTextContents()).toEqual(['+40.0%', '+12.5%', '+10.9%', '+10.5%'])
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 4 flags')
-  expect(await rows(page).locator('[data-testid="fl-at"] .num').allTextContents()).toEqual(['4:51 PM', '4:41 PM', '4:36 PM', '4:31 PM'])
-  expect(await rows(page).locator('[data-testid="fl-traded"] .num').allTextContents()).toEqual(['checking', 'thin · US$42K', 'US$310K', 'US$310K'])
+  expect(await rows(page).locator('[data-testid="fl-at"] .num').allTextContents()).toEqual(['4:31 PM', '4:41 PM', '4:51 PM', '4:36 PM'])
+  expect(await rows(page).locator('[data-testid="fl-traded"] .num').allTextContents()).toEqual(['US$310K', 'thin · US$42K', 'checking', 'US$310K'])
   // the thin row alone is dimmed, never hidden
   await expect(card(page).locator('tr.fl-thin')).toHaveCount(1)
   await expect(rows(page).nth(1)).toHaveClass('fl-thin')
 
-  const ah01 = rows(page).nth(2)
-  await expect(ah01.getByTestId('fl-flag')).toContainText('US$105.00')
-  await expect(ah01.getByTestId('fl-flag')).toContainText('+10.5% vs close')
+  const ah01 = rows(page).nth(3)
+  await expect(ah01.getByTestId('fl-flag')).toHaveText(/US\$105\.00$/)
+  await expect(ah01.getByTestId('fl-flag')).not.toContainText('vs close')
   // the latest after-hours trade (US$112) against the flag price (US$105)
   await expect(ah01.getByTestId('fl-now')).toContainText('US$112.00')
   await expect(ah01.getByTestId('fl-now')).toContainText('+6.7%')
   // ZH02 traded only that morning, before its flag; NOPE has no quote
   await expect(rows(page).nth(1).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
-  await expect(rows(page).nth(3).getByTestId('fl-now')).toHaveText(/No live price$/)
+  await expect(rows(page).nth(0).getByTestId('fl-now')).toHaveText(/No live price$/)
   const status = card(page).getByTestId('fl-now-status')
   await expect(status).toHaveText(new RegExp(`^Live prices for 3 of 4, pre- and after-hours included\\. ${STATUS_TIME} Updates every minute\\.$`))
   await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toBeEnabled()
@@ -99,7 +102,7 @@ test('a live night lists the flags newest first with a Price now from the flag p
   await expect.poll(asks).toBe(2)
 })
 
-test('a new flag appears without a reload', async ({ page }) => {
+test('a new flag appears without a reload, at its sorted place', async ({ page }) => {
   await pinClocks(page, nyAt('2026-11-23', '17:02'))
   await seedFlagNight()
   await seedFlag()
@@ -107,10 +110,12 @@ test('a new flag appears without a reload', async ({ page }) => {
   await expect(rows(page)).toHaveCount(1)
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 1 flag')
 
-  await seedFlag({ symbol: 'AH02', name: 'Ah Two Corp', listedAt: '2026-11-23T22:01:20Z' })
+  // flagged later than AH01 (+10.5% at the flag) at a smaller move: it lands below AH01, not at the top
+  await seedFlag({ symbol: 'AH02', name: 'Ah Two Corp', listedAt: '2026-11-23T22:01:20Z', listedPrice: 104, listedMove: 0.0947 })
   await page.clock.runFor(61_000)
   await expect(rows(page)).toHaveCount(2)
-  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['AH02', 'AH01'])
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['AH01', 'AH02'])
+  expect(await rows(page).locator('[data-testid="fl-up"] .num').allTextContents()).toEqual(['+10.5%', '+9.5%'])
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 2 flags')
 })
 
@@ -257,7 +262,7 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   await page.goto('/extended')
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('fl-row').first()).toBeVisible()
-  await expect(newestRows(page).nth(2).getByTestId('fl-now')).toContainText('US$112.00')
+  await expect(newestRows(page).nth(3).getByTestId('fl-now')).toContainText('US$112.00')
 
   const overflows = () =>
     page.evaluate(() =>
@@ -270,24 +275,28 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
     expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
   }
 
-  // on a phone each flag is a block: the stock beside its flag price, when flagged beside the dollars traded under
-  // them, then Price now beside the result; the values are labelled
+  // on a phone each flag is a block: the stock beside how far it was up at the flag, when flagged beside the flag
+  // price under them, then the dollars traded beside Price now, and the result last; the values are labelled
   await page.setViewportSize({ width: 390, height: 844 })
-  const first = newestRows(page).nth(2)
+  const first = newestRows(page).nth(3)
   const stock = (await first.locator('td.ch-stock').boundingBox())!
+  const up = (await first.getByTestId('fl-up').boundingBox())!
   const flag = (await first.getByTestId('fl-flag').boundingBox())!
   const at = (await first.getByTestId('fl-at').boundingBox())!
   const traded = (await first.getByTestId('fl-traded').boundingBox())!
   const now = (await first.getByTestId('fl-now').boundingBox())!
   const result = (await first.getByTestId('fl-result').boundingBox())!
-  expect(flag.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
-  expect(Math.abs(flag.y - stock.y)).toBeLessThan(2)
+  expect(up.x).toBeGreaterThanOrEqual(stock.x + stock.width - 1)
+  expect(Math.abs(up.y - stock.y)).toBeLessThan(2)
   expect(at.y).toBeGreaterThanOrEqual(stock.y + stock.height - 1)
-  expect(traded.x).toBeGreaterThanOrEqual(at.x + at.width - 1)
-  expect(Math.abs(traded.y - at.y)).toBeLessThan(2)
-  expect(now.y).toBeGreaterThanOrEqual(at.y + at.height - 1)
-  expect(result.x).toBeGreaterThanOrEqual(now.x + now.width - 1)
-  expect(Math.abs(result.y - now.y)).toBeLessThan(2)
+  expect(flag.x).toBeGreaterThanOrEqual(at.x + at.width - 1)
+  expect(Math.abs(flag.y - at.y)).toBeLessThan(2)
+  expect(traded.y).toBeGreaterThanOrEqual(at.y + at.height - 1)
+  expect(now.x).toBeGreaterThanOrEqual(traded.x + traded.width - 1)
+  expect(Math.abs(now.y - traded.y)).toBeLessThan(2)
+  expect(result.y).toBeGreaterThanOrEqual(Math.max(traded.y + traded.height, now.y + now.height) - 1)
+  await expect(first.locator('[data-testid="fl-up"] .ch-k')).toHaveText('Up at flag')
+  await expect(first.locator('[data-testid="fl-up"] .ch-k')).toBeVisible()
   await expect(first.locator('[data-testid="fl-flag"] .ch-k')).toHaveText('Flag price')
   await expect(first.locator('[data-testid="fl-flag"] .ch-k')).toBeVisible()
   await expect(first.locator('[data-testid="fl-at"] .ch-k')).toHaveText('Flagged')

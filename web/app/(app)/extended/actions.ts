@@ -57,8 +57,8 @@ export async function refreshAfterhoursNow(symbols: string[], day: string): Prom
 }
 
 /**
- * After-hours flags' live prices (2026-12-17): the same fetch for the newest flags of a night (never more than 60,
- * newest flag first: the card sends them in that order). `night` is T and `resultDay` its next session D. On New York's
+ * After-hours flags' live prices (2026-12-17): the same fetch for a night's flags (never more than 60, the first as
+ * shown: the card sends them in its order, biggest move at the flag first). `night` is T and `resultDay` its next session D. On New York's
  * clock (`flagsNowSchedule` at the server's time, which the browser tests pin): every minute on T before 8:00 PM and on D
  * from 4:00 to before 9:30 AM; between them (and over a weekend or a holiday) nothing is asked of Yahoo and the answer
  * says when it starts again (`flagsWaitLine`: dated when D is not the next day); from D's 9:30 AM open Price now ends,

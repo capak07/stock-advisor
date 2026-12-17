@@ -2,7 +2,8 @@
 
 A live list on the Pre & after hours page that flags a cheap US stock the first time it holds 10% over the 4:00 PM
 close, checked every five minutes from the close to 8:00 PM and again from 4:00 to 7:00 AM, with what each flag did
-by 9:25 AM counted from the price when the page first showed it. Display only: nothing is ordered, and a flag is a
+by 9:25 AM counted from the price when the page first showed it. Display only: the rows are sorted by the move over
+the close at the flag, biggest first (a sort, not a rank, score or chance), nothing places an order, and a flag is a
 rule match, not a recommendation.
 
 Parts marked **Owner** are the owner's decisions and are binding. Parts marked **Designer's call** are mine, each with
@@ -64,7 +65,8 @@ Most flags fade: the typical flag's high is single digits and its 9:25 price is 
 
 **Non-goals**
 
-- No ranking, score or chance. The study tested no order; rows are listed by flag time.
+- No ranking, score or chance. The study tested no order; rows were listed by flag time until the owner chose a sort
+  by the move at the flag (2026-12-17, below).
 - No flags from 8:00 PM to 4:00 AM. Yahoo has no trades then, and Alpaca's overnight bars are 15 minutes delayed.
 - No alerts (email or phone) in this design. They can be a later change once the list has a record.
 - No backfill of nights before the first live build.
@@ -207,12 +209,13 @@ minutes. The page's line becomes "A live after-hours list and two forecasts: ...
 ```
 After-hours flags                                        Night of Thu Dec 17 · last check 6:41 PM · 23 flags
 Cheap US stocks that held +10% over the 4 PM close, flagged the first five-minute bar they did (4:05-8:00 PM,
-then 4:00-7:00 AM). Tested on a year of nights. Results count from the flag price. Nothing is ordered.
+then 4:00-7:00 AM). Tested on a year of nights. Results count from the flag price. Sorted by how far each stock was
+up over the close when flagged, biggest first: a sort, not a chance.
 
-Stock          Flagged    Flag price          Traded by flag     Price now           Result (after 9:30 AM)
-OPTT  Ocean…   4:35 PM    $1.42  +14% vs close   $310K               $1.61  +13%         —
-ABCD  Abc…     5:10 PM    $0.88  +11%            thin · $42K         $0.85   -3%         —
-EFGH  Efg…     6:40 PM    $3.10  +12%            checking            $3.12   +1%         —
+Stock          Up at flag  Flagged    Flag price   Traded by flag     Price now           Result (after 9:30 AM)
+OPTT  Ocean…   +14%        4:35 PM    $1.42        $310K              $1.61  +13%         —
+EFGH  Efg…     +12%        6:40 PM    $3.10        checking           $3.12   +1%         —
+ABCD  Abc…     +11%        5:10 PM    $0.88        thin · $42K        $0.85   -3%         —
 
 Record (since <first night>, N nights): all flags  +20% x of y · +50% … · median high … · median 9:25 …
                                  not thin   +20% …                 thin   +20% …
@@ -220,11 +223,16 @@ Check after 20 nights: …
 Earlier nights ▸                                                                      Notes ▸
 ```
 
-- Rows newest flag first. Thin rows are dimmed and say "thin", never hidden.
+- Rows sorted by the move over the close at the flag ("Up at flag", its own column after the stock), biggest first;
+  a tie by the newer flag, then the symbol. Thin rows are dimmed and say "thin", never hidden.
+- Owner, 2026-12-17: sort by the move over the close at the flag, biggest first. A pre-registered order study's
+  pre-set pick (low price and not thin) failed (28.9% against 20.2% reaching +20%, 40% needed); the move at the flag
+  was a descriptive near miss (about 4 in 10 against under 2 in 10, with a lower 9:25 AM price), so it is shown as a
+  sort and its own column, with no rank, score, chance or pill.
 - Price now: the existing live fetch for these stocks (`lib/extended-now.ts`), every minute while the window is open
-  and until 9:30 AM, change shown from the flag price. It asks for at most `NOW_MAX` (60) stocks, newest flags first;
-  on a busier night the older rows show no live price. An open page adds up to 60 Yahoo requests a minute, as the
-  forecast cards already do.
+  and until 9:30 AM, change shown from the flag price. It asks for at most `NOW_MAX` (60) stocks, the first as shown
+  (biggest move at the flag first); on a busier night the rows after them show no live price. An open page adds up to
+  60 Yahoo requests a minute, as the forecast cards already do.
 - After the settle the Result column reads "High +X% · 9:25 -Y%" with the flag price and time under it, as the
   forecast cards do; void rows say "split, not counted".
 - The card shows the latest night with a build: tonight's from the first build, last night's (with results) during

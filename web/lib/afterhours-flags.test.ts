@@ -24,12 +24,14 @@ import {
   flagPriceCell,
   flagRecord,
   flagResultCell,
+  flagUpCell,
   flagsFootLine,
   flagsHeadLabel,
   flagsNowSchedule,
   flagsRereadOpen,
   flagsWaitLine,
   isMissingFlags,
+  sortFlags,
   tradedCell,
   type FlagNight,
   type FlagResult,
@@ -87,7 +89,7 @@ describe('the numbers and the copy', () => {
   it('keeps the lines of the design', () => {
     expect(FLAGS_TITLE).toBe('After-hours flags')
     expect(FLAGS_LINE).toBe(
-      'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Nothing is ordered.',
+      'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Sorted by how far each stock was up over the close when flagged, biggest first: a sort, not a chance.',
     )
     expect(FLAGS_EMPTY_LINE).toBe('The first list starts at 4:05 PM New York time on a trading day.')
     expect(FLAGS_NONE_LINE).toBe('No stock has met the rule yet.')
@@ -97,12 +99,17 @@ describe('the numbers and the copy', () => {
     expect(FLAGS_RECORD_LINE).toBe(
       'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
     )
-    expect(FLAGS_NOTES).toHaveLength(8)
+    expect(FLAGS_NOTES).toHaveLength(9)
     expect(FLAGS_NOTES[0]).toMatch(/^The rule: a five-minute close 10% or more over the 4:00 PM close/)
-    expect(FLAGS_NOTES[6]).toBe(
-      'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
+    expect(FLAGS_NOTES[4]).toMatch(/^The list caught 43% of the big movers of that half /)
+    expect(FLAGS_NOTES[4]).toMatch(/ Nothing here says which flag is one of them: there is no rank, score or chance\.$/)
+    expect(FLAGS_NOTES[5]).toBe(
+      'The rows are sorted by "Up at flag": the flag price over the 4:00 PM close. On the second half of the test year, flags up 20% or more when flagged reached +20% from the flag price about 4 times in 10, against under 2 in 10 for flags up 10% to 15%. They also ended lower: their typical 9:25 AM price was 14% to 27% under the flag price, against 7% under. This order was not the test\'s pre-set pick, so it is a sort, not a passed test. Past days, not a forecast.',
     )
     expect(FLAGS_NOTES[7]).toBe(
+      'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
+    )
+    expect(FLAGS_NOTES[8]).toBe(
       'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
     )
   })
@@ -116,7 +123,9 @@ describe('the cells', () => {
   it('labels the night, the flag price and the traded dollars', () => {
     expect(flagsHeadLabel(night({ lastCutoff: '2026-12-07T23:41:00Z' }), 23)).toBe('Night of Monday, Dec 7 · last check 6:41 PM · 23 flags')
     expect(flagsHeadLabel(night(), 1)).toMatch(/ · 1 flag$/)
-    expect(flagPriceCell(row())).toEqual({ price: 'US$1.42', change: '+13.6% vs close' })
+    expect(flagPriceCell(row())).toBe('US$1.42')
+    expect(flagUpCell(row())).toBe('+13.6%')
+    expect(flagUpCell(row({ listedMove: 0.4 }))).toBe('+40.0%')
     expect(tradedCell(row({ dollarsByFlag: 310_000 }), night())).toEqual({ kind: 'traded', text: 'US$310K' })
     expect(tradedCell(row({ dollarsByFlag: 100_000 }), night()).kind).toBe('traded')
     expect(tradedCell(row({ dollarsByFlag: 99_999.99 }), night()).kind).toBe('thin')
@@ -221,6 +230,22 @@ describe('Price now', () => {
     expect(flagsRereadOpen(iso('2026-12-11', hhmm))).toBe(open) // Friday
     expect(flagsRereadOpen(iso('2026-12-05', hhmm))).toBe(false) // Saturday
     expect(flagsRereadOpen(iso('2026-12-06', hhmm))).toBe(false) // Sunday
+  })
+})
+
+describe('the order', () => {
+  it('sorts by the move at the flag, biggest first; a tie by the newer flag, then the symbol', () => {
+    const earlierBig = row({ symbol: 'ZB', listedAt: '2026-12-07T21:36:20Z', listedMove: 0.3 })
+    const laterSmall = row({ symbol: 'ZA', listedAt: '2026-12-07T23:10:20Z', listedMove: 0.12 })
+    const tieOld = row({ symbol: 'ZC', listedAt: '2026-12-07T22:00:20Z', listedMove: 0.2 })
+    const tieNew = row({ symbol: 'ZD', listedAt: '2026-12-07T22:30:20Z', listedMove: 0.2 })
+    const sameTime5 = row({ symbol: 'ZF5', listedAt: '2026-12-08T09:06:20Z', listedMove: 0.15 })
+    const sameTime4 = row({ symbol: 'ZF4', listedAt: '2026-12-08T09:06:20Z', listedMove: 0.15 })
+    const given = [laterSmall, tieOld, sameTime5, earlierBig, tieNew, sameTime4]
+    expect(sortFlags(given).map((r) => r.symbol)).toEqual(['ZB', 'ZD', 'ZC', 'ZF4', 'ZF5', 'ZA'])
+    // a new list: the one given keeps its order
+    expect(given.map((r) => r.symbol)).toEqual(['ZA', 'ZC', 'ZF5', 'ZB', 'ZD', 'ZF4'])
+    expect(sortFlags([])).toEqual([])
   })
 })
 

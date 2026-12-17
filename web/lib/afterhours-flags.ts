@@ -2,11 +2,12 @@
  * After-hours flags (owner 2026-12-17): a display-only live list, first on Pre & after hours. Every five minutes from
  * 4:05 to 8:00 PM, then from 4:00 to 7:00 AM New York time, the pipeline (advisor/flags) flags the cheap US stocks
  * that held 10% or more over T's 4:00 PM close, the first five-minute bar they did, and stores each once a night at the
- * price the list first showed (the flag price). The card shows the newest night's flags newest first, with the dollars
- * traded by the flag (thin under US$100,000, marked, never hidden), Price now from the flag price until the 9:30 AM
- * open, and once settled from 9:50 AM on D the highest five-minute high through the 9:25 AM bar and the 9:25 AM price,
- * both from the flag price; then the record of settled flags, the check after 20 nights, the earlier nights and the
- * notes. A flag is a rule match, not a recommendation: no rank, score or chance, and nothing is ordered.
+ * price the list first showed (the flag price). The card shows the newest night's flags sorted by the move over the
+ * close at the flag, biggest first (`sortFlags`, owner 2026-12-17), with that move ("Up at flag"), the dollars traded by
+ * the flag (thin under US$100,000, marked, never hidden), Price now from the flag price until the 9:30 AM open, and once
+ * settled from 9:50 AM on D the highest five-minute high through the 9:25 AM bar and the 9:25 AM price, both from the
+ * flag price; then the record of settled flags, the check after 20 nights, the earlier nights and the notes. A flag is a
+ * rule match, not a recommendation: the order is a sort, with no rank, score or chance, and nothing places an order.
  * Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md
  */
 
@@ -77,7 +78,7 @@ export interface FlagRow {
 /** A settled flag, as the record and the check read it. */
 export type FlagResult = Pick<FlagRow, 'night' | 'listedPrice' | 'sipListedPrice' | 'dollarsByFlag' | 'highChange' | 'endChange'>
 
-/** What the card reads (lib/data/afterhours-flags.ts loadFlags). Newest first; `rows` newest flag first. */
+/** What the card reads (lib/data/afterhours-flags.ts loadFlags). Newest night first; `rows` in `sortFlags` order. */
 export interface FlagsData {
   /** The newest nights, each with its flags. */
   nights: { night: FlagNight; rows: FlagRow[] }[]
@@ -101,12 +102,12 @@ export const FLAG_CHECK_BY = 16 * 60 + 35
 /** The cross-check: the flag price and the consolidated price more than this far apart. */
 export const FLAG_PRICE_GAP = 0.02
 
-/** The server action that prices a night's flags (Task 6), for the newest `NOW_MAX` symbols. */
+/** The server action that prices a night's flags (Task 6), for the first `NOW_MAX` symbols as shown. */
 export type RefreshFlagsNow = (symbols: string[], night: string, resultDay: string) => Promise<NowResult>
 
 export const FLAGS_TITLE = 'After-hours flags'
 export const FLAGS_LINE =
-  'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Nothing is ordered.'
+  'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Sorted by how far each stock was up over the close when flagged, biggest first: a sort, not a chance.'
 export const FLAGS_EMPTY_LINE = 'The first list starts at 4:05 PM New York time on a trading day.'
 export const FLAGS_NONE_LINE = 'No stock has met the rule yet.'
 export const FLAGS_PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.'
@@ -119,7 +120,8 @@ export const FLAGS_NOTES: readonly string[] = [
   'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close and never from an earlier bar.',
   'Tested on 250 nights (Dec 2025 to Dec 2026). On the second half, 23.5% of flags reached +20% from the flag price and 8.9% reached +50%; the typical high was +6% and the typical 9:25 AM price 8% under the flag price. Most flags fade.',
   'Thin flags did worse in the test: 12.5% reached +20%, against 28.4% of the rest. They are marked, not hidden: a thin flag can still run. The dollars come from consolidated bars that arrive about 16 minutes late, so a new flag says "checking" first.',
-  'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: the rows are in time order, with no rank, score or chance.',
+  'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: there is no rank, score or chance.',
+  'The rows are sorted by "Up at flag": the flag price over the 4:00 PM close. On the second half of the test year, flags up 20% or more when flagged reached +20% from the flag price about 4 times in 10, against under 2 in 10 for flags up 10% to 15%. They also ended lower: their typical 9:25 AM price was 14% to 27% under the flag price, against 7% under. This order was not the test\'s pre-set pick, so it is a sort, not a passed test. Past days, not a forecast.',
   'Unlike the movers lists removed on Dec 9, this rule was tested on a year of nights, it flags the first moment a stock qualifies, and its record counts from the flag price.',
   'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
   'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
@@ -144,11 +146,23 @@ const plural = (n: number, one: string): string => `${n.toLocaleString('en-CA')}
 export const flagsHeadLabel = (night: FlagNight, flags: number): string =>
   `Night of ${weekdayOf(night.night)}, ${shortDay(night.night)} · last check ${etClock(night.lastCutoff)} · ${plural(flags, 'flag')}`
 
-/** The flag price and its move over the close: "US$1.42", "+13.6% vs close". */
-export const flagPriceCell = (row: FlagRow): { price: string; change: string } => ({
-  price: fmtPrice(row.listedPrice, 'USD'),
-  change: `${fmtPct(row.listedMove * 100)} vs close`,
-})
+/** The flag price: "US$1.42". */
+export const flagPriceCell = (row: FlagRow): string => fmtPrice(row.listedPrice, 'USD')
+
+/** Up at flag, the flag price over the close: "+13.6%". */
+export const flagUpCell = (row: FlagRow): string => fmtPct(row.listedMove * 100)
+
+/**
+ * The card's one order (owner 2026-12-17): by the move over the close at the flag, biggest first; a tie by the newer
+ * flag, then the symbol. A sort, not a rank, score or chance. Returns a new list.
+ */
+export const sortFlags = (rows: readonly FlagRow[]): FlagRow[] =>
+  [...rows].sort(
+    (a, b) =>
+      b.listedMove - a.listedMove ||
+      Date.parse(b.listedAt) - Date.parse(a.listedAt) ||
+      (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0),
+  )
 
 /** A thin value floored to whole thousands (whole dollars under US$1,000), so 99,600 never reads "US$100K". */
 const thinFloor = (dollars: number): number => (dollars >= 1_000 ? Math.floor(dollars / 1_000) * 1_000 : Math.floor(dollars))
@@ -204,8 +218,8 @@ export function flagsFootLine(night: FlagNight): string {
 
 /** What a flag's Price now cell shows. */
 export type FlagNow =
-  /** blank: not asked (past the newest 60, or flagged after the last answer); wait: 8:00 PM to 4:00 AM, nothing asked;
-   * over: from the 9:30 AM open; none: Yahoo didn't price it; no_trade: no trade since the flag's bar began. */
+  /** blank: not asked (past the first 60 as shown, or flagged after the last answer); wait: 8:00 PM to 4:00 AM, nothing
+   * asked; over: from the 9:30 AM open; none: Yahoo didn't price it; no_trade: no trade since the flag's bar began. */
   | { kind: 'blank' | 'wait' | 'over' | 'none' | 'no_trade' }
   /** The latest trade, and its change from the flag price. */
   | { kind: 'price'; price: number; change: number }

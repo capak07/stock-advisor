@@ -1,0 +1,399 @@
+/**
+ * After-hours flags (owner 2026-12-17): a display-only live list, first on Pre & after hours. Every five minutes from
+ * 4:05 to 8:00 PM, then from 4:00 to 7:00 AM New York time, the pipeline (advisor/flags) flags the cheap US stocks
+ * that held 10% or more over T's 4:00 PM close, the first five-minute bar they did, and stores each once a night at the
+ * price the list first showed (the flag price). The card shows the newest night's flags newest first, with the dollars
+ * traded by the flag (thin under US$100,000, marked, never hidden), Price now from the flag price until the 9:30 AM
+ * open, and once settled from 9:50 AM on D the highest five-minute high through the 9:25 AM bar and the 9:25 AM price,
+ * both from the flag price; then the record of settled flags, the check after 20 nights, the earlier nights and the
+ * notes. A flag is a rule match, not a recommendation: no rank, score or chance, and nothing is ordered.
+ * Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md
+ */
+
+import { etClock, nyTime } from './daytrade'
+import { shortDay } from './dates'
+import { fmtPct, fmtPrice, fmtUsdShort } from './format'
+import { AUTO_EVERY, type NowQuote, type NowResult, type Updates } from './spikes-now'
+
+/** open: not settled yet; void: split, never counted; no_price: no result after 5 sessions, never counted. */
+export type FlagStatus = 'open' | 'settled' | 'void' | 'no_price'
+
+/** One night (`afterhours_flag_nights`): T, the next session D, and the latest build's counts. */
+export interface FlagNight {
+  /** T: moves are measured from its regular close. */
+  night: string
+  /** D: the next session (days later after a Friday or a holiday). */
+  resultDay: string
+  /** T's close used (ISO): 4:00 PM New York, 1:00 PM on an early close. */
+  closeAt: string
+  /** Scans stored for the night. */
+  builds: number
+  /** The first build's cutoff (ISO): the night counts toward the check when it is by 4:35 PM. */
+  firstCutoff: string
+  /** The latest build's cutoff (ISO): "last check". */
+  lastCutoff: string
+  universe: number
+  answered: number
+  inBand: number
+  flagged: number
+  /** Kept off for a split or an unchecked +300%. */
+  droppedSplit: number
+  /** The latest build answered for under 80%. */
+  partial: boolean
+  /** The latest build had Alpaca's keys: without them the dollars are never read ("not checked"). */
+  alpaca: boolean
+  /** Set once none of the night's flags is open. */
+  settledAt: string | null
+}
+
+/**
+ * One flag (`afterhours_flags`): a stock flagged once a night, stored by the build that first listed it and never
+ * moved. Fractions: listedMove, highChange and endChange (0.32 is +32%), the last two from the flag price.
+ */
+export interface FlagRow {
+  night: string
+  symbol: string
+  name: string | null
+  /** T's regular close: shown, never the start of a result. */
+  base: number
+  /** The end of the met bar (ISO). */
+  metAt: string
+  /** The cutoff of the build that first listed it (ISO), and its last trade then: the flag price. */
+  listedAt: string
+  listedPrice: number
+  /** The flag price over the close. */
+  listedMove: number
+  /** Alpaca's consolidated close at the listing: a cross-check only (null when not read or not known). */
+  sipListedPrice: number | null
+  /** US$ traded from the close through the met bar (Alpaca); null until read, or without Alpaca's keys. */
+  dollarsByFlag: number | null
+  status: FlagStatus
+  /** The highest five-minute high through D's 9:25 AM bar over the flag price (it may be negative). */
+  highChange: number | null
+  /** The 9:25 AM price over the flag price. */
+  endChange: number | null
+}
+
+/** A settled flag, as the record and the check read it. */
+export type FlagResult = Pick<FlagRow, 'night' | 'listedPrice' | 'sipListedPrice' | 'dollarsByFlag' | 'highChange' | 'endChange'>
+
+/** What the card reads (lib/data/afterhours-flags.ts loadFlags). Newest first; `rows` newest flag first. */
+export interface FlagsData {
+  /** The newest nights, each with its flags. */
+  nights: { night: FlagNight; rows: FlagRow[] }[]
+  /** Every settled flag: the record and the check count these. */
+  settled: FlagResult[]
+  /** Every night, marked settled or not. */
+  allNights: FlagNight[]
+}
+
+/** Thin: under this many US$ traded between the close and the flag. */
+export const FLAG_THIN_BELOW = 100_000
+/** The record's +20% and +50% from the flag price. */
+export const FLAG_UP20 = 0.2
+export const FLAG_UP50 = 0.5
+/** The check runs over the first this many counted nights. */
+export const FLAG_CHECK_NIGHTS = 20
+/** The check's bar: this share of the not-thin flags reaching +20%. */
+export const FLAG_CHECK_MIN = 0.2
+/** A night counts toward the check when its first check was by 4:35 PM New York (minutes after midnight). */
+export const FLAG_CHECK_BY = 16 * 60 + 35
+/** The cross-check: the flag price and the consolidated price more than this far apart. */
+export const FLAG_PRICE_GAP = 0.02
+
+/** The server action that prices a night's flags (Task 6), for the newest `NOW_MAX` symbols. */
+export type RefreshFlagsNow = (symbols: string[], night: string, resultDay: string) => Promise<NowResult>
+
+export const FLAGS_TITLE = 'After-hours flags'
+export const FLAGS_LINE =
+  'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Nothing is ordered.'
+export const FLAGS_EMPTY_LINE = 'The first list starts at 4:05 PM New York time on a trading day.'
+export const FLAGS_NONE_LINE = 'No stock has met the rule yet.'
+export const FLAGS_PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.'
+export const FLAGS_WAIT_LINE = 'No live prices between 8:00 PM and 4:00 AM New York time.'
+export const FLAGS_OVER_LINE = 'Price now ended at the 9:30 AM open.'
+export const FLAGS_RECORD_LINE =
+  'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.'
+export const FLAGS_NOTES: readonly string[] = [
+  'The rule: a five-minute close 10% or more over the 4:00 PM close, on at least 2 of the last 3 traded bars, from the 5th traded bar after the close on. A stock is flagged once a night and stays listed whatever it does next.',
+  'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close and never from an earlier bar.',
+  'Tested on 250 nights (Dec 2025 to Dec 2026). On the second half, 23.5% of flags reached +20% from the flag price and 8.9% reached +50%; the typical high was +6% and the typical 9:25 AM price 8% under the flag price. Most flags fade.',
+  'Thin flags did worse in the test: 12.5% reached +20%, against 28.4% of the rest. They are marked, not hidden: a thin flag can still run. The dollars come from consolidated bars that arrive about 16 minutes late, so a new flag says "checking" first.',
+  'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: the rows are in time order, with no rank, score or chance.',
+  'Unlike the movers lists removed on Dec 9, this rule was tested on a year of nights, it flags the first moment a stock qualifies, and its record counts from the flag price.',
+  'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list still starts after 4:00 PM.',
+  'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
+]
+
+/** Floating-point slack for the record's thresholds (a high of exactly +20% counts). */
+const EPS = 1e-9
+
+/** Thin: dollars read and under US$100,000; not thin: read and at least that; unread is neither. */
+const isThin = (r: Pick<FlagRow, 'dollarsByFlag'>): boolean => r.dollarsByFlag !== null && r.dollarsByFlag < FLAG_THIN_BELOW
+const isNotThin = (r: Pick<FlagRow, 'dollarsByFlag'>): boolean => r.dollarsByFlag !== null && r.dollarsByFlag >= FLAG_THIN_BELOW
+
+/** "Monday" */
+const weekdayOf = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'long', timeZone: 'UTC' })
+
+const plural = (n: number, one: string): string => `${n.toLocaleString('en-CA')} ${one}${n === 1 ? '' : 's'}`
+
+// ---------- The head and the cells ----------
+
+/** "Night of Monday, Dec 7 · last check 6:41 PM · 23 flags" (New York's date and clock). */
+export const flagsHeadLabel = (night: FlagNight, flags: number): string =>
+  `Night of ${weekdayOf(night.night)}, ${shortDay(night.night)} · last check ${etClock(night.lastCutoff)} · ${plural(flags, 'flag')}`
+
+/** The flag price and its move over the close: "US$1.42", "+13.6% vs close". */
+export const flagPriceCell = (row: FlagRow): { price: string; change: string } => ({
+  price: fmtPrice(row.listedPrice, 'USD'),
+  change: `${fmtPct(row.listedMove * 100)} vs close`,
+})
+
+/**
+ * Traded by flag: "US$310K"; under US$100,000 "thin · US$42K" (US$0 when Alpaca had nothing); not read yet "checking"
+ * on a night with Alpaca's keys, "not checked" on one without.
+ */
+export function tradedCell(
+  row: FlagRow,
+  night: FlagNight,
+): { kind: 'traded' | 'thin' | 'checking' | 'not_checked'; text: string } {
+  if (row.dollarsByFlag === null) return night.alpaca ? { kind: 'checking', text: 'checking' } : { kind: 'not_checked', text: 'not checked' }
+  const dollars = fmtUsdShort(row.dollarsByFlag)
+  return isThin(row) ? { kind: 'thin', text: `thin · ${dollars}` } : { kind: 'traded', text: dollars }
+}
+
+/** A flag's Result cell. */
+export type FlagResultCell =
+  | { kind: 'open' }
+  | { kind: 'void' | 'no_price'; text: string }
+  | { kind: 'settled'; text: string; from: string; endChange: number }
+
+/**
+ * Once settled, "High +31.2% · 9:25 −8.0%" from the flag price (the high may be under it), over "from US$1.42 at 4:36
+ * PM"; a split "split, not counted"; no result "No price" (as is a settled row missing either change, which the settle
+ * never stores); open, nothing yet.
+ */
+export function flagResultCell(row: FlagRow): FlagResultCell {
+  if (row.status === 'open') return { kind: 'open' }
+  if (row.status === 'void') return { kind: 'void', text: 'split, not counted' }
+  if (row.status === 'no_price' || row.highChange === null || row.endChange === null) return { kind: 'no_price', text: 'No price' }
+  return {
+    kind: 'settled',
+    text: `High ${fmtPct(row.highChange * 100)} · 9:25 ${fmtPct(row.endChange * 100)}`,
+    from: `from ${fmtPrice(row.listedPrice, 'USD')} at ${etClock(row.listedAt)}`,
+    endChange: row.endChange,
+  }
+}
+
+/** "Last check 6:41 PM · 31 checks · 5,412 of 5,584 stocks answered · 2,210 in the price band", and " · 2 left out for a
+ * split" when any were. */
+export function flagsFootLine(night: FlagNight): string {
+  const n = (v: number) => v.toLocaleString('en-CA')
+  const line = `Last check ${etClock(night.lastCutoff)} · ${plural(night.builds, 'check')} · ${n(night.answered)} of ${n(night.universe)} stocks answered · ${n(night.inBand)} in the price band`
+  return night.droppedSplit > 0 ? `${line} · ${n(night.droppedSplit)} left out for a split` : line
+}
+
+// ---------- Price now ----------
+
+/** What a flag's Price now cell shows. */
+export type FlagNow =
+  /** blank: not asked (past the newest 60, or flagged after the last answer); wait: 8:00 PM to 4:00 AM, nothing asked;
+   * over: from the 9:30 AM open; none: Yahoo didn't price it; no_trade: no trade since the flag's bar began. */
+  | { kind: 'blank' | 'wait' | 'over' | 'none' | 'no_trade' }
+  /** The latest trade, and its change from the flag price. */
+  | { kind: 'price'; price: number; change: number }
+
+/** Five minutes, in ms: New York is a whole number of hours from UTC, so its five-minute bars start on UTC's. */
+const BAR_MS = 5 * 60_000
+
+/**
+ * A flag's Price now: not asked, blank; between 8:00 PM and 4:00 AM ('early'), wait; from the open (no updates),
+ * over; no quote, blank for a flag stored after the answer (until the next one) and none otherwise; a latest trade
+ * from before the start of the five-minute bar in progress at the listing, no trade; else the latest trade and its
+ * change from the flag price.
+ */
+export function flagNow(row: FlagRow, quote: NowQuote | undefined, o: { asked: boolean; updates: Updates; answeredAt: number }): FlagNow {
+  if (!o.asked) return { kind: 'blank' }
+  if (o.updates === 'early') return { kind: 'wait' }
+  if (o.updates === null) return { kind: 'over' }
+  if (!quote) return Date.parse(row.listedAt) > o.answeredAt ? { kind: 'blank' } : { kind: 'none' }
+  const barStart = Math.floor(Date.parse(row.listedAt) / BAR_MS) * BAR_MS
+  if (Date.parse(quote.at) < barStart) return { kind: 'no_trade' }
+  return { kind: 'price', price: quote.price, change: quote.price / row.listedPrice - 1 }
+}
+
+/** New York's clock, in minutes after midnight. */
+const EARLY_START = 4 * 60
+const SESSION_OPEN = 9 * 60 + 30
+const WINDOW_END = 20 * 60
+/** Before 4:00 AM on D, the page asks this long after 4:00, in ms. */
+const AFTER_EARLY = 5_000
+/** Between 8:00 PM and 4:00 AM (and over a weekend), the page looks again every hour without asking Yahoo. */
+const HOURLY = 3_600_000
+
+/**
+ * When Price now updates on its own, at `now` (ISO) for the night of `night` with result day `resultDay`, on New York's
+ * clock: on `night` before 8:00 PM every minute; on `resultDay` before 4:00 AM 'early' (asked at 4:00:05), from 4:00 to
+ * before 9:30 AM every minute, from the open never; any other time from `night` to `resultDay` (after 8:00 PM, or the
+ * days between after a Friday or a holiday) 'early', looked at again hourly; before `night` or after `resultDay` never.
+ */
+export function flagsNowSchedule(night: string, resultDay: string, now: string): { updates: Updates; next: number | null } {
+  const t = nyTime(now)
+  if (t.day < night || t.day > resultDay) return { updates: null, next: null }
+  if (t.day === resultDay) {
+    if (t.minutes >= SESSION_OPEN) return { updates: null, next: null }
+    if (t.minutes >= EARLY_START) return { updates: 'minute', next: AUTO_EVERY }
+    const clock = new Date(now)
+    const sinceMinute = clock.getUTCSeconds() * 1000 + clock.getUTCMilliseconds()
+    return { updates: 'early', next: (EARLY_START - t.minutes) * 60_000 - sinceMinute + AFTER_EARLY }
+  }
+  if (t.day === night && t.minutes < WINDOW_END) return { updates: 'minute', next: AUTO_EVERY }
+  return { updates: 'early', next: HOURLY }
+}
+
+/** The windows the card re-reads the stored list in, each minute: the builds' and ten minutes after the last. */
+const REREAD = [
+  [16 * 60, 20 * 60 + 10],
+  [4 * 60, 7 * 60 + 10],
+] as const
+
+/** Whether the open page re-reads the stored list: Monday to Friday, New York time 4:00 PM to before 8:10 PM or 4:00 to
+ * before 7:10 AM. */
+export function flagsRereadOpen(now: string): boolean {
+  const t = nyTime(now)
+  if (t.weekday === 'Sat' || t.weekday === 'Sun') return false
+  return REREAD.some(([from, to]) => t.minutes >= from && t.minutes < to)
+}
+
+// ---------- The record ----------
+
+/** A group of settled flags: how many, how many reached +20% and +50% from the flag price, and the medians of the high
+ * and the 9:25 AM price (null without any). */
+export interface FlagTally {
+  flags: number
+  up20: number
+  up50: number
+  medianHigh: number | null
+  median925: number | null
+}
+
+const median = (values: number[]): number | null => {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+const reached = (r: Pick<FlagResult, 'highChange'>, bar: number): boolean => r.highChange !== null && r.highChange >= bar - EPS
+
+const known = (values: (number | null)[]): number[] => values.filter((v): v is number => v !== null)
+
+function tally(results: Pick<FlagResult, 'highChange' | 'endChange'>[]): FlagTally {
+  return {
+    flags: results.length,
+    up20: results.filter((r) => reached(r, FLAG_UP20)).length,
+    up50: results.filter((r) => reached(r, FLAG_UP50)).length,
+    medianHigh: median(known(results.map((r) => r.highChange))),
+    median925: median(known(results.map((r) => r.endChange))),
+  }
+}
+
+/**
+ * The record, over every settled flag: all of them (with those whose dollars were never read), the not-thin and the
+ * thin ones; the distinct nights among them and the earliest (null without any).
+ */
+export function flagRecord(settled: FlagResult[]): { all: FlagTally; notThin: FlagTally; thin: FlagTally; nights: number; since: string | null } {
+  const nights = [...new Set(settled.map((r) => r.night))].sort()
+  return {
+    all: tally(settled),
+    notThin: tally(settled.filter(isNotThin)),
+    thin: tally(settled.filter(isThin)),
+    nights: nights.length,
+    since: nights[0] ?? null,
+  }
+}
+
+/** One night's line in the record: its settled flags only. */
+export const flagNightTally = (rows: FlagRow[]): FlagTally => tally(rows.filter((r) => r.status === 'settled'))
+
+// ---------- The check after 20 nights ----------
+
+/** `hit` of `of`. */
+export type Share = { hit: number; of: number }
+
+/** Until 20 nights are counted, how many are; then the not-thin and thin shares reaching +20% and the cross-check. */
+export type FlagCheck = { kind: 'counting'; done: number } | { kind: 'passed' | 'failed'; notThin: Share; thin: Share; apart: Share }
+
+/** A night counts once settled when its first check was on the night's New York day by 4:35 PM. */
+const counts = (n: FlagNight): boolean => {
+  if (n.settledAt === null) return false
+  const t = nyTime(n.firstCutoff)
+  return t.day === n.night && t.minutes <= FLAG_CHECK_BY
+}
+
+const shareOf = (rows: FlagResult[]): Share => ({ hit: rows.filter((r) => reached(r, FLAG_UP20)).length, of: rows.length })
+
+/**
+ * The test on new days, over the settled flags of the first 20 counted nights (by date): passed when at least 20% of
+ * the not-thin flags reached +20% from the flag price and, if any flag was thin, a larger share than the thin ones;
+ * else failed (as when no flag had its dollars read). `apart`: among the flags with a consolidated price, those more
+ * than 2% from the flag price. Later nights never count.
+ */
+export function flagCheckOf(allNights: FlagNight[], settled: FlagResult[]): FlagCheck {
+  const first = allNights
+    .filter(counts)
+    .sort((a, b) => (a.night < b.night ? -1 : a.night > b.night ? 1 : 0))
+    .slice(0, FLAG_CHECK_NIGHTS)
+  if (first.length < FLAG_CHECK_NIGHTS) return { kind: 'counting', done: first.length }
+  const days = new Set(first.map((n) => n.night))
+  const rows = settled.filter((r) => days.has(r.night))
+  const notThin = shareOf(rows.filter(isNotThin))
+  const thin = shareOf(rows.filter(isThin))
+  const priced = rows.filter((r): r is FlagResult & { sipListedPrice: number } => r.sipListedPrice !== null)
+  const apart = {
+    hit: priced.filter((r) => Math.abs(r.listedPrice / r.sipListedPrice - 1) > FLAG_PRICE_GAP + EPS).length,
+    of: priced.length,
+  }
+  const rate = (s: Share) => s.hit / s.of
+  const passed = notThin.of > 0 && rate(notThin) >= FLAG_CHECK_MIN - EPS && (thin.of === 0 || rate(notThin) > rate(thin))
+  return { kind: passed ? 'passed' : 'failed', notThin, thin, apart }
+}
+
+/** "27.1%" */
+const pctOf = (s: Share): string => `${((s.hit / s.of) * 100).toFixed(1)}%`
+
+/**
+ * "Check after 20 nights: 7 of 20 so far"; then "Passed after 20 nights: 27.1% of the flags that were not thin reached
+ * +20% from the flag price (130 of 480; the bar was 20%), thin 12.0% (24 of 200). Flag price and consolidated price were
+ * more than 2% apart on 14 of 650. Past days, not a forecast."; failed the same, with "The list is under review."
+ */
+export function flagCheckLine(check: FlagCheck): string {
+  if (check.kind === 'counting') return `Check after ${FLAG_CHECK_NIGHTS} nights: ${check.done} of ${FLAG_CHECK_NIGHTS} so far`
+  const { notThin, thin, apart } = check
+  const bar = `${Math.round(FLAG_CHECK_MIN * 100)}%`
+  const thinPart = thin.of === 0 ? 'no thin flags' : `thin ${pctOf(thin)} (${thin.hit} of ${thin.of})`
+  const result =
+    notThin.of === 0
+      ? 'no flag had its dollars read.'
+      : `${pctOf(notThin)} of the flags that were not thin reached +${Math.round(FLAG_UP20 * 100)}% from the flag price (${notThin.hit} of ${notThin.of}; the bar was ${bar}), ${thinPart}.`
+  const gap = `${Math.round(FLAG_PRICE_GAP * 100)}%`
+  const cross =
+    apart.of === 0
+      ? 'No consolidated price was read.'
+      : `Flag price and consolidated price were more than ${gap} apart on ${apart.hit} of ${apart.of}.`
+  const review = check.kind === 'failed' ? ' The list is under review.' : ''
+  return `${check.kind === 'passed' ? 'Passed' : 'Failed'} after ${FLAG_CHECK_NIGHTS} nights: ${result} ${cross}${review} Past days, not a forecast.`
+}
+
+// ---------- Missing tables ----------
+
+/**
+ * Migration 0035 not applied yet: a Postgres or PostgREST "missing table" error naming the flags' tables. The page then
+ * shows the rest as before, without the card.
+ */
+export function isMissingFlags(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return (code === '42P01' || code === 'PGRST205') && typeof message === 'string' && message.includes('afterhours_flag')
+}

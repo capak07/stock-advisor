@@ -83,9 +83,9 @@ describe('the copy', () => {
     expect(AH_LINE).toBe(
       "Cheap US stocks most likely to spike in after hours, by a model of the day's trading and the first ten minutes after the close: the 10 highest chances. A spike: 2 of 3 traded five-minute bars 10% or more above the 4:10 PM price, by 8 PM. A forecast, not a promise; nothing is ordered.",
     )
-    // the page is the two forecasts only: the movers lists were removed by the owner on 2026-12-09
+    // the live flags list and the two forecasts: the movers lists were removed by the owner on 2026-12-09
     expect(AH_PAGE_LINE).toBe(
-      'Two forecasts: from 4:10 PM the cheap US stocks most likely to spike in after hours, and after 8 PM those most likely to spike in the next pre-market. Nothing is ordered.',
+      'A live after-hours list and two forecasts: from the close the cheap US stocks holding 10% over it, from 4:10 PM those most likely to spike in after hours, and after 8 PM those most likely to spike in the next pre-market. Nothing is ordered.',
     )
     expect(AH_EMPTY_LINE).toBe('The first forecast is built at 4:10 PM New York time on a trading day.')
     expect(AH_OVER_LINE).toBe('After hours over.')

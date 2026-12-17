@@ -1,0 +1,372 @@
+import { describe, expect, it } from 'vitest'
+import { AH_PAGE_LINE } from './afterhours-forecast'
+import {
+  FLAGS_EMPTY_LINE,
+  FLAGS_LINE,
+  FLAGS_NONE_LINE,
+  FLAGS_NOTES,
+  FLAGS_OVER_LINE,
+  FLAGS_PARTIAL_LINE,
+  FLAGS_RECORD_LINE,
+  FLAGS_TITLE,
+  FLAGS_WAIT_LINE,
+  FLAG_CHECK_BY,
+  FLAG_CHECK_MIN,
+  FLAG_CHECK_NIGHTS,
+  FLAG_PRICE_GAP,
+  FLAG_THIN_BELOW,
+  FLAG_UP20,
+  FLAG_UP50,
+  flagCheckLine,
+  flagCheckOf,
+  flagNightTally,
+  flagNow,
+  flagPriceCell,
+  flagRecord,
+  flagResultCell,
+  flagsFootLine,
+  flagsHeadLabel,
+  flagsNowSchedule,
+  flagsRereadOpen,
+  isMissingFlags,
+  tradedCell,
+  type FlagNight,
+  type FlagResult,
+  type FlagRow,
+} from './afterhours-flags'
+import { addDays } from './dates'
+
+/** `hhmm` on New York's clock on `day`, in December (EST, UTC-5), as ISO. */
+const iso = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-05:00`).toISOString()
+
+/** A made-up night: Mon 2026-12-07, result day Tue 2026-12-08, first check 4:05 PM, last 6:41 PM, with Alpaca. */
+const night = (over: Partial<FlagNight> = {}): FlagNight => ({
+  night: '2026-12-07',
+  resultDay: '2026-12-08',
+  closeAt: '2026-12-07T21:00:00Z',
+  builds: 31,
+  firstCutoff: '2026-12-07T21:05:00Z',
+  lastCutoff: '2026-12-07T23:41:00Z',
+  universe: 5584,
+  answered: 5412,
+  inBand: 2210,
+  flagged: 23,
+  droppedSplit: 0,
+  partial: false,
+  alpaca: true,
+  settledAt: null,
+  ...over,
+})
+
+/** A made-up flag: ZF1, closed at US$1.25, met at the 4:30 PM bar, listed at 4:36 PM at US$1.42 (+13.6%), open. */
+const row = (over: Partial<FlagRow> = {}): FlagRow => ({
+  night: '2026-12-07',
+  symbol: 'ZF1',
+  name: 'Zf One Corp',
+  base: 1.25,
+  metAt: '2026-12-07T21:35:00Z',
+  listedAt: '2026-12-07T21:36:20Z',
+  listedPrice: 1.42,
+  listedMove: 0.136,
+  sipListedPrice: null,
+  dollarsByFlag: null,
+  status: 'open',
+  highChange: null,
+  endChange: null,
+  ...over,
+})
+
+describe('the numbers and the copy', () => {
+  it('pins the numbers', () => {
+    expect([FLAG_THIN_BELOW, FLAG_UP20, FLAG_UP50, FLAG_CHECK_NIGHTS, FLAG_CHECK_MIN, FLAG_CHECK_BY, FLAG_PRICE_GAP]).toEqual([
+      100_000, 0.2, 0.5, 20, 0.2, 995, 0.02,
+    ])
+  })
+
+  it('keeps the lines of the design', () => {
+    expect(FLAGS_TITLE).toBe('After-hours flags')
+    expect(FLAGS_LINE).toBe(
+      'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Nothing is ordered.',
+    )
+    expect(FLAGS_EMPTY_LINE).toBe('The first list starts at 4:05 PM New York time on a trading day.')
+    expect(FLAGS_NONE_LINE).toBe('No stock has met the rule yet.')
+    expect(FLAGS_PARTIAL_LINE).toBe('Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.')
+    expect(FLAGS_WAIT_LINE).toBe('No live prices between 8:00 PM and 4:00 AM New York time.')
+    expect(FLAGS_OVER_LINE).toBe('Price now ended at the 9:30 AM open.')
+    expect(FLAGS_RECORD_LINE).toBe(
+      'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
+    )
+    expect(FLAGS_NOTES).toHaveLength(8)
+    expect(FLAGS_NOTES[0]).toMatch(/^The rule: a five-minute close 10% or more over the 4:00 PM close/)
+    expect(FLAGS_NOTES[7]).toBe(
+      'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
+    )
+  })
+
+  it('never advises or promises', () => {
+    for (const line of [...FLAGS_NOTES, FLAGS_LINE, FLAGS_RECORD_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
+  })
+})
+
+describe('the cells', () => {
+  it('labels the night, the flag price and the traded dollars', () => {
+    expect(flagsHeadLabel(night({ lastCutoff: '2026-12-07T23:41:00Z' }), 23)).toBe('Night of Monday, Dec 7 · last check 6:41 PM · 23 flags')
+    expect(flagsHeadLabel(night(), 1)).toMatch(/ · 1 flag$/)
+    expect(flagPriceCell(row())).toEqual({ price: 'US$1.42', change: '+13.6% vs close' })
+    expect(tradedCell(row({ dollarsByFlag: 310_000 }), night())).toEqual({ kind: 'traded', text: 'US$310K' })
+    expect(tradedCell(row({ dollarsByFlag: 100_000 }), night()).kind).toBe('traded')
+    expect(tradedCell(row({ dollarsByFlag: 99_999.99 }), night()).kind).toBe('thin')
+    expect(tradedCell(row({ dollarsByFlag: 42_000 }), night())).toEqual({ kind: 'thin', text: 'thin · US$42K' })
+    expect(tradedCell(row({ dollarsByFlag: 0 }), night())).toEqual({ kind: 'thin', text: 'thin · US$0' })
+    expect(tradedCell(row(), night({ alpaca: true }))).toEqual({ kind: 'checking', text: 'checking' })
+    expect(tradedCell(row(), night({ alpaca: false }))).toEqual({ kind: 'not_checked', text: 'not checked' })
+  })
+
+  it('reads a result from the flag price', () => {
+    expect(flagResultCell(row())).toEqual({ kind: 'open' })
+    expect(flagResultCell(row({ status: 'settled', highChange: 0.312, endChange: -0.08 }))).toEqual({
+      kind: 'settled',
+      text: 'High +31.2% · 9:25 −8.0%',
+      from: 'from US$1.42 at 4:36 PM',
+      endChange: -0.08,
+    })
+    expect(flagResultCell(row({ status: 'void' }))).toEqual({ kind: 'void', text: 'split, not counted' })
+    expect(flagResultCell(row({ status: 'no_price' }))).toEqual({ kind: 'no_price', text: 'No price' })
+  })
+
+  it('shows a high under the flag price with its minus sign, and a flat one unsigned', () => {
+    // every high after the listing under the flag price
+    expect(flagResultCell(row({ status: 'settled', highChange: -0.02, endChange: -0.08 }))).toMatchObject({
+      kind: 'settled',
+      text: 'High −2.0% · 9:25 −8.0%',
+    })
+    // no bar after the listing: the high is the flag price
+    expect(flagResultCell(row({ status: 'settled', highChange: 0, endChange: 0.05 }))).toMatchObject({ text: 'High 0.0% · 9:25 +5.0%' })
+  })
+
+  it('says how the night was read, and the stocks left out for a split', () => {
+    expect(flagsFootLine(night())).toBe('Last check 6:41 PM · 31 checks · 5,412 of 5,584 stocks answered · 2,210 in the price band')
+    expect(flagsFootLine(night({ droppedSplit: 2 }))).toBe(
+      'Last check 6:41 PM · 31 checks · 5,412 of 5,584 stocks answered · 2,210 in the price band · 2 left out for a split',
+    )
+  })
+})
+
+describe('Price now', () => {
+  it('prices a flag from the flag price, and only with a trade since it', () => {
+    const o = { asked: true, updates: 'minute' as const, answeredAt: Date.parse('2026-12-07T22:02:00Z') }
+    const quote = (at: string) => ({ price: 1.61, dayHigh: null, open: null, at })
+    expect(flagNow(row(), quote('2026-12-07T21:35:00Z'), o)).toEqual({ kind: 'price', price: 1.61, change: 1.61 / 1.42 - 1 })
+    expect(flagNow(row(), quote('2026-12-07T21:30:00Z'), o)).toEqual({ kind: 'no_trade' }) // the met bar: before the flag
+    expect(flagNow(row(), undefined, o)).toEqual({ kind: 'none' })
+    expect(flagNow(row({ listedAt: '2026-12-07T22:06:10Z' }), undefined, o)).toEqual({ kind: 'blank' }) // newer than the answer
+    expect(flagNow(row(), quote('2026-12-07T21:35:00Z'), { ...o, asked: false })).toEqual({ kind: 'blank' }) // past the newest 60
+    expect(flagNow(row(), undefined, { ...o, updates: 'early' })).toEqual({ kind: 'wait' })
+    expect(flagNow(row(), undefined, { ...o, updates: null })).toEqual({ kind: 'over' })
+  })
+
+  it.each([
+    ['2026-12-07', '2026-12-08', iso('2026-12-07', '17:02'), 'minute', 60_000],
+    ['2026-12-07', '2026-12-08', iso('2026-12-07', '20:00'), 'early', 3_600_000],
+    ['2026-12-07', '2026-12-08', '2026-12-08T08:58:30Z', 'early', 95_000], // 3:58:30 AM: 5 seconds past 4:00
+    ['2026-12-07', '2026-12-08', iso('2026-12-08', '04:00'), 'minute', 60_000],
+    ['2026-12-07', '2026-12-08', iso('2026-12-08', '09:29'), 'minute', 60_000],
+    ['2026-12-07', '2026-12-08', iso('2026-12-08', '09:30'), null, null],
+    ['2026-12-07', '2026-12-08', iso('2026-12-09', '05:00'), null, null],
+    ['2026-12-07', '2026-12-08', iso('2026-12-07', '15:00'), 'minute', 60_000], // the night's day, before 8:00 PM
+    ['2026-12-07', '2026-12-08', iso('2026-12-06', '23:00'), null, null], // before the night
+    ['2026-12-04', '2026-12-07', iso('2026-12-05', '12:00'), 'early', 3_600_000], // Saturday: Yahoo is not asked
+    ['2026-12-04', '2026-12-07', iso('2026-12-06', '23:30'), 'early', 3_600_000], // Sunday night
+    ['2026-12-04', '2026-12-07', iso('2026-12-07', '00:30'), 'early', 12_605_000], // Monday 12:30 AM: at 4:00:05
+    ['2026-12-04', '2026-12-07', iso('2026-12-07', '05:00'), 'minute', 60_000],
+  ])('schedules Price now for the night of %s (result day %s) at %s', (n, d, now, updates, next) => {
+    expect(flagsNowSchedule(n, d, now)).toEqual({ updates, next })
+  })
+
+  it.each([
+    ['15:59', false],
+    ['16:00', true],
+    ['20:09', true],
+    ['20:10', false],
+    ['03:59', false],
+    ['04:00', true],
+    ['07:09', true],
+    ['07:10', false],
+  ])('re-reads the list at %s on a weekday: %s', (hhmm, open) => {
+    expect(flagsRereadOpen(iso('2026-12-07', hhmm))).toBe(open)
+    expect(flagsRereadOpen(iso('2026-12-11', hhmm))).toBe(open) // Friday
+    expect(flagsRereadOpen(iso('2026-12-05', hhmm))).toBe(false) // Saturday
+    expect(flagsRereadOpen(iso('2026-12-06', hhmm))).toBe(false) // Sunday
+  })
+})
+
+describe('the record', () => {
+  const s = (night: string, highChange: number, endChange: number, dollarsByFlag: number | null): FlagResult => ({
+    night,
+    highChange,
+    endChange,
+    dollarsByFlag,
+    listedPrice: 1,
+    sipListedPrice: null,
+  })
+
+  it('keeps a record of all, not-thin and thin flags, and says nothing is settled without one', () => {
+    const rec = flagRecord([
+      s('2026-12-07', 0.2, -0.1, 250_000),
+      s('2026-12-07', 0.55, 0.3, 100_000),
+      s('2026-12-08', 0.05, -0.2, 99_999),
+      s('2026-12-08', 0.19, -0.3, null),
+    ])
+    expect(rec.all).toMatchObject({ flags: 4, up20: 2, up50: 1 })
+    expect(rec.all.medianHigh).toBeCloseTo(0.195, 10)
+    expect(rec.all.median925).toBeCloseTo(-0.15, 10)
+    expect(rec.notThin).toMatchObject({ flags: 2, up20: 2, up50: 1 })
+    expect(rec.notThin.medianHigh).toBeCloseTo(0.375, 10)
+    expect(rec.notThin.median925).toBeCloseTo(0.1, 10)
+    expect(rec.thin).toEqual({ flags: 1, up20: 0, up50: 0, medianHigh: 0.05, median925: -0.2 })
+    expect([rec.nights, rec.since]).toEqual([2, '2026-12-07'])
+    expect(flagRecord([]).all).toEqual({ flags: 0, up20: 0, up50: 0, medianHigh: null, median925: null })
+    expect([flagRecord([]).nights, flagRecord([]).since]).toEqual([0, null])
+  })
+
+  it('counts +20% and +50% with a floating-point margin', () => {
+    const rec = flagRecord([s('2026-12-07', 1.2 / 1 - 1, 0, 200_000), s('2026-12-07', 1.5 / 1 - 1, 0, 200_000)])
+    expect(rec.all).toMatchObject({ up20: 2, up50: 1 })
+  })
+
+  it("tallies a night's settled flags only", () => {
+    const tally = flagNightTally([
+      row({ status: 'settled', highChange: 0.6, endChange: 0.1 }),
+      row({ symbol: 'ZF2', status: 'settled', highChange: 0.1, endChange: -0.3 }),
+      row({ symbol: 'ZF3', status: 'void' }),
+      row({ symbol: 'ZF4' }),
+    ])
+    expect(tally).toMatchObject({ flags: 2, up20: 1, up50: 1 })
+    expect(tally.medianHigh).toBeCloseTo(0.35, 10)
+    expect(tally.median925).toBeCloseTo(-0.1, 10)
+    expect(flagNightTally([row()])).toEqual({ flags: 0, up20: 0, up50: 0, medianHigh: null, median925: null })
+  })
+})
+
+describe('the check after 20 nights', () => {
+  const FIRST = '2026-11-02'
+
+  /** `n` counted nights from Mon Nov 2 (all EST): settled, first check at 4:05 PM New York. */
+  const counted = (n: number, over: (i: number) => Partial<FlagNight> = () => ({})): FlagNight[] =>
+    Array.from({ length: n }, (_, i) => {
+      const day = addDays(FIRST, i)
+      return night({
+        night: day,
+        resultDay: addDays(day, 1),
+        firstCutoff: iso(day, '16:05'),
+        settledAt: `${addDays(day, 1)}T14:51:00Z`,
+        ...over(i),
+      })
+    })
+
+  /** `count` settled flags on the first night, each with the given high and dollars. */
+  const flags = (count: number, highChange: number, dollarsByFlag: number | null, night = FIRST): FlagResult[] =>
+    Array.from({ length: count }, () => ({ night, highChange, endChange: -0.1, dollarsByFlag, listedPrice: 1, sipListedPrice: null }))
+
+  it('counts 7 of 20 until 20 counted nights are settled', () => {
+    const check = flagCheckOf(counted(7), flags(5, 0.3, 200_000))
+    expect(check).toEqual({ kind: 'counting', done: 7 })
+    expect(flagCheckLine(check)).toBe('Check after 20 nights: 7 of 20 so far')
+  })
+
+  it('leaves out a night whose first check was at 4:36 PM, and one not settled', () => {
+    const nights = counted(21, (i) => {
+      if (i === 3) return { firstCutoff: iso(addDays(FIRST, i), '16:36') }
+      if (i === 20) return { settledAt: null }
+      return {}
+    })
+    expect(flagCheckOf(nights, flags(5, 0.3, 200_000))).toEqual({ kind: 'counting', done: 19 })
+    // 4:35 PM is in time; a first check the next morning is not on the night's day
+    const edge = counted(20, (i) => (i === 0 ? { firstCutoff: iso(FIRST, '16:35') } : {}))
+    expect(flagCheckOf(edge, []).kind).not.toBe('counting')
+    const morning = counted(20, (i) => (i === 0 ? { firstCutoff: iso(addDays(FIRST, 1), '04:05') } : {}))
+    expect(flagCheckOf(morning, [])).toEqual({ kind: 'counting', done: 19 })
+  })
+
+  it('passes at exactly 20% of not-thin flags when the thin share is lower', () => {
+    const settled = [...flags(1, 0.2, 100_000), ...flags(4, 0.1, 500_000), ...flags(5, 0.1, 50_000)]
+    expect(flagCheckOf(counted(20), settled)).toEqual({
+      kind: 'passed',
+      notThin: { hit: 1, of: 5 },
+      thin: { hit: 0, of: 5 },
+      apart: { hit: 0, of: 0 },
+    })
+  })
+
+  it('fails at 19%, and when the thin share is as high', () => {
+    const at19 = [...flags(19, 0.3, 200_000), ...flags(81, 0.1, 200_000)]
+    expect(flagCheckOf(counted(20), at19)).toMatchObject({ kind: 'failed', notThin: { hit: 19, of: 100 }, thin: { hit: 0, of: 0 } })
+    const asHigh = [...flags(1, 0.3, 200_000), ...flags(4, 0.1, 200_000), ...flags(1, 0.3, 10_000), ...flags(4, 0.1, 10_000)]
+    expect(flagCheckOf(counted(20), asHigh)).toMatchObject({ kind: 'failed', notThin: { hit: 1, of: 5 }, thin: { hit: 1, of: 5 } })
+  })
+
+  it('passes without any thin flag on the bar alone', () => {
+    const settled = [...flags(1, 0.25, 200_000), ...flags(4, 0.1, 200_000)]
+    expect(flagCheckOf(counted(20), settled)).toMatchObject({ kind: 'passed', notThin: { hit: 1, of: 5 }, thin: { hit: 0, of: 0 } })
+  })
+
+  it('fails when no flag had its dollars read', () => {
+    expect(flagCheckOf(counted(20), flags(5, 0.6, null))).toMatchObject({
+      kind: 'failed',
+      notThin: { hit: 0, of: 0 },
+      thin: { hit: 0, of: 0 },
+    })
+  })
+
+  it('counts prices more than 2% apart', () => {
+    const at = (listedPrice: number, sipListedPrice: number | null): FlagResult => ({
+      night: FIRST,
+      highChange: 0.3,
+      endChange: 0,
+      dollarsByFlag: 200_000,
+      listedPrice,
+      sipListedPrice,
+    })
+    const check = flagCheckOf(counted(20), [at(1.021, 1.0), at(1.02, 1.0), at(0.979, 1.0), at(1.5, null)])
+    expect(check).toMatchObject({ kind: 'passed', apart: { hit: 2, of: 3 } })
+  })
+
+  it('ignores the 21st night', () => {
+    const last = addDays(FIRST, 20)
+    const settled = [...flags(1, 0.3, 200_000), ...flags(4, 0.1, 200_000), ...flags(10, 0.1, 200_000, last)]
+    expect(flagCheckOf(counted(21), settled)).toMatchObject({ kind: 'passed', notThin: { hit: 1, of: 5 } })
+    // in any order given
+    expect(flagCheckOf(counted(21).reverse(), settled)).toMatchObject({ kind: 'passed', notThin: { hit: 1, of: 5 } })
+  })
+
+  it('says the outcome in one line', () => {
+    const shares = { notThin: { hit: 130, of: 480 }, thin: { hit: 24, of: 200 }, apart: { hit: 14, of: 650 } }
+    expect(flagCheckLine({ kind: 'passed', ...shares })).toBe(
+      'Passed after 20 nights: 27.1% of the flags that were not thin reached +20% from the flag price (130 of 480; the bar was 20%), thin 12.0% (24 of 200). Flag price and consolidated price were more than 2% apart on 14 of 650. Past days, not a forecast.',
+    )
+    expect(flagCheckLine({ kind: 'failed', ...shares })).toBe(
+      'Failed after 20 nights: 27.1% of the flags that were not thin reached +20% from the flag price (130 of 480; the bar was 20%), thin 12.0% (24 of 200). Flag price and consolidated price were more than 2% apart on 14 of 650. The list is under review. Past days, not a forecast.',
+    )
+  })
+
+  it('says so when no flag was thin, none had its dollars read, or no consolidated price was read', () => {
+    const none = { hit: 0, of: 0 }
+    expect(flagCheckLine({ kind: 'passed', notThin: { hit: 1, of: 5 }, thin: none, apart: none })).toBe(
+      'Passed after 20 nights: 20.0% of the flags that were not thin reached +20% from the flag price (1 of 5; the bar was 20%), no thin flags. No consolidated price was read. Past days, not a forecast.',
+    )
+    expect(flagCheckLine({ kind: 'failed', notThin: none, thin: none, apart: none })).toBe(
+      'Failed after 20 nights: no flag had its dollars read. No consolidated price was read. The list is under review. Past days, not a forecast.',
+    )
+  })
+})
+
+describe('missing tables', () => {
+  it("knows the flags' missing tables, and only those", () => {
+    expect(isMissingFlags({ code: 'PGRST205', message: "Could not find the table 'public.afterhours_flag_nights'" })).toBe(true)
+    expect(isMissingFlags({ code: '42P01', message: 'relation "afterhours_flags" does not exist' })).toBe(true)
+    expect(isMissingFlags({ code: '42501', message: 'permission denied for table afterhours_flags' })).toBe(false)
+    expect(isMissingFlags({ code: 'PGRST205', message: "Could not find the table 'public.afterhours_forecast_days'" })).toBe(false)
+    expect(isMissingFlags(null)).toBe(false)
+    expect(isMissingFlags('afterhours_flags')).toBe(false)
+  })
+})

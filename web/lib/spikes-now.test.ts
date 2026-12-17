@@ -43,6 +43,21 @@ const withBar = (price: number, open: number | null, stamp = SAME_DAY) => ({
   },
 })
 
+/** `withBar` with the day's low and high in the meta, as Yahoo sends them. */
+const carried = (price: number, open: number, dayLow: number, dayHigh: number) => {
+  const body = withBar(price, open)
+  Object.assign(body.chart.result[0].meta, { regularMarketDayLow: dayLow, regularMarketDayHigh: dayHigh })
+  return body
+}
+
+/** Yahoo's 5-minute chart of the same day: bars from 9:30 AM opening at `opens`. */
+const fiveMinute = (opens: number[], stamp = SAME_DAY) => ({
+  chart: {
+    result: [{ ...chart(3.9).chart.result[0], timestamp: opens.map((_, i) => stamp + i * 300), indicators: { quote: [{ open: opens }] } }],
+    error: null,
+  },
+})
+
 describe('parseNow', () => {
   it('reads the price, the day high and the time, with no open when there is no bar', () => {
     expect(parseNow(chart(3.45, 4.1))).toEqual({
@@ -61,6 +76,13 @@ describe('parseNow', () => {
     expect(parseNow(withBar(3.45, null))).toMatchObject({ price: 3.45, open: null })
     expect(parseNow(withBar(3.45, 0))).toMatchObject({ price: 3.45, open: null })
     expect(parseNow(withBar(3.45, 3.1, DAY_BEFORE))).toMatchObject({ price: 3.45, open: null })
+  })
+
+  it("drops an open outside the day's low and high: Yahoo carried the day before's open into today's bar", () => {
+    // SKIL 2026-12-17 9:35 AM: today's bar opened at 1.99 (Dec 16's open) under the day's low of 3.72
+    expect(parseNow(carried(3.9, 1.99, 3.72, 4.62))).toMatchObject({ price: 3.9, open: null })
+    expect(parseNow(carried(3.9, 5.1, 3.72, 4.62))).toMatchObject({ price: 3.9, open: null })
+    expect(parseNow(carried(3.9, 3.78, 3.72, 4.62))).toMatchObject({ price: 3.9, open: 3.78 })
   })
 
   it('keeps a price without a day high', () => {
@@ -90,6 +112,32 @@ describe('fetchNow', () => {
     expect(Object.keys(out.quotes).sort()).toEqual(['ZZAA', 'ZZBB'])
     expect(out.quotes.ZZBB).toMatchObject({ price: 0.82, dayHigh: 0.9 })
     expect(out.missing).toEqual(['ZZCC'])
+  })
+
+  it("takes a carried-over open from the day's first five-minute bar instead, asking once more for that stock only", async () => {
+    const asked: string[] = []
+    const fake = async (url: string) => {
+      asked.push(url)
+      if (url.includes('/ZZAA?') && url.includes('interval=1d')) return Response.json(carried(3.9, 1.99, 3.72, 4.62))
+      if (url.includes('/ZZAA?') && url.includes('interval=5m')) return Response.json(fiveMinute([3.78, 3.84]))
+      if (url.includes('/ZZBB?')) return Response.json(carried(1.2, 1.1, 1.05, 1.3))
+      return new Response('Not Found', { status: 404 })
+    }
+    const out = await fetchNow(['ZZAA', 'ZZBB'], fake)
+    expect(out.quotes.ZZAA).toMatchObject({ price: 3.9, open: 3.78 })
+    expect(out.quotes.ZZBB).toMatchObject({ price: 1.2, open: 1.1 })
+    expect(asked.filter((u) => u.includes('interval=5m'))).toHaveLength(1)
+  })
+
+  it('leaves the open out when the five-minute bars are from another day or Yahoo fails', async () => {
+    const fake = async (url: string) => {
+      if (url.includes('interval=1d')) return Response.json(carried(3.9, 1.99, 3.72, 4.62))
+      if (url.includes('/ZZAA?')) return Response.json(fiveMinute([3.78], DAY_BEFORE))
+      return new Response('Too Many Requests', { status: 429 })
+    }
+    const out = await fetchNow(['ZZAA', 'ZZBB'], fake)
+    expect(out.quotes.ZZAA).toMatchObject({ price: 3.9, open: null })
+    expect(out.quotes.ZZBB).toMatchObject({ price: 3.9, open: null })
   })
 
   it(`asks for the first ${NOW_MAX} symbols only, at most 6 at a time`, async () => {

@@ -124,6 +124,12 @@ export function nowMessage(quotes: Record<string, NowQuote>, day: string, total:
 const nowUrl = (symbol: string): string =>
   `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=1d`
 
+/** The same stock's 5-minute chart of the day, asked only when the day bar's open was carried over (fetchNow). */
+const barsUrl = (symbol: string): string =>
+  `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=5m`
+
+const HEADERS = { headers: { 'User-Agent': 'Mozilla/5.0 (stock-advisor)' } }
+
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 
 interface ChartResult {
@@ -133,13 +139,51 @@ interface ChartResult {
 }
 
 /** The open of the answer's last daily bar when that bar is from `at`'s New York day (the day priced), else null. */
-function openOf(result: ChartResult, at: string): number | null {
+function dailyOpen(result: ChartResult, at: string): number | null {
   const stamps = Array.isArray(result.timestamp) ? result.timestamp : []
   const opens = result.indicators?.quote?.[0]?.open
   const stamp = stamps.at(-1)
   const open = Array.isArray(opens) ? opens.at(-1) : undefined
   if (typeof stamp !== 'number' || !positive(open)) return null
   return nyTime(new Date(stamp * 1000).toISOString()).day === nyTime(at).day ? open : null
+}
+
+/** An open below the day's low or above its high (where Yahoo gives them) cannot be the day's: Yahoo sometimes carries
+ * the day before's open into today's bar (SKIL 2026-12-17: 1.99, Dec 16's open, under a low of 3.72). */
+function outsideDay(open: number, meta: Record<string, unknown>): boolean {
+  const low = meta.regularMarketDayLow
+  const high = meta.regularMarketDayHigh
+  return (positive(low) && open < low * (1 - 1e-6)) || (positive(high) && open > high * (1 + 1e-6))
+}
+
+/** The day bar's open when it is the priced day's and inside its low and high, else null. */
+function openOf(result: ChartResult, meta: Record<string, unknown>, at: string): number | null {
+  const open = dailyOpen(result, at)
+  return open !== null && !outsideDay(open, meta) ? open : null
+}
+
+/** Whether the answer's day bar has an open that `openOf` dropped for being outside the day (worth a second ask). */
+function carriedOpen(body: unknown): boolean {
+  const result = (body as { chart?: { result?: ChartResult[] | null } } | null)?.chart?.result?.[0]
+  const meta = result?.meta
+  if (!result || !meta || typeof meta.regularMarketTime !== 'number') return false
+  const open = dailyOpen(result, new Date(meta.regularMarketTime * 1000).toISOString())
+  return open !== null && outsideDay(open, meta)
+}
+
+/** The open of the first five-minute bar on `at`'s New York day in Yahoo's intraday chart, else null. */
+export function firstBarOpen(body: unknown, at: string): number | null {
+  const result = (body as { chart?: { result?: ChartResult[] | null } } | null)?.chart?.result?.[0]
+  const stamps = Array.isArray(result?.timestamp) ? result.timestamp : []
+  const opens = result?.indicators?.quote?.[0]?.open
+  if (!Array.isArray(opens)) return null
+  const day = nyTime(at).day
+  for (let i = 0; i < stamps.length; i += 1) {
+    const stamp = stamps[i]
+    if (typeof stamp === 'number' && nyTime(new Date(stamp * 1000).toISOString()).day === day && positive(opens[i]))
+      return opens[i]
+  }
+  return null
 }
 
 /** Yahoo's latest regular-market price, day high and open, or null for anything but a positive US$ price. */
@@ -152,7 +196,7 @@ export function parseNow(body: unknown): NowQuote | null {
   return {
     price: meta.regularMarketPrice,
     dayHigh: positive(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : null,
-    open: openOf(result, at),
+    open: openOf(result, meta, at),
     at,
   }
 }
@@ -172,7 +216,11 @@ export async function fetchNow(
     const batch = asked.slice(i, i + AT_ONCE)
     const answers = await Promise.all(
       batch.map(async (symbol) => {
-        return parseNow(await getJson(fetchImpl, nowUrl(symbol), { headers: { 'User-Agent': 'Mozilla/5.0 (stock-advisor)' } }))
+        const body = await getJson(fetchImpl, nowUrl(symbol), HEADERS)
+        const quote = parseNow(body)
+        // a carried-over open: today's real one is the first five-minute bar's (one more ask, for this stock only)
+        if (quote && carriedOpen(body)) quote.open = firstBarOpen(await getJson(fetchImpl, barsUrl(symbol), HEADERS), quote.at)
+        return quote
       }),
     )
     batch.forEach((symbol, k) => {

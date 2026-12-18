@@ -16,6 +16,7 @@ from advisor.extended.scan import (
     QUERY,
     STOP_AFTER,
     Reading,
+    last_trade_bar,
     post_window,
     pre_window,
     reading,
@@ -163,6 +164,25 @@ def test_a_bar_complete_exactly_at_the_cutoff_counts():
 def test_bars_off_the_grid_are_not_read():
     got = reading(_resp([(8, 5, 2.5), (8, 7, 3.0), (8, 10, 30, 3.1)]), J, _pre(_at(D, 8, 30)))
     assert (got.price, got.active) == (2.5, 1)
+
+
+def test_the_latest_trade_off_the_grid_names_its_bar_once_the_bar_has_ended():
+    resp = _resp([(8, 5, 2.5), (8, 12, 30, 3.1)])
+    assert last_trade_bar(resp, _pre(_at(D, 8, 14, 59))) == {}
+    assert last_trade_bar(resp, _pre(_at(D, 8, 15))) == {_at(D, 8, 10): 3.1}
+    assert reading(resp, J, _pre(_at(D, 8, 15))).price == 2.5  # the lists' own readings do not use it
+
+
+def test_no_latest_trade_bar_on_the_grid_out_of_the_window_or_without_a_trade():
+    assert last_trade_bar(_resp([(8, 5, 2.5), (8, 10, 2.6)]), _pre(_at(D, 8, 30))) == {}
+    assert last_trade_bar(_resp([(8, 5, 2.5), (9, 31, 10, 2.6)]), _pre(_at(D, 9, 45))) == {}
+    assert last_trade_bar(_resp([(J, 19, 58, 10, 2.6)]), _pre(_at(D, 8, 30))) == {}
+    assert last_trade_bar(_resp([]), _pre(_at(D, 8, 30))) == {}
+
+
+def test_the_latest_trade_is_the_last_entry_with_a_price():
+    resp = _resp([(8, 2, 30, 9.9), (8, 5, 2.5), (8, 12, 30, 3.1), (8, 15, None)])
+    assert last_trade_bar(resp, _pre(_at(D, 8, 30))) == {_at(D, 8, 10): 3.1}
 
 
 def test_only_the_session_on_the_session_day_is_read():

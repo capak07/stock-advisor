@@ -151,6 +151,31 @@ def traded_bars(resp: Mapping[str, Any], window: Window) -> dict[datetime, float
     return traded
 
 
+def last_trade_bar(resp: Mapping[str, Any], window: Window) -> dict[datetime, float]:
+    """The bar of the stock's latest trade, keyed by its start, when the grid does not show it yet.
+
+    Yahoo carries a stock's latest trade as the answer's last entry, stamped with the trade's own time, and puts that
+    trade's bar on the 5-minute grid only once a newer trade arrives or some minutes later (seen live 2026-12-18:
+    366 stocks at 8:08 AM had their latest trade only there, up to 42 minutes old; with a newer trade the bar
+    appeared on the grid at the same price). Once the bar that holds it has ended, that trade is the bar's close.
+    {} when the last entry with a price is on the grid (`traded_bars` reads it), when its bar is outside the window
+    or still forming at the cutoff, or when the closes are not lined up with their times."""
+    stamps = resp.get("timestamp") or []
+    closes = ((resp.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+    if len(closes) > len(stamps):
+        return {}
+    for ts, close in reversed(list(zip(stamps, closes, strict=False))):
+        price, at = _positive(close), _number(ts)
+        if price is None or at is None:
+            continue  # no trade in the entry
+        traded_at = datetime.fromtimestamp(at, ET)
+        begins = traded_at.replace(minute=traded_at.minute - traded_at.minute % BAR_MIN, second=0, microsecond=0)
+        if begins == traded_at or not window.start <= begins < window.end or begins + BAR > window.cutoff:
+            return {}
+        return {begins: price}
+    return {}
+
+
 @dataclass(frozen=True)
 class Scan:
     """One spark pass: each answered symbol's raw response, keyed by the symbol as given."""

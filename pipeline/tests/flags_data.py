@@ -36,6 +36,13 @@ def answer(base: float, bars: Sequence[tuple[date, int, int, float]], *, base_da
     }
 
 
+def with_last_trade(resp: dict, day: date, hh: int, mm: int, ss: int, price: float) -> dict:
+    """`resp` with a last entry stamped at the trade's own time, off the 5-minute grid: how Yahoo carries a stock's
+    latest trade until a newer one arrives."""
+    return {**resp, "timestamp": [*resp["timestamp"], int(et(day, hh, mm, ss).timestamp())],
+            "indicators": {"quote": [{"close": [*resp["indicators"]["quote"][0]["close"], price]}]}}
+
+
 def every5(day: date, start: tuple[int, int], end: tuple[int, int], close: float) -> list[tuple]:
     """A bar on `day` every five minutes from `start` to `end`, both included, each closing at `close`."""
     first, last = start[0] * 60 + start[1], end[0] * 60 + end[1]

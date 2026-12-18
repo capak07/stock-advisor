@@ -10,7 +10,7 @@ from advisor.extended.rule import CONFIRM, CONFIRM_OF, MOVE_MIN
 from advisor.flags import rule
 from advisor.flags.rule import Flag, Night, Seen, flag, in_band, met_index, seen
 from advisor.spikes.rule import PRICE_MAX, PRICE_MIN
-from flags_data import NIGHT, D, T, answer, et, every5
+from flags_data import NIGHT, D, T, answer, et, every5, with_last_trade
 
 
 def test_the_rules_numbers():
@@ -45,6 +45,43 @@ def test_window_bars_run_from_the_close_to_8_pm_then_from_4_am_to_the_6_55_bar()
 def test_a_bar_still_forming_at_the_cutoff_is_not_read():
     resp = answer(2.0, every5(T, (16, 0), (16, 20), 2.5))
     assert len(seen(resp, NIGHT, et(T, 16, 24, 59)).bars) == 4 and len(seen(resp, NIGHT, et(T, 16, 25)).bars) == 5
+
+
+def test_the_latest_trade_is_its_bars_close_once_the_bar_has_ended():
+    # Yahoo keeps a stock's latest trade as a last entry stamped with the trade's own time, and puts that bar on the
+    # grid only when a newer trade arrives or minutes later (live, 2026-12-18): a quiet stock was listed 10 minutes
+    # to 8 hours after its met bar.
+    resp = with_last_trade(answer(2.0, every5(T, (16, 0), (16, 15), 2.5)), T, 16, 22, 37, 2.6)
+    assert len(seen(resp, NIGHT, et(T, 16, 24, 59)).bars) == 4  # its bar is still forming
+    assert seen(resp, NIGHT, et(T, 16, 25)).bars[-1] == (et(T, 16, 20), 2.6)
+    found = flag(seen(resp, NIGHT, et(T, 16, 26)))
+    assert (found.met_at, found.met_price, found.met_bars, found.listed_price) == (et(T, 16, 25), 2.6, 5, 2.6)
+
+
+def test_the_latest_trade_counts_across_the_night():
+    resp = with_last_trade(answer(2.0, every5(T, (19, 35), (19, 50), 2.5)), T, 19, 57, 12, 2.4)
+    assert flag(seen(resp, NIGHT, et(T, 20, 1))).met_at == et(T, 20, 0)   # the last evening bar, read at 8:01 PM
+    assert seen(resp, NIGHT, et(D, 4, 1)).bars[-1] == (et(T, 19, 55), 2.4)
+    morning = with_last_trade(answer(2.0, every5(D, (4, 0), (4, 15), 2.5)), D, 6, 58, 3, 2.3)
+    assert seen(morning, NIGHT, et(D, 7, 1)).bars[-1] == (et(D, 6, 55), 2.3)
+
+
+def test_the_grids_own_bar_wins_over_the_latest_trade_in_it():
+    resp = with_last_trade(answer(2.0, every5(T, (16, 0), (16, 20), 2.5)), T, 16, 20, 16, 2.7)
+    assert seen(resp, NIGHT, et(T, 16, 26)).bars == tuple((et(T, 16, m), 2.5) for m in (0, 5, 10, 15, 20))
+
+
+@pytest.mark.parametrize(("day", "hh", "mm"), [(T, 15, 58), (T, 20, 3), (D, 3, 59), (D, 7, 2), (D, 9, 40)])
+def test_a_latest_trade_outside_the_window_is_not_read(day, hh, mm):
+    resp = with_last_trade(answer(2.0, every5(T, (16, 0), (16, 15), 2.5)), day, hh, mm, 30, 2.6)
+    assert len(seen(resp, NIGHT, et(D, 10, 0)).bars) == 4
+
+
+def test_only_the_last_entry_is_the_latest_trade():
+    resp = with_last_trade(answer(2.0, every5(T, (16, 0), (16, 15), 2.5)), T, 16, 22, 37, 2.6)
+    resp = {**resp, "timestamp": [*resp["timestamp"], int(et(T, 16, 30).timestamp())],
+            "indicators": {"quote": [{"close": [*resp["indicators"]["quote"][0]["close"], 2.7]}]}}
+    assert [start for start, _ in seen(resp, NIGHT, et(T, 16, 36)).bars][-2:] == [et(T, 16, 15), et(T, 16, 30)]
 
 
 def test_no_base_unless_yahoos_close_is_dated_the_night():

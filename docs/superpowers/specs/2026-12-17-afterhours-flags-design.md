@@ -136,6 +136,13 @@ cutoff, that start in T's after hours (T's close, 4:00 PM or 1:00 PM on an early
 pre-market from 4:00 AM, in time order across both sessions. The last window bar is D's 6:55 AM bar (it ends at
 7:00).
 
+**The latest trade (added 2026-12-18, after the first live night).** Yahoo carries a stock's latest trade as the
+answer's last entry, stamped with the trade's own time, and puts that trade's bar on the five-minute grid only once
+a newer trade arrives or some minutes later. Read from the grid alone, a quiet stock was listed 10 to 16 minutes
+after its met bar (one stock 8 hours, at the next 4:00 AM). So once the bar that holds the latest trade has ended,
+that trade counts as the bar's close; where the grid has the bar, the grid's value is used. A bar still forming at
+the cutoff is not read, as before.
+
 A stock **meets the rule at bar k** when all hold:
 
 - bar k's close is at least 1.10 times the base (with the existing `TOLERANCE`);

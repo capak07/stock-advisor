@@ -7,6 +7,8 @@ US$20 (`PRICE_MIN`, `PRICE_MAX`).
 The window bars are the five-minute bars with a trade, on the five-minute grid and complete at the build's cutoff,
 that start in T's after hours (T's close, 4:00 PM or 1:00 PM on an early close, to 8:00 PM) or in D's pre-market
 from 4:00 AM, in time order across both sessions. The last window bar is D's 6:55 AM bar (it ends at 7:00).
+The stock's latest trade counts as its bar's close once that bar has ended, though Yahoo has not put the bar on the
+grid yet (`scan.last_trade_bar`): without it a quiet stock was listed 10 minutes to 8 hours after its met bar.
 
 A stock meets the rule at bar k when all hold:
 
@@ -28,7 +30,15 @@ from datetime import date, datetime, time
 from typing import Any
 
 from advisor.extended.rule import CONFIRM, CONFIRM_OF, MOVE_MIN
-from advisor.extended.scan import BAR, PRE_START, Window, post_window, traded_bars, traded_reading
+from advisor.extended.scan import (
+    BAR,
+    PRE_START,
+    Window,
+    last_trade_bar,
+    post_window,
+    traded_bars,
+    traded_reading,
+)
 from advisor.models import ET
 from advisor.spikes.rule import PRICE_MAX, PRICE_MIN, TOLERANCE
 
@@ -74,7 +84,9 @@ def seen(resp: Mapping[str, Any], night: Night, cutoff: datetime) -> Seen | None
     if got is None:
         return None
     r, _ = got
-    bars = {**traded_bars(resp, post), **traded_bars(resp, pre)}
+    # the latest trade's bar first, so the grid's own bar wins where it has one
+    bars = {**last_trade_bar(resp, post), **last_trade_bar(resp, pre),
+            **traded_bars(resp, post), **traded_bars(resp, pre)}
     return Seen(r.base_close, r.name, tuple(sorted(bars.items())))
 
 

@@ -1,12 +1,12 @@
 -- On-time triggers for .github/workflows/movers.yml (run by hand in the Supabase SQL editor; not a migration).
 --
 -- Why: GitHub creates this repo's scheduled runs hours late, and a late pre-market list is no use, so the workflow
--- has no schedule of its own: pg_cron calls GitHub's workflow_dispatch API one minute past each list's time (7:00,
--- 7:30, 8:00 and 8:30, every five minutes from 8:35 to 8:55, and 9:00 AM ET) and at 4:35 PM ET (the settle), with a
--- retry an hour later. The job works out what
--- is due itself and never rebuilds what is stored, so a dispatch an hour off (the other DST offset) builds nothing.
+-- has no schedule of its own: pg_cron calls GitHub's workflow_dispatch API one minute past each list's time (every
+-- five minutes from 7:00 to 9:00 AM ET) and at 4:35 PM ET (the settle), with a retry an hour later. The job works out
+-- what is due itself and never rebuilds what is stored, so a dispatch an hour off (the other DST offset) builds nothing.
 -- Apply supabase/migrations/0030_premarket_movers.sql first; until then the job exits 0 with "skipped". The five-minute
--- line needs 0032_movers_5min_news.sql too: without it the job's 8:35 to 8:55 builds fail on the slot check.
+-- line needs 0036_movers_every_5min.sql too (0032 before it): without it the job's builds at 7:05 to 7:25, 7:35 to 7:55
+-- and 8:05 to 8:25 fail on the slot check.
 --
 -- Same Vault token as run_dispatch_cron.sql; run that file's setup first. The token is stored in Vault, in the
 -- SQL editor, never in the repo:
@@ -35,10 +35,13 @@ revoke all on function public.dispatch_movers_workflow() from public, anon, auth
 -- hour off land before 7:00 or after 9:15 and build nothing. 20:35 UTC is 4:35 PM EDT and 21:35 UTC is 4:35 PM EST;
 -- the hour after each is the retry (5:35 PM), and 20:35 UTC in winter is 3:35 PM, when nothing is due. In summer
 -- 22:35 UTC is 6:35 PM EDT, a second retry: harmless, since the settle does nothing once the day is settled.
--- The five-minute line: 12:36 to 12:56 UTC is 8:36 to 8:56 AM EDT and 13:36 to 13:56 UTC is 8:36 to 8:56 AM EST. The
--- starts an hour off are 9:36 AM EDT (nothing due) and 7:36 AM EST (the 7:30 slot, already stored: nothing to do).
+-- The five-minute line (the minutes between the half hours): 11:06 to 12:56 UTC is 7:06 to 8:56 AM EDT and 12:06 to
+-- 13:56 UTC is 7:06 to 8:56 AM EST. The starts an hour off are 6:06 to 6:56 AM EST (nothing due) and 9:06 to 9:56 AM
+-- EDT: 9:06 and 9:11 fall in the 9:00 slot (stored by then, or a retry), the rest after 9:15 build nothing.
+-- Re-running this file updates a line of the same name (pg_cron 1.3+): the 2026-12-11 five-minute line was
+-- '36,41,46,51,56 12,13 * * 1-5' (8:35 to 8:55 only).
 select cron.schedule('movers-dispatch-build', '1,31 11-13 * * 1-5', 'select public.dispatch_movers_workflow()');
-select cron.schedule('movers-dispatch-build-5min', '36,41,46,51,56 12,13 * * 1-5', 'select public.dispatch_movers_workflow()');
+select cron.schedule('movers-dispatch-build-5min', '6,11,16,21,26,36,41,46,51,56 11-13 * * 1-5', 'select public.dispatch_movers_workflow()');
 select cron.schedule('movers-dispatch-build-last', '1 14 * * 1-5', 'select public.dispatch_movers_workflow()');
 select cron.schedule('movers-dispatch-settle', '35 20,21,22 * * 1-5', 'select public.dispatch_movers_workflow()');
 

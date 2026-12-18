@@ -20,15 +20,19 @@ from movers_data import D, J, answer, et, every5
 
 
 def test_the_slots_the_last_start_and_the_missing_tables_message():
-    assert job.SLOTS == ("07:00", "07:30", "08:00", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55", "09:00")
+    assert job.SLOTS == (
+        "07:00", "07:05", "07:10", "07:15", "07:20", "07:25", "07:30", "07:35", "07:40", "07:45", "07:50", "07:55",
+        "08:00", "08:05", "08:10", "08:15", "08:20", "08:25", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55",
+        "09:00")
     assert job.LAST_START == time(9, 15)
     assert job.MISSING == "tables missing: apply migration 0030"
 
 
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # Tuesdays: New York on EST, then on EDT
 @pytest.mark.parametrize(("hh", "mm", "slot"), [
-    (6, 59, None), (7, 0, "07:00"), (7, 29, "07:00"), (7, 30, "07:30"), (7, 59, "07:30"), (8, 0, "08:00"),
-    (8, 30, "08:30"), (8, 34, "08:30"), (8, 35, "08:35"), (8, 44, "08:40"), (8, 55, "08:55"), (8, 59, "08:55"),
+    (6, 59, None), (7, 0, "07:00"), (7, 4, "07:00"), (7, 5, "07:05"), (7, 29, "07:25"), (7, 30, "07:30"),
+    (7, 36, "07:35"), (7, 59, "07:55"), (8, 0, "08:00"), (8, 17, "08:15"), (8, 30, "08:30"), (8, 34, "08:30"),
+    (8, 35, "08:35"), (8, 44, "08:40"), (8, 55, "08:55"), (8, 59, "08:55"),
     (9, 0, "09:00"), (9, 14, "09:00"), (9, 15, None), (9, 30, None), (16, 35, None),
 ])
 def test_the_slot_open_at_each_edge_in_both_dst_offsets(day, hh, mm, slot):
@@ -39,7 +43,8 @@ def test_the_slot_open_at_each_edge_in_both_dst_offsets(day, hh, mm, slot):
 
 
 def test_the_last_second_of_a_slot_is_still_that_slot():
-    assert due_build(et(D, 7, 29, 59).astimezone(UTC)).slot == "07:00"
+    assert due_build(et(D, 7, 4, 59).astimezone(UTC)).slot == "07:00"
+    assert due_build(et(D, 7, 29, 59).astimezone(UTC)).slot == "07:25"
     assert due_build(et(D, 9, 14, 59).astimezone(UTC)).slot == "09:00"
 
 

@@ -1004,8 +1004,10 @@ def test_a_mover_is_one_row_per_stock_per_day_and_goes_with_its_first_build(db):
             db.execute(MOVER_ROW, {"symbol": symbol, "slot": slot, "rank": rank})
     with pytest.raises(psycopg.errors.CheckViolation):
         db.execute("update premarket_movers set status = 'late'")
-    with pytest.raises(psycopg.errors.CheckViolation):
-        db.execute(MOVER_BUILD.replace("'07:00'", "'07:15'"))
+    for off_grid in ("'06:55'", "'07:12'", "'09:05'"):  # every five minutes from 7:00 to 9:00 only
+        with pytest.raises(psycopg.errors.CheckViolation):
+            db.execute(MOVER_BUILD.replace("'07:00'", off_grid))
+    db.execute(MOVER_BUILD.replace("'07:00'", "'07:15'"))  # a five-minute slot before 8:30 (0036)
     with pytest.raises(psycopg.errors.UniqueViolation):
         db.execute(MOVER_BUILD)  # one build per day and slot
     db.execute("delete from premarket_mover_builds")

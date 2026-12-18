@@ -1,9 +1,9 @@
 """The Pre-market movers job: settle the earlier mornings, then build the slot open now.
 
-Ten builds a US trading day, one per slot: 7:00, 7:30, 8:00 and 8:30, then every five minutes from 8:35 to 9:00 AM
-New York time (owner 2026-12-11: news at 8:30 can make a stock match by 8:55). A slot is open from its time until the
-next slot's (the 9:00 slot until LAST_START, 9:15). A run builds the open slot when it is not
-stored yet: the stocks moving in the pre-market as of the run, measured from the close of the session before
+Twenty-five builds a US trading day, one per slot: every five minutes from 7:00 to 9:00 AM New York time (owner
+2026-12-11: from 8:35, as news at 8:30 can make a stock match by 8:55; owner 2026-12-18: from 7:00 too, as a stock
+that starts moving at 7:15 matches by 7:35, and the next half-hour list was 8:00). A slot is open from its time
+until the next slot's (the 9:00 slot until LAST_START, 9:15). A run builds the open slot when it is not stored yet: the stocks moving in the pre-market as of the run, measured from the close of the session before
 (advisor.movers.rule), the top TOP by move. The cutoff is when the scan starts, read after the settle, so a build
 that starts late in its slot is built with its real "as of" time. A slot with no build by the next slot's time is
 missed and never built later. A slot once stored is never rebuilt: an extra start does nothing. Nothing is due on a
@@ -80,7 +80,7 @@ from advisor.training.prices import training_download
 
 log = logging.getLogger(__name__)
 
-SLOTS = ("07:00", "07:30", "08:00", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55", "09:00")
+SLOTS = tuple(f"{7 + m // 60:02d}:{m % 60:02d}" for m in range(0, 121, 5))  # "07:00", "07:05", ... "09:00"
 LAST_START = dtime(9, 15)  # no build is started from here until the open: the scan must end before 9:30
 MISSING = "tables missing: apply migration 0030"
 NEWS_WORKERS = 8  # feeds asked at once

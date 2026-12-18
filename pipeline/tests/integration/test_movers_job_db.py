@@ -97,29 +97,29 @@ def test_a_morning_of_builds_keeps_each_first_appearance_and_settles_from_it(db)
                    "dropped_split": 0, "listed": 1, "first_time": 1, "seconds": 0.0}
     assert calls.splits == [["ZUP"]]
 
-    again = run(db, et(D, 7, 10), calls)  # an extra start in the same slot
+    again = run(db, et(D, 7, 4), calls)  # an extra start in the same slot
     assert (again["built"], again["skipped"]) == (None, "2026-12-08 07:00 is stored") and len(calls.scans) == 1
 
-    run(db, et(D, 7, 44), calls)  # late in the 7:30 slot: built, with its real time
-    # no start between 8:00 and 8:30: that list is missed and never built
+    run(db, et(D, 7, 44), calls)  # late in the 7:40 slot: built, with its real time
+    # no start between 7:45 and 8:30: those lists are missed and never built
     run(db, et(D, 8, 31), calls)  # ZUP is under +10%: off the list
     got = run(db, et(D, 9, 1), calls)  # ... and back on it
     assert (got["built"], got["listed"], got["first_time"]) == ("2026-12-08 09:00", 2, 0)
     assert run(db, et(D, 9, 15), calls)["skipped"] == "nothing due" and len(calls.scans) == 4
 
     assert [(b["slot"], b["listed"], b["first_time"]) for b in builds(db)] == [
-        ("07:00", 1, 1), ("07:30", 2, 1), ("08:30", 1, 0), ("09:00", 2, 0)]
+        ("07:00", 1, 1), ("07:40", 2, 1), ("08:30", 1, 0), ("09:00", 2, 0)]
     assert (builds(db)[1]["cutoff"], builds(db)[1]["base_day"]) == (et(D, 7, 44), J)
     zup, zcn = movers(db)["ZUP"], movers(db)["ZCN"]
     assert (zup["first_slot"], zup["first_rank"], zup["first_price"], zup["first_price_at"]) == (
         "07:00", 1, Decimal("2.4"), et(D, 7, 0))
     assert (zup["last_slot"], zup["last_rank"], zup["last_price"], zup["last_price_at"]) == (
         "09:00", 2, Decimal("2.6"), et(D, 9, 0))
-    assert zup["slots"] == ["07:00", "07:30", "09:00"] and float(zup["base_dollar"]) == 6_000_000.0
+    assert zup["slots"] == ["07:00", "07:40", "09:00"] and float(zup["base_dollar"]) == 6_000_000.0
     assert (zcn["first_slot"], zcn["first_rank"], zcn["first_price"], zcn["first_price_at"], zcn["last_active"]) == (
-        "07:30", 1, Decimal("0.8"), et(D, 7, 40), 6)
+        "07:40", 1, Decimal("0.8"), et(D, 7, 40), 6)
     assert float(zcn["first_move"]) == pytest.approx(0.80 / 0.3124 - 1)
-    assert zcn["slots"] == ["07:30", "08:30", "09:00"] and float(zcn["base_dollar"]) == pytest.approx(62_792.4)
+    assert zcn["slots"] == ["07:40", "08:30", "09:00"] and float(zcn["base_dollar"]) == pytest.approx(62_792.4)
     assert zcn["name"] == "Synthetic"
 
     # 4:29 PM: the close was 29 minutes ago; 4:35 PM: each stock is measured from its first-listed price

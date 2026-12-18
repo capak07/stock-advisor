@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  EVERY_FIVE_FROM,
   FIVE_MINUTE_FROM,
   NOTES,
   SLOTS,
@@ -137,7 +138,8 @@ describe('a morning', () => {
 
   it('has the five-minute lists from 8:35 on the mornings from Mon Dec 14, and only the half hours before', () => {
     expect(slotsOf('2026-12-11')).toEqual(['07:00', '07:30', '08:00', '08:30', '09:00'])
-    expect(slotsOf(FIVE_MINUTE_FROM)).toEqual(SLOTS)
+    expect(slotsOf(FIVE_MINUTE_FROM)).toEqual(['07:00', '07:30', '08:00', '08:30', '08:35', '08:40', '08:45', '08:50', '08:55', '09:00'])
+    expect(slotsOf('2026-12-18')).toEqual(slotsOf(FIVE_MINUTE_FROM))
     const day = '2026-12-14' // Monday: 8:30 AM is 13:30 UTC
     const fives = morningsOf(
       [
@@ -155,6 +157,28 @@ describe('a morning', () => {
     )
     expect(footLine(fives, '2026-12-14T14:25:00Z')).toBe(
       'Yahoo answered for 5,412 of 5,588 stocks · the 7:00, 7:30, 8:00, 8:40, 8:45, 8:50, 8:55 and 9:00 lists were not built.',
+    )
+  })
+
+  it('has a list every five minutes from 7:00 on the mornings from Mon Dec 21', () => {
+    expect(slotsOf(EVERY_FIVE_FROM)).toEqual(SLOTS)
+    expect(SLOTS).toHaveLength(25)
+    expect(SLOTS.slice(0, 4)).toEqual(['07:00', '07:05', '07:10', '07:15'])
+    expect(SLOTS.slice(-3)).toEqual(['08:50', '08:55', '09:00'])
+    const day = '2026-12-21' // Monday: 7:00 AM is 12:00 UTC
+    const m = morningsOf(
+      [
+        build({ day, baseDay: '2026-12-18', slot: '07:00', cutoff: '2026-12-21T12:01:00Z' }),
+        build({ day, baseDay: '2026-12-18', slot: '07:35', cutoff: '2026-12-21T12:36:00Z', listed: 7, firstTime: 1 }),
+      ],
+      [],
+    )[0]
+    expect(headLabel(m, '2026-12-21T12:40:00Z')).toBe('7 listed · as of 7:36 AM · 2 of 25 lists so far')
+    // the lists between are missed, as is the 7:40 list (open until 7:45) ten minutes after its end, from 7:55
+    expect(missedSlots(m, '2026-12-21T12:54:00Z')).toEqual(['07:05', '07:10', '07:15', '07:20', '07:25', '07:30'])
+    expect(missedSlots(m, '2026-12-21T12:55:00Z')).toEqual(['07:05', '07:10', '07:15', '07:20', '07:25', '07:30', '07:40'])
+    expect(buildsLine(m, '2026-12-21T12:41:00Z')).toBe(
+      '7:00 · 6, 7:05 · not built, 7:10 · not built, 7:15 · not built, 7:20 · not built, 7:25 · not built, 7:30 · not built, 7:35 · 7 (1 new)',
     )
   })
 

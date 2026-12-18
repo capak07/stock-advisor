@@ -41,8 +41,8 @@ function LineCard({ line, testId }: { line: string; testId: string }) {
 
 /**
  * Pre-market movers (owner 2026-12-10): each trading morning the pipeline lists the US stocks that closed between
- * US$0.20 and US$20 the session before and trade 10% or more above that close before the open, at 7:00, 7:30, 8:00 and
- * 8:30, then every five minutes to 9:00 AM New York time, each with its newest Yahoo headline since the close, keeping
+ * US$0.20 and US$20 the session before and trade 10% or more above that close before the open, every five minutes
+ * from 7:00 to 9:00 AM New York time, each with its newest Yahoo headline since the close, keeping
  * each stock's first-listed price for good, and settles each on that day's regular-session high and close
  * (lib/movers.ts). Laid out as Spike watch: the head, then the newest morning with a
  * live Price now while any of its stocks is open (the server action `refreshMoversNow`), the record since the first

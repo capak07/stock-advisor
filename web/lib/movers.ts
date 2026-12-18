@@ -1,8 +1,8 @@
 /**
  * Pre-market movers (owner 2026-12-10): a display-only page of the US stocks that closed between US$0.20 and US$20 the
  * session before and trade 10% or more above that close before the open. Each trading morning the pipeline
- * (advisor/movers) builds up to ten lists, at 7:00, 7:30, 8:00 and 8:30, then every five minutes to 9:00 AM New York
- * time (owner 2026-12-11), keeps each stock's first-listed price for good, and settles each stock on that day's
+ * (advisor/movers) builds up to 25 lists, every five minutes from 7:00 to 9:00 AM New York time (owner 2026-12-11
+ * from 8:35, 2026-12-18 from 7:00), keeps each stock's first-listed price for good, and settles each stock on that day's
  * regular-session high and close. Each build also reads each listed stock's newest Yahoo Finance headline since the
  * previous close. Rule matches, not picks, and not a forecast: nothing is ordered.
  * Spec: docs/superpowers/specs/2026-12-10-premarket-movers-design.md, docs/superpowers/specs/2026-12-11-movers-5min-news-design.md
@@ -13,7 +13,11 @@ import { shortDay } from './dates'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import type { NowQuote, NowResult } from './spikes-now'
 
-export const SLOTS = ['07:00', '07:30', '08:00', '08:30', '08:35', '08:40', '08:45', '08:50', '08:55', '09:00'] as const
+export const SLOTS = [
+  '07:00', '07:05', '07:10', '07:15', '07:20', '07:25', '07:30', '07:35', '07:40', '07:45', '07:50', '07:55',
+  '08:00', '08:05', '08:10', '08:15', '08:20', '08:25', '08:30', '08:35', '08:40', '08:45', '08:50', '08:55',
+  '09:00',
+] as const
 export type MoverSlot = (typeof SLOTS)[number]
 export type MoverStatus = 'open' | 'settled' | 'void' | 'no_price'
 
@@ -99,7 +103,7 @@ export interface MoversData {
 export const HEAD_LABEL = 'Under $20 · up 10% or more before the open'
 export const TITLE = 'Pre-market movers'
 export const PAGE_LINE =
-  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed at 7:00, 7:30, 8:00 and 8:30, then every five minutes to 9:00 AM New York time. Rule matches, not picks; nothing is ordered."
+  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed every five minutes from 7:00 to 9:00 AM New York time. Rule matches, not picks; nothing is ordered."
 export const EMPTY_LINE = 'The first list comes at 7:00 AM New York time on the next trading day.'
 export const NOT_SET_UP_LINE = 'The lists are not set up yet.'
 export const NONE_LISTED_LINE = 'No stock matched on this list.'
@@ -113,7 +117,7 @@ export const THIN_BELOW = 250_000
 export const EARLIER = 6
 
 export const NOTES = [
-  "Listed: US stocks that closed between US$0.20 and US$20 the session before and now trade 10% or more above that close, with a trade in at least 5 of the last 6 five-minute bars and 2 of the last 3 traded bars 10% or more above it. Each list keeps the 30 biggest moves. Lists are built at 7:00, 7:30, 8:00 and 8:30, then every five minutes to 9:00 AM New York time, and arrive a few minutes later; a list not built before the next list's time is never built afterwards.",
+  "Listed: US stocks that closed between US$0.20 and US$20 the session before and now trade 10% or more above that close, with a trade in at least 5 of the last 6 five-minute bars and 2 of the last 3 traded bars 10% or more above it. Each list keeps the 30 biggest moves. Lists are built every five minutes from 7:00 to 9:00 AM New York time, and arrive a few minutes later; a list not built before the next list's time is never built afterwards.",
   "The price is Yahoo's last trade in a finished five-minute bar when the list was built. Yahoo can be a little late.",
   'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
@@ -124,12 +128,16 @@ export const NOTES = [
 
 const slotIndex = (slot: string): number => SLOTS.indexOf(slot as MoverSlot)
 
-/** The five-minute lists began on this day (owner 2026-12-11); the mornings before it had the five half-hour lists. */
+/** The five-minute lists from 8:35 began on this day (owner 2026-12-11); the mornings before it had the five half-hour lists. */
 export const FIVE_MINUTE_FROM = '2026-12-14'
+/** The five-minute lists from 7:00 began on this day (owner 2026-12-18); before it, 7:00, 7:30, 8:00 and 8:30 came first. */
+export const EVERY_FIVE_FROM = '2026-12-21'
 const HALF_HOURS: readonly MoverSlot[] = ['07:00', '07:30', '08:00', '08:30', '09:00']
+const FIVES_FROM_835: readonly MoverSlot[] = ['07:00', '07:30', '08:00', '08:30', '08:35', '08:40', '08:45', '08:50', '08:55', '09:00']
 
 /** The lists a morning was meant to have. */
-export const slotsOf = (day: string): readonly MoverSlot[] => (day < FIVE_MINUTE_FROM ? HALF_HOURS : SLOTS)
+export const slotsOf = (day: string): readonly MoverSlot[] =>
+  day < FIVE_MINUTE_FROM ? HALF_HOURS : day < EVERY_FIVE_FROM ? FIVES_FROM_835 : SLOTS
 
 /** Minutes after midnight in New York: "07:30" is 450. */
 const slotMinutes = (slot: MoverSlot): number => Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3))

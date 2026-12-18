@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from advisor.movers.job import due_build
+from advisor.movers.job import SLOTS, due_build
 from advisor.spikes.evening import evening_j
 
 ROOT = Path(__file__).parents[3]
@@ -14,9 +14,9 @@ SQL = (ROOT / "supabase" / "manual" / "movers_dispatch_cron.sql").read_text(enco
 EXTENDED = (ROOT / ".github" / "workflows" / "extended.yml").read_text(encoding="utf-8")
 
 CALL = "'select public.dispatch_movers_workflow()'"
+FIVES = (6, 11, 16, 21, 26, 36, 41, 46, 51, 56)
 STARTS = sorted([(h, m) for h in (11, 12, 13) for m in (1, 31)] + [(14, 1)]
-                + [(h, m) for h in (12, 13) for m in (36, 41, 46, 51, 56)])  # the three build lines, in UTC
-SLOTS = ["07:00", "07:30", "08:00", "08:30", "08:35", "08:40", "08:45", "08:50", "08:55", "09:00"]
+                + [(h, m) for h in (11, 12, 13) for m in FIVES])  # the three build lines, in UTC
 
 
 def test_it_starts_only_by_dispatch():
@@ -50,19 +50,20 @@ def test_the_sql_dispatches_movers_yml_on_main_and_is_locked_down():
 
 def test_the_sql_schedules_the_builds_and_the_settle_in_both_offsets():
     assert f"cron.schedule('movers-dispatch-build', '1,31 11-13 * * 1-5', {CALL})" in SQL
-    assert f"cron.schedule('movers-dispatch-build-5min', '36,41,46,51,56 12,13 * * 1-5', {CALL})" in SQL
+    assert f"cron.schedule('movers-dispatch-build-5min', '6,11,16,21,26,36,41,46,51,56 11-13 * * 1-5', {CALL})" in SQL
     assert f"cron.schedule('movers-dispatch-build-last', '1 14 * * 1-5', {CALL})" in SQL
     assert f"cron.schedule('movers-dispatch-settle', '35 20,21,22 * * 1-5', {CALL})" in SQL
     assert SQL.count("cron.schedule(") == 4
 
 
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # EST, EDT
-def test_the_scheduled_starts_build_the_ten_lists_and_nothing_else(day):
+def test_the_scheduled_starts_build_the_twenty_five_lists_and_nothing_else(day):
     due = [due_build(datetime(day.year, day.month, day.day, h, m, tzinfo=UTC)) for h, m in STARTS]
     slots = [d.slot for d in due if d]
-    # in winter the five-minute line's hour-off starts land at 7:36 to 7:56 AM: the 7:30 slot, stored by then
-    assert sorted(set(slots)) == SLOTS
-    assert [s for s in slots if s != "07:30"] == [s for s in SLOTS if s != "07:30"]
+    assert sorted(set(slots)) == list(SLOTS)
+    # in summer the five-minute line's 9:06 and 9:11 AM starts land in the 9:00 slot: stored by then, or a retry
+    assert [s for s in slots if s != "09:00"] == [s for s in SLOTS if s != "09:00"]
+    assert slots.count("09:00") == (1 if day.month == 12 else 3)
 
 
 @pytest.mark.parametrize(("day", "hours"), [(date(2026, 12, 8), [21, 22]), (date(2026, 7, 7), [20, 21, 22])])

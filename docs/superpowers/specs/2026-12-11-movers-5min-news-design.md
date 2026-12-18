@@ -53,3 +53,22 @@ saying what news there is. Owner's word: "Both", then "Yes" to building them on 
 
 If the first five-minute morning is later than Mon 2026-12-14, the mornings in between show the five-minute lists as
 "not built", which is true: nothing built them.
+
+## Every five minutes from 7:00 (added 2026-12-18, owner: "yes do it and push")
+
+Why: OMSW on Fri 2026-12-18 sat near +6% until 7:10 AM, started moving at 7:15 and met the rule at the 7:35 build's
+bars, but the next list was 8:00 (US$0.81 against about US$0.61 at 7:35). The lists now run every five minutes from
+7:00 to 9:00 AM New York time: 25 a morning. Same rule, same top 30; only the build times change, so a stock can only
+be listed earlier, never later.
+
+A replay on a year of mornings (2025-12-11 to 2026-12-09, Alpaca SIP five-minute bars, the movers rule without the
+top-30 cap; descriptive, past mornings, not a forecast): of the 2,275 stocks that ran +50% or more from the close to
+the pre-market high, the five-minute builds list 444 earlier (1.8 a morning, a median 10 minutes earlier), 33 of them
+never on the old lists by 9:00. For the 411 on both, a median 40% of the move was still ahead at the new listing
+against 30% at the old one, and the high after it was a median +23% from the list price against +17%. A stock first
+listed after 7:00 still had a median 36% of its move ahead: the list shows moves already happening.
+
+- `advisor.movers.job.SLOTS`: 07:00 to 09:00 every five minutes. Migration 0036 widens the slot check to match.
+- `movers-dispatch-build-5min` becomes `6,11,16,21,26,36,41,46,51,56 11-13 * * 1-5` (the minutes between the half
+  hours, both DST offsets); the half-hour line and the 9:01 line stay.
+- Web: `slotsOf(day)` gives the ten lists from `FIVE_MINUTE_FROM` and all 25 from `EVERY_FIVE_FROM` (Mon 2026-12-21).

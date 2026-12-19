@@ -1,10 +1,13 @@
+import threading
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import lightgbm as lgb
 import numpy as np
 import pytest
 
 from advisor.models import ET, DailyBar
+from advisor.plus5 import live, short
 from advisor.plus5.features import FEATURES, features
 from advisor.plus5.live import plus5_stage
 from advisor.premarket import Quote
@@ -17,6 +20,20 @@ D = date(2026, 11, 30)
 TODAY = date(2026, 12, 1)
 # The biggest one-day gain ranks first; a fall scores 0, since a stored chance is between 0 and 1.
 BY_RET_1 = lambda x: np.clip(x[:, FEATURES.index("ret_1")], 0, 1)  # noqa: E731
+
+
+def client_of(handler) -> httpx.Client:
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+@pytest.fixture(autouse=True)
+def finra_offline(monkeypatch):
+    """No stage test reaches FINRA or waits between its retries: a run without a short client finds no file."""
+    real = live.readings
+    no_files = client_of(lambda request: httpx.Response(404))
+    monkeypatch.setattr(live, "readings",
+                        lambda t, symbols, client=None: real(t, symbols, no_files if client is None else client))
+    monkeypatch.setattr(short, "_sleep", lambda seconds: None)
 
 
 def cheap_bars(symbol: str = "X", last_day: date = D, n: int = 60, price: float = 2.0,
@@ -487,3 +504,94 @@ def test_old_lists_are_pruned(db):
     db.execute("update plus5_picks set status = 'hit' where day = %s", (old,))
     plus5_stage(db, {}, [], NOW, scorer=BY_RET_1)
     assert not repo.plus5_listed(db, old)
+
+
+SHORT_HEADER = "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market"
+
+
+def z_bars() -> dict[str, list[DailyBar]]:
+    """ZAAA, ZBBB, ZCCC, in that order by chance (ZAAA has the biggest gain on D)."""
+    return {s: cheap_bars(s, last_change=k / 100) for k, s in enumerate(("ZCCC", "ZBBB", "ZAAA"))}
+
+
+def finra(asked: list | None = None, down: date | None = None) -> httpx.Client:
+    """FINRA's daily files: on D ZAAA is 50% short and ZBBB 40% (each of 100,000 shares); on every other day ZAAA
+    is 30% short and ZBBB is missing; ZCCC is in no file. The day `down` answers HTTP 500."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if asked is not None:
+            asked.append(url)
+        if down is not None and url == short.URL.format(down):
+            return httpx.Response(500, text="busy")
+        if url == short.URL.format(D):
+            return httpx.Response(200, text=f"{SHORT_HEADER}\n20261130|ZAAA|50000|0|100000|B,Q,N\n"
+                                            "20261130|ZBBB|40000|0|100000|B,Q,N\n")
+        return httpx.Response(200, text=f"{SHORT_HEADER}\n20261102|ZAAA|30000|0|100000|B,Q,N\n")
+
+    return client_of(handler)
+
+
+def test_stage_stores_short_readings(db):
+    asked = []
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=finra(asked))
+    assert got["listed"] == 3 and "short_error" not in got
+    assert len(asked) == 21  # D and the 20 sessions before it
+    assert short.URL.format(D) in asked and short.URL.format(TODAY) not in asked  # T is D, not the list day
+    by = {r["symbol"]: r for r in picks(db)}
+    assert float(by["ZAAA"]["short_ratio"]) == pytest.approx(0.5)
+    assert float(by["ZAAA"]["short_dev"]) == pytest.approx(0.2)
+    assert float(by["ZBBB"]["short_ratio"]) == pytest.approx(0.4)
+    assert by["ZBBB"]["short_dev"] is None  # no look-back values
+    assert (by["ZCCC"]["short_ratio"], by["ZCCC"]["short_dev"]) == (None, None)
+
+
+def test_stage_lists_when_finra_fails(db):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=client_of(handler))
+    assert got["listed"] == 3
+    assert f"{D.isoformat()}: ConnectError" in got["short_error"]
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == ["ZAAA", "ZBBB", "ZCCC"]
+    assert {(r["short_ratio"], r["short_dev"]) for r in rows} == {(None, None)}
+
+
+def test_a_failed_finra_day_is_named_and_the_rows_keep_what_came_back(db):
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=finra(down=date(2026, 11, 25)))
+    assert got["short_error"] == "2026-11-25: HTTP 500"
+    by = {r["symbol"]: r for r in picks(db)}
+    assert float(by["ZAAA"]["short_ratio"]) == pytest.approx(0.5)
+    assert float(by["ZAAA"]["short_dev"]) == pytest.approx(0.2)  # 19 look-back values are enough
+
+
+def test_a_slow_finra_is_given_up_on_and_the_stage_still_lists(db, monkeypatch):
+    monkeypatch.setattr(live, "SHORT_BUDGET_S", 0.2)
+    release = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        release.wait(10)  # held until the stage has given up
+        return httpx.Response(404)
+
+    bars = z_bars()
+    try:
+        got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=client_of(handler))
+    finally:
+        release.set()  # the abandoned fetch then finishes at once
+    assert got["short_error"] == "short volume timed out after 0.2s"
+    assert got["listed"] == 3
+    assert {(r["short_ratio"], r["short_dev"]) for r in picks(db)} == {(None, None)}
+
+
+def test_no_short_volume_is_fetched_when_nothing_is_listed(db):
+    asked = []
+    bars = z_bars()
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1,
+                      short_client=finra(asked))
+    assert got["listed"] == 0 and "short_error" not in got  # already listed this morning
+    assert asked == []

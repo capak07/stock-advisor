@@ -7,8 +7,10 @@ Display only: nothing here places an order or feeds the model, Picks, Invest or 
 import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
+import httpx
 import lightgbm as lgb
 import numpy as np
 import psycopg
@@ -16,6 +18,7 @@ import psycopg
 from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
+from advisor.plus5.short import readings
 from advisor.premarket import Premarket, quotes_for
 from advisor.runners.live import Splits
 from advisor.runners.rule import Series, series_of
@@ -28,6 +31,7 @@ MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothi
 MIN_ANSWERED = 0.80  # the share of the pool `priced` or `no_trades` below which the model's order is kept
 KEPT = timedelta(days=730)
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
+SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short-volume reading before listing without it
 
 Scorer = Callable[[np.ndarray], np.ndarray]
 
@@ -149,6 +153,30 @@ def _move(move: float | None) -> float:
     return move if move is not None and math.isfinite(move) else 0.0
 
 
+def _with_short(rows: list[dict], d: date, client: httpx.Client | None) -> tuple[list[dict], str | None]:
+    """The rows with each stock's FINRA `short_ratio` and `short_dev` for D, and the reading's error.
+
+    One `readings` call, waited on for at most SHORT_BUDGET_S; past that every row gets none for both and the
+    fetch is left to finish on its own. A stock the reading did not return gets none for both. The error is
+    `readings`' own whenever it gave one, even when some rows still got values. No rows: nothing is fetched.
+    """
+    if not rows:
+        return rows, None
+    symbols = {row["symbol"] for row in rows}
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        fields, error = pool.submit(readings, d, symbols, client).result(timeout=SHORT_BUDGET_S)
+    except TimeoutError:
+        fields, error = {}, f"short volume timed out after {SHORT_BUDGET_S}s"
+    finally:
+        pool.shutdown(wait=False)
+    out = []
+    for row in rows:
+        ratio, dev = fields.get(row["symbol"], (None, None))
+        out.append({**row, "short_ratio": ratio, "short_dev": dev})
+    return out, error
+
+
 def plus5_stage(
     conn: psycopg.Connection,
     bars: Mapping[str, Sequence[DailyBar]],
@@ -159,6 +187,7 @@ def plus5_stage(
     high_scorer: Scorer | None = None,
     splits: Splits | None = None,
     premarket: Premarket | None = None,
+    short_client: httpx.Client | None = None,
 ) -> dict[str, int | str | dict[str, int]]:
     """Settle every earlier list from its day's bar, then store today's pool of POOL by the newest model,
     ranked by the pre-market move.
@@ -169,9 +198,11 @@ def plus5_stage(
     throttled fetch) nothing is listed and the summary says so under `skipped`, so a later run that morning
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
     write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left,
-    ranked by `_ordered` from one `premarket` fetch, also before any write. A pool row the store turned away
-    (its day and symbol, rank or model rank taken) is named under `store_error`. Every write happens in one
-    transaction.
+    ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
+    short-volume reading for D (`_with_short`, through `short_client` or a client of its own, also before any
+    write); a failed or timed-out reading lists as is and is named under `short_error`. A pool row the store
+    turned away (its day and symbol, rank or model rank taken) is named under `store_error`. Every write
+    happens in one transaction.
     """
     today = now_utc.astimezone(ET).date()
     d = previous_sessions(today - timedelta(days=1), 1)[0]
@@ -196,7 +227,9 @@ def plus5_stage(
                 counts["splits_error"] = error
             ordered, summary = _ordered(kept[:POOL], premarket)
             counts.update(summary)
-            listing = [{"day": today, **row} for row in ordered]
+            listing, short_error = _with_short([{"day": today, **row} for row in ordered], d, short_client)
+            if short_error is not None:
+                counts["short_error"] = short_error
     with conn.transaction():
         due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet
         sessions = sessions_between(min(row["day"] for row in due), d) if due else []

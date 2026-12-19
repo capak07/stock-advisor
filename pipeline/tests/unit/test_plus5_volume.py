@@ -48,10 +48,14 @@ def test_pm_counts_only_bars_ending_by_the_end():
     assert pm == pytest.approx(200.0)
     assert rng == pytest.approx(0.2)
 
-    late = [five(8, 15), five(8, 20, v=1000.0)]  # by 9:30 the end is 8:20: 8:15 ends there, 8:20 does not
+    late = [five(7, 55), five(8, 0, v=1000.0)]  # by 9:30 the end is 8:00: 7:55 ends there, 8:00 does not
     pm, _, rng = fields(late, [], now=AT_930)
     assert pm == pytest.approx(100.0)
     assert rng is None
+
+    at_820 = datetime.combine(LIST_DAY, time(8, 20), tzinfo=ET)  # 8:20 - 16 min = 8:04, after the 8:00 end
+    pm, _, _ = fields(late, [], now=at_820)
+    assert pm == pytest.approx(100.0)  # 7:55 counts, 8:00 does not
 
 
 def test_ratio_is_pm_over_median_of_20():
@@ -59,6 +63,14 @@ def test_ratio_is_pm_over_median_of_20():
     pm, ratio, _ = fields([five(7, 0, v=4000.0)], days)
     assert pm == pytest.approx(4000.0)
     assert ratio == pytest.approx(4.0)
+
+
+def test_ratio_reads_no_daily_bar_after_t():
+    # 9 bars dated <= T and one on the list day: with that bar 10 would count and the ratio would be 4.0
+    assert fields([five(7, 0, v=4000.0)], [*dailies(9), daily(LIST_DAY, 1000.0)])[1] is None
+    # 20 bars dated <= T at $1,000 and 15 later at $1: counted, the later ones would move the median to $1
+    later = [daily(LIST_DAY + timedelta(days=i), 1.0) for i in range(15)]
+    assert fields([five(7, 0, v=4000.0)], [*dailies(20), *later])[1] == pytest.approx(4.0)
 
 
 def test_ratio_uses_the_last_20():

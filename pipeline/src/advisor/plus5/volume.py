@@ -1,8 +1,9 @@
 """Alpaca pre-market volume and range for the +5% Chance list's Heavy volume and Wide range pills (design 2026-12-19).
 
 Pre-market bars: Alpaca's consolidated (SIP) five-minute bars of the list day, raw prices, starting at or after 4:00 AM
-New York and ending by min(8:20 AM New York, now - LAG), with volume over 0; a bar's price is its vw, or its close
-when vw is 0. From them:
+New York and ending by min(8:00 AM New York, now - LAG), with volume over 0, where now is the moment of reading; a
+bar's price is its vw, or its close when vw is 0. 8:00, not the list's 8:20: the bars the later-mornings check and the
+pills' copy use. From them:
 - pm_dollars = the sum of volume x price (0 without a bar);
 - vol_ratio = pm_dollars / the median of volume x price over the last 20 SIP daily bars dated on or before T (the last
   US session before the list day); None with fewer than 10 such bars or a median of 0;
@@ -39,7 +40,7 @@ from advisor.flags.alpaca import LAG, _utc, error_line
 from advisor.models import ET
 
 PM_START = time(4, 0)  # the pre-market's start, New York
-LIST_END = time(8, 20)  # the list's time, New York: no bar ending later counts
+LIST_END = time(8, 0)  # New York: no bar ending later counts ("by 8:00" in the copy)
 LOOKBACK = 20  # daily bars in the median
 MIN_LOOKBACK = 10
 DAILY_SPAN = timedelta(days=45)  # calendar days of daily bars asked, enough for 20 sessions
@@ -73,7 +74,7 @@ def _guarded_high(b: Bar) -> float:
 
 
 def _end(list_day: date, now: datetime) -> datetime:
-    """The latest a counted bar may end: the list's time, or what Alpaca serves by now if that is earlier."""
+    """The latest a counted bar may end: LIST_END on the list day, or what Alpaca serves by now if that is earlier."""
     return min(datetime.combine(list_day, LIST_END, tzinfo=ET), now - LAG)
 
 

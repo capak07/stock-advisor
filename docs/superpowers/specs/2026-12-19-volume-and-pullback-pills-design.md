@@ -42,7 +42,8 @@ measures failed their later-day checks on the Model top 10, so nothing changes t
 
 ## The rules (exact values)
 - Pre-market bars (+5% list): Alpaca SIP five-minute bars (raw) of the list day, start >= 4:00 AM ET and end <=
-  min(8:20 AM ET, now - 16 minutes), with volume > 0. Price of a bar = vw if vw > 0 else close.
+  min(8:00 AM ET, now - 16 minutes) (8:00, not 8:20: changed at the final review so live code reads exactly the bars
+  the later-mornings check and the copy use), with volume > 0. Price of a bar = vw if vw > 0 else close.
   - `pm_dollars` = sum of volume x price; 0 when there are none.
   - `vol_ratio` = pm_dollars / the median of volume x price over the last 20 Alpaca SIP daily bars (raw) dated on or
     before T (T = `d` in `plus5_stage`); null with fewer than 10 such bars or a median of 0.

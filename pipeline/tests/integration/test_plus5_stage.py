@@ -679,19 +679,48 @@ def volume_of(row: dict) -> tuple:
 def test_stage_stores_volume_readings(db, alpaca_keys):
     asked = []
     bars = z_bars()
-    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=alpaca(asked))
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=alpaca(asked), clock=lambda: NOW)
     assert got["listed"] == 3
     assert "volume_error" not in got and "volume_skipped" not in got and "short_error" not in got
     by = {r["symbol"]: r for r in picks(db)}
-    # ZAAA: $2,000 + $2,200 by 8:04; median $1,000; range (2.4 - 1.9) / VWAP 2.1
+    # ZAAA: $2,000 + $2,200 by 8:00; median $1,000; range (2.4 - 1.9) / VWAP 2.1
     assert volume_of(by["ZAAA"]) == (pytest.approx(4200.0), pytest.approx(4.2), pytest.approx(0.5 / 2.1))
     assert volume_of(by["ZBBB"]) == (pytest.approx(1000.0), None, None)  # 9 daily bars, one five-minute bar
     assert volume_of(by["ZCCC"]) == (0.0, None, None)  # Alpaca knows no bar of it
     five, daily = asked
     assert five.url.params["symbols"] == daily.url.params["symbols"] == "ZAAA,ZBBB,ZCCC"
     assert five.url.params["start"] == "2026-12-01T09:00:00Z"  # the list day's 4:00 AM New York
-    assert five.url.params["end"] == "2026-12-01T13:04:00Z"  # the stage's clock: 8:20 - 16 min
+    assert five.url.params["end"] == "2026-12-01T13:00:00Z"  # 8:00 AM New York (the clock's 8:20 - 16 min is later)
     assert daily.url.params["end"] == "2026-12-01T04:59:00Z"  # T is D (Mon 11-30), 11:59 PM New York
+
+
+def test_stage_reads_volume_at_the_clock_when_read_not_at_the_runs_start(db, alpaca_keys):
+    asked, events = [], []
+    started = datetime(2026, 12, 1, 8, 15, tzinfo=ET)  # the run's start: 8:15 - 16 min = 7:59 would drop 7:55
+
+    def clock() -> datetime:
+        events.append("clock")
+        return datetime(2026, 12, 1, 8, 20, tzinfo=ET)  # the moment the reading is taken
+
+    def premarket(symbols):
+        events.append("premarket")
+        return {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        if request.url.params["timeframe"] == "5Min":
+            bars = {"ZAAA": [alpaca_bar(datetime(2026, 12, 1, 7, 55, tzinfo=ET), 2.0, 2.0, 2.0, 2.0, 1000.0, 2.0)]}
+        else:
+            bars = {"ZAAA": alpaca_daily(20)}
+        return httpx.Response(200, json={"bars": bars, "next_page_token": None})
+
+    bars = z_bars()
+    plus5_stage(db, bars, infos(bars), started.astimezone(UTC), scorer=BY_RET_1, premarket=premarket,
+                volume_client=client_of(handler), clock=clock)
+    assert events == ["premarket", "clock"]  # the clock is read at the reading, after the earlier fetches
+    assert asked[0].url.params["end"] == "2026-12-01T13:00:00Z"  # 8:00 AM New York, not 7:59
+    by = {r["symbol"]: r for r in picks(db)}
+    assert float(by["ZAAA"]["pm_dollars"]) == pytest.approx(2000.0)  # the 7:55 bar counts
 
 
 def test_stage_lists_when_alpaca_fails(db, alpaca_keys):
@@ -730,7 +759,7 @@ def test_stage_without_alpaca_keys(db):
 
 
 def test_stage_volume_timeout(db, monkeypatch, alpaca_keys):
-    monkeypatch.setattr(live, "SHORT_BUDGET_S", 0.2)
+    monkeypatch.setattr(live, "SHORT_BUDGET_S", 0.5)
     release = threading.Event()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -742,7 +771,7 @@ def test_stage_volume_timeout(db, monkeypatch, alpaca_keys):
         got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=client_of(handler))
     finally:
         release.set()  # the abandoned fetch then finishes at once
-    assert got["volume_error"] == "pre-market volume timed out after 0.2s"
+    assert got["volume_error"] == "pre-market volume timed out after 0.5s"
     assert "short_error" not in got  # FINRA answered in time
     assert got["listed"] == 3
     assert {volume_of(r) for r in picks(db)} == {(None, None, None)}
@@ -751,23 +780,53 @@ def test_stage_volume_timeout(db, monkeypatch, alpaca_keys):
 def test_slow_finra_and_slow_alpaca_share_one_budget(db, monkeypatch, alpaca_keys):
     monkeypatch.setattr(live, "SHORT_BUDGET_S", 1.0)
     release = threading.Event()
+    began: dict[str, float] = {}
+    deadlines: list[float] = []
+    waited = live._waited
 
-    def held(request: httpx.Request) -> httpx.Response:
-        release.wait(10)
-        return httpx.Response(404)
+    def held(name: str):
+        def handler(request: httpx.Request) -> httpx.Response:
+            began.setdefault(name, time.monotonic())
+            release.wait(10)
+            return httpx.Response(404)
 
+        return client_of(handler)
+
+    def spy(future, deadline, late):
+        deadlines.append(deadline)
+        return waited(future, deadline, late)
+
+    monkeypatch.setattr(live, "_waited", spy)
     bars = z_bars()
-    started = time.monotonic()
     try:
-        got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=client_of(held),
-                          volume_client=client_of(held))
+        got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=held("finra"),
+                          volume_client=held("alpaca"), clock=lambda: NOW)
     finally:
         release.set()
-    waited = time.monotonic() - started
     assert got["short_error"] == "short volume timed out after 1.0s"
     assert got["volume_error"] == "pre-market volume timed out after 1.0s"
     assert got["listed"] == 3
-    assert waited < 1.9  # one budget for both, not one each
+    assert set(began) == {"finra", "alpaca"}
+    assert abs(began["finra"] - began["alpaca"]) < 0.5  # the two readings started together, side by side
+    assert len(deadlines) == 2 and deadlines[0] == deadlines[1]  # one deadline for both, not one each
+
+
+def test_a_reading_that_raises_is_named_and_the_stage_still_lists(db, monkeypatch):
+    def short_boom(*args, **kwargs):
+        raise ValueError("FINRA parse broke " + "x" * 300)
+
+    def volume_boom(*args, **kwargs):
+        raise RuntimeError("Alpaca parse broke")
+
+    monkeypatch.setattr(live, "readings", short_boom)
+    monkeypatch.setattr(live, "volume_readings", volume_boom)
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert got["short_error"] == f"ValueError: FINRA parse broke {'x' * 300}"[:200]
+    assert got["volume_error"] == "RuntimeError: Alpaca parse broke"
+    assert got["listed"] == 3
+    assert {(r["short_ratio"], r["short_dev"]) for r in picks(db)} == {(None, None)}
+    assert {volume_of(r) for r in picks(db)} == {(None, None, None)}
 
 
 def test_no_volume_is_fetched_when_nothing_is_listed(db, alpaca_keys):

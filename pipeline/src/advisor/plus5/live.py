@@ -9,7 +9,7 @@ import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import lightgbm as lgb
@@ -37,6 +37,11 @@ GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it 
 SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short volume and Alpaca's pre-market volume (together)
 
 Scorer = Callable[[np.ndarray], np.ndarray]
+Clock = Callable[[], datetime]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _upto(bars: Mapping[str, Sequence[DailyBar]], day: date) -> dict[str, Series]:
@@ -157,25 +162,30 @@ def _move(move: float | None) -> float:
 
 
 def _waited(future: Future, deadline: float, late: str) -> tuple[dict, str | None]:
-    """The reading's (fields, error) if it answers by `deadline` (time.monotonic()), else ({}, `late`)."""
+    """The reading's (fields, error) if it answers by `deadline` (time.monotonic()), else ({}, `late`); a reading
+    that raised gives ({}, the exception named, cut to 200 characters)."""
     try:
         return future.result(timeout=max(0.0, deadline - time.monotonic()))
     except TimeoutError:
         return {}, late
+    except Exception as exc:  # noqa: BLE001 - neither reading may fail the stage
+        return {}, f"{type(exc).__name__}: {exc}"[:200]
 
 
 def _with_readings(
-    rows: list[dict], d: date, today: date, now_utc: datetime, short_client: httpx.Client | None,
+    rows: list[dict], d: date, today: date, clock: Clock, short_client: httpx.Client | None,
     volume_client: httpx.Client | None,
 ) -> tuple[list[dict], dict[str, str]]:
     """The rows with each stock's FINRA `short_ratio` and `short_dev` for D and its Alpaca `pm_dollars`, `vol_ratio`
     and `pm_range` for the list day, and the summary's keys for them.
 
     The two readings (one `readings` call each) start together and share one deadline, SHORT_BUDGET_S after the
-    start; a reading not back by then gives every row none for its fields and is left to finish on its own. A
-    stock a reading did not return gets none for its fields. FINRA's error is `short_error`, its own whenever it
-    gave one, even when some rows still got values; Alpaca's is `volume_error`, or `volume_skipped` for the
-    no-keys answer; each cut to 200 characters. No rows: nothing is fetched.
+    start; a reading not back by then gives every row none for its fields and is left to finish on its own. The
+    Alpaca reading takes its time from `clock` as it starts, not the run's start, so a run begun at 8:15 still
+    counts the bars Alpaca serves by then. A stock a reading did not return gets none for its fields. FINRA's
+    error is `short_error`, its own whenever it gave one, even when some rows still got values; Alpaca's is
+    `volume_error`, or `volume_skipped` for the no-keys answer; each cut to 200 characters. A reading that raised
+    is named the same way. No rows: nothing is fetched.
     """
     if not rows:
         return rows, {}
@@ -184,7 +194,7 @@ def _with_readings(
     try:
         deadline = time.monotonic() + SHORT_BUDGET_S
         short_future = pool.submit(readings, d, set(symbols), short_client)
-        volume_future = pool.submit(volume_readings, d, today, symbols, now_utc, volume_client)
+        volume_future = pool.submit(volume_readings, d, today, symbols, clock(), volume_client)
         short_fields, short_error = _waited(short_future, deadline, f"short volume timed out after {SHORT_BUDGET_S}s")
         volume_fields, volume_error = _waited(
             volume_future, deadline, f"pre-market volume timed out after {SHORT_BUDGET_S}s")
@@ -218,6 +228,7 @@ def plus5_stage(
     premarket: Premarket | None = None,
     short_client: httpx.Client | None = None,
     volume_client: httpx.Client | None = None,
+    clock: Clock | None = None,
 ) -> dict[str, int | str | dict[str, int]]:
     """Settle every earlier list from its day's bar, then store today's pool of POOL by the newest model,
     ranked by the pre-market move.
@@ -229,9 +240,10 @@ def plus5_stage(
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
     write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left,
     ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
-    short-volume reading for D and its Alpaca pre-market volume and range for today, read at `now_utc`
-    (`_with_readings`, through `short_client` and `volume_client` or clients of their own, side by side within one
-    SHORT_BUDGET_S, also before any write); a failed or timed-out reading lists as is and is named under
+    short-volume reading for D and its Alpaca pre-market volume and range for today, read at `clock()` (the real UTC
+    time by default) when the reading starts, not at `now_utc`, which sets only today and D (`_with_readings`,
+    through `short_client` and `volume_client` or clients of their own, side by side within one SHORT_BUDGET_S,
+    also before any write); a failed, raising or timed-out reading lists as is and is named under
     `short_error` or `volume_error`, and a run without the Alpaca keys under `volume_skipped`. A pool row the store
     turned away (its day and symbol, rank or model rank taken) is named under `store_error`. Every write
     happens in one transaction.
@@ -260,7 +272,7 @@ def plus5_stage(
             ordered, summary = _ordered(kept[:POOL], premarket)
             counts.update(summary)
             listing, read = _with_readings(
-                [{"day": today, **row} for row in ordered], d, today, now_utc, short_client, volume_client)
+                [{"day": today, **row} for row in ordered], d, today, clock or _utc_now, short_client, volume_client)
             counts.update(read)
     with conn.transaction():
         due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet

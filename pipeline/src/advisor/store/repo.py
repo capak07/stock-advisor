@@ -1487,7 +1487,7 @@ def record_email_alerts(conn: psycopg.Connection, day: date, kind: str, keys: Se
 # Every column the pipeline may set when it stores a pick; the SQL names come only from here.
 _PLUS5_PICK_COLUMNS = (
     "day", "rank", "symbol", "name", "chance", "high_mid_pct", "prev_close", "prev_change", "spread_pct",
-    "model_rank", "premarket_status", "premarket_price", "premarket_move", "premarket_at",
+    "model_rank", "premarket_status", "premarket_price", "premarket_move", "premarket_at", "short_ratio", "short_dev",
 )
 # The columns update_plus5_pick may change; its SQL names come only from here.
 PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")

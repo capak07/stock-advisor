@@ -1286,6 +1286,14 @@ def test_insert_plus5_picks_stores_the_model_rank_and_premarket_columns(db):
             second["premarket_move"], second["premarket_at"]) == (None, "no_trades", None, None, None)
 
 
+def test_insert_plus5_picks_stores_the_short_columns(db):
+    surged = plus5_pick(short_ratio=0.512345, short_dev=0.1875)
+    assert repo.insert_plus5_picks(db, [surged, plus5_pick(rank=2, symbol="BBB")]) == 2
+    first, second = db.execute("select short_ratio, short_dev from plus5_picks order by rank").fetchall()
+    assert (float(first["short_ratio"]), float(first["short_dev"])) == (0.512345, 0.1875)
+    assert (second["short_ratio"], second["short_dev"]) == (None, None)
+
+
 def test_unsettled_plus5_picks_are_the_open_ones_in_day_and_rank_order(db):
     repo.insert_plus5_picks(db, [
         plus5_pick(day=date(2026, 12, 2), rank=1, symbol="CCC"),

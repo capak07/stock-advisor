@@ -20,6 +20,7 @@ D = date(2026, 11, 30)
 TODAY = date(2026, 12, 1)
 # The biggest one-day gain ranks first; a fall scores 0, since a stored chance is between 0 and 1.
 BY_RET_1 = lambda x: np.clip(x[:, FEATURES.index("ret_1")], 0, 1)  # noqa: E731
+SHORT_HEADER = "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market"
 
 
 def client_of(handler) -> httpx.Client:
@@ -28,11 +29,12 @@ def client_of(handler) -> httpx.Client:
 
 @pytest.fixture(autouse=True)
 def finra_offline(monkeypatch):
-    """No stage test reaches FINRA or waits between its retries: a run without a short client finds no file."""
+    """No stage test reaches FINRA or waits between its retries: a run without a short client finds every file
+    empty (the header alone), so no stock has a reading and the summary names no error."""
     real = live.readings
-    no_files = client_of(lambda request: httpx.Response(404))
+    empty_files = client_of(lambda request: httpx.Response(200, text=f"{SHORT_HEADER}\n"))
     monkeypatch.setattr(live, "readings",
-                        lambda t, symbols, client=None: real(t, symbols, no_files if client is None else client))
+                        lambda t, symbols, client=None: real(t, symbols, empty_files if client is None else client))
     monkeypatch.setattr(short, "_sleep", lambda seconds: None)
 
 
@@ -506,9 +508,6 @@ def test_old_lists_are_pruned(db):
     assert not repo.plus5_listed(db, old)
 
 
-SHORT_HEADER = "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market"
-
-
 def z_bars() -> dict[str, list[DailyBar]]:
     """ZAAA, ZBBB, ZCCC, in that order by chance (ZAAA has the biggest gain on D)."""
     return {s: cheap_bars(s, last_change=k / 100) for k, s in enumerate(("ZCCC", "ZBBB", "ZAAA"))}
@@ -567,6 +566,29 @@ def test_a_failed_finra_day_is_named_and_the_rows_keep_what_came_back(db):
     by = {r["symbol"]: r for r in picks(db)}
     assert float(by["ZAAA"]["short_ratio"]) == pytest.approx(0.5)
     assert float(by["ZAAA"]["short_dev"]) == pytest.approx(0.2)  # 19 look-back values are enough
+
+
+def test_a_missing_finra_file_for_d_is_named_and_the_rows_are_stored_null(db):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == short.URL.format(D):  # D's file late, or FINRA blocking the client
+            return httpx.Response(403, text="<Error>AccessDenied</Error>")
+        return httpx.Response(200, text=f"{SHORT_HEADER}\n20261102|ZAAA|30000|0|100000|B,Q,N\n")
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=client_of(handler))
+    assert got["short_error"] == f"{D.isoformat()}: no file"
+    assert got["listed"] == 3
+    assert {(r["short_ratio"], r["short_dev"]) for r in picks(db)} == {(None, None)}
+
+
+def test_a_long_short_error_is_cut_to_200_characters(db):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("FINRA fell over " + "x" * 300)
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=client_of(handler))
+    assert got["short_error"] == f"RuntimeError: FINRA fell over {'x' * 300}"[:200]
+    assert got["listed"] == 3
 
 
 def test_a_slow_finra_is_given_up_on_and_the_stage_still_lists(db, monkeypatch):

@@ -174,6 +174,44 @@ def test_readings_names_failing_days_but_keeps_the_rest():
     assert error is not None and "2026-12-01" in error
 
 
+@pytest.mark.parametrize(("status", "body"), [
+    (403, "<Error>AccessDenied</Error>"),  # FINRA blocks the client, or T's file is late
+    (200, "<html><body>Maintenance</body></html>"),  # a maintenance page in place of the file
+], ids=["403", "html"])
+def test_readings_names_t_when_its_file_is_missing(status, body):
+    t = date(2026, 12, 17)
+    fields, error = short.readings(t, {"ZAAA"}, client_of(lambda request: httpx.Response(status, text=body)))
+    assert error == "2026-12-17: no file"
+    assert fields.get("ZAAA", (None, None)) == (None, None)
+
+
+def test_readings_keeps_missing_look_back_days_silent():  # holidays are routine
+    t = date(2026, 12, 17)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == short.URL.format(t):
+            return httpx.Response(200, text=f"{HEADER}\n20261217|ZAAA|50000|0|100000|B,Q,N\n")
+        return httpx.Response(404, text="not found")
+
+    fields, error = short.readings(t, {"ZAAA"}, client_of(handler))
+    assert error is None
+    ratio, dev = fields["ZAAA"]
+    assert ratio == pytest.approx(0.5) and dev is None
+
+
+def test_readings_names_a_failing_t_once():
+    t = date(2026, 12, 17)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == short.URL.format(t):
+            return httpx.Response(500, text="oops")
+        return httpx.Response(200, text=f"{HEADER}\n20261201|ZAAA|30000|0|100000|B,Q,N\n")
+
+    fields, error = short.readings(t, {"ZAAA"}, client_of(handler))
+    assert error == "2026-12-17: HTTP 500"  # no second note saying T has no file
+    assert fields["ZAAA"] == (None, None)
+
+
 def test_readings_never_raises():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route", request=request)

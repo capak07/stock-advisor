@@ -24,6 +24,7 @@ from advisor.model.short import VOLUME_SESSIONS
 from advisor.models import ET, AssetType, Market
 from advisor.symbols import requested_by_key, symbol_key
 
+# Same file and format as advisor.plus5.short (URL, parse_file); change both together.
 FINRA_SHORT_VOLUME_URL = "https://cdn.finra.org/equity/regsho/daily/CNMSshvol{day:%Y%m%d}.txt"
 PUBLISHED_AFTER = time(18, 30)  # files appear around 17:15 ET; leave a margin
 LOOKBACK_WEEKDAYS = 30  # weekdays searched for FILES published files (holidays have none)

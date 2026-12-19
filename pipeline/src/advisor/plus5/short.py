@@ -6,7 +6,8 @@ mean svr over the 20 US sessions before T, needing at least 10 of them with a va
 (web/lib/chance.ts, SHORT_SURGE_DEV); this module only produces the two numbers.
 
 A missing file (holiday, not out yet: FINRA answers 403 or 404) or a body that is not the pipe format counts as no
-value for that day, not as a failure. `readings` never raises, so FINRA being down never blocks the list.
+value for that day, not as a failure; only T's own file missing is named in the error, since then no stock has a
+value. `readings` never raises, so FINRA being down never blocks the list.
 """
 
 import math
@@ -19,6 +20,8 @@ import httpx
 
 from advisor.schedule import previous_sessions
 
+# Same file and format as advisor.collectors.finra_short_volume (FINRA_SHORT_VOLUME_URL, parse_short_volume);
+# change both together.
 URL = "https://cdn.finra.org/equity/regsho/daily/CNMSshvol{:%Y%m%d}.txt"
 MIN_TOTAL = 10_000
 LOOKBACK = 20
@@ -129,9 +132,13 @@ def short_fields(
     return out
 
 
-def _readings(t: date, symbols: set[str], client: httpx.Client) -> tuple[dict, str | None]:
+def _readings(
+    t: date, symbols: set[str], client: httpx.Client
+) -> tuple[dict[str, tuple[float | None, float | None]], str | None]:
     lookback = [d for d in previous_sessions(t - timedelta(days=1), LOOKBACK) if d < t]
     data, notes = fetch_short_volume([t, *lookback], symbols, client)
+    if t not in data and not any(note.startswith(f"{t.isoformat()}:") for note in notes):
+        notes.insert(0, f"{t.isoformat()}: no file")  # T left out: every row has no value, so say why
     error = "; ".join(notes) if notes else None
     if not data and notes:  # nothing came back: nothing to compute
         return {}, error
@@ -141,8 +148,9 @@ def _readings(t: date, symbols: set[str], client: httpx.Client) -> tuple[dict, s
 def readings(
     t: date, symbols: set[str], client: httpx.Client | None = None
 ) -> tuple[dict[str, tuple[float | None, float | None]], str | None]:
-    """(symbol -> (short_ratio, short_dev), error). The error is None when every day fetched or was deliberately
-    left out, else the joined failure notes. Never raises: any exception gives ({}, its reason)."""
+    """(symbol -> (short_ratio, short_dev), error). The error is None when every day fetched or a look-back day was
+    deliberately left out, else the joined failure notes; T's own file left out is a note too ("<T>: no file").
+    Never raises: any exception gives ({}, its reason)."""
     try:
         if client is not None:
             return _readings(t, symbols, client)

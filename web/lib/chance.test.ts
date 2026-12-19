@@ -601,6 +601,10 @@ describe('shortSurgeRecordOf', () => {
   it('is all zeros with no Short surge stock', () => {
     expect(shortSurgeRecordOf([plain('2026-12-08'), fourth('2026-12-08')])).toEqual({ settled: 0, reached5: 0, reached10: 0 })
   })
+  it('leaves out a settled top-3 pick without a reading (a row from before Short surge)', () => {
+    const old: ChancePick = { ...surge('2026-12-11', 1, 2.24), shortRatio: null, shortDev: null }
+    expect(shortSurgeRecordOf([old, surge('2026-12-11', 2, 2.12)])).toEqual({ settled: 1, reached5: 1, reached10: 0 })
+  })
   it('says what Short surge is and what the check found, as fixed text', () => {
     expect(SHORT_SURGE_LINE).toBe(
       "Short surge: a top-3 stock whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast.",

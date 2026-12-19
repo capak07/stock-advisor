@@ -158,7 +158,8 @@ def _with_short(rows: list[dict], d: date, client: httpx.Client | None) -> tuple
 
     One `readings` call, waited on for at most SHORT_BUDGET_S; past that every row gets none for both and the
     fetch is left to finish on its own. A stock the reading did not return gets none for both. The error is
-    `readings`' own whenever it gave one, even when some rows still got values. No rows: nothing is fetched.
+    `readings`' own whenever it gave one, even when some rows still got values, cut to 200 characters. No rows:
+    nothing is fetched.
     """
     if not rows:
         return rows, None
@@ -174,7 +175,7 @@ def _with_short(rows: list[dict], d: date, client: httpx.Client | None) -> tuple
     for row in rows:
         ratio, dev = fields.get(row["symbol"], (None, None))
         out.append({**row, "short_ratio": ratio, "short_dev": dev})
-    return out, error
+    return out, None if error is None else error[:200]
 
 
 def plus5_stage(

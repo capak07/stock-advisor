@@ -2,9 +2,11 @@ import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   BEST_LINE,
+  HEAVY_VOLUME_LINE,
   SHORT_SURGE_LINE,
   STRONG_LINE,
   STUDY_LINE,
+  WIDE_RANGE_LINE,
   modelLine,
   testLine,
   type BestTally,
@@ -12,6 +14,7 @@ import {
   type ChanceModel,
   type ChanceOrder,
   type ChanceTally,
+  type PillTally,
   type ShortSurgeTally,
   type StrongTally,
 } from '@/lib/chance'
@@ -156,6 +159,8 @@ export function ChanceRecord({
   best,
   strong,
   shortSurge,
+  heavyVolume,
+  wideRange,
 }: {
   records: ChanceTally[]
   comparisons: ChanceComparison[]
@@ -168,6 +173,10 @@ export function ChanceRecord({
   strong?: StrongTally
   /** +5% Chance's Short surge stocks (lib/chance shortSurgeRecordOf); the Model top 10 page passes none. */
   shortSurge?: ShortSurgeTally
+  /** +5% Chance's Heavy volume stocks (lib/chance heavyVolumeRecordOf); the Model top 10 page passes none. */
+  heavyVolume?: PillTally
+  /** +5% Chance's Wide range stocks (lib/chance wideRangeRecordOf); the Model top 10 page passes none. */
+  wideRange?: PillTally
 }) {
   const line = model ? testLine(model) : ''
   return (
@@ -202,6 +211,20 @@ export function ChanceRecord({
             : `Short surge: ${shortSurge.settled} settled · high +5% on ${shortSurge.reached5} · +10% on ${shortSurge.reached10}`}
         </p>
       )}
+      {heavyVolume && (
+        <p className="sub ch-heavy-rec" data-testid="chance-heavy-volume-record">
+          {heavyVolume.settled === 0
+            ? 'Heavy volume: none settled yet'
+            : `Heavy volume: ${heavyVolume.settled} settled · high +5% on ${heavyVolume.reached5} · +10% on ${heavyVolume.reached10}`}
+        </p>
+      )}
+      {wideRange && (
+        <p className="sub ch-wide-rec" data-testid="chance-wide-range-record">
+          {wideRange.settled === 0
+            ? 'Wide range: none settled yet'
+            : `Wide range: ${wideRange.settled} settled · high +5% on ${wideRange.reached5} · +10% on ${wideRange.reached10}`}
+        </p>
+      )}
       <Comparison comparisons={comparisons} order={order} />
       <div className="ch-small">
         {changed && (
@@ -227,6 +250,16 @@ export function ChanceRecord({
         {shortSurge && (
           <p className="sub ch-fine" data-testid="chance-short-surge-line">
             {SHORT_SURGE_LINE}
+          </p>
+        )}
+        {heavyVolume && (
+          <p className="sub ch-fine" data-testid="chance-heavy-volume-line">
+            {HEAVY_VOLUME_LINE}
+          </p>
+        )}
+        {wideRange && (
+          <p className="sub ch-fine" data-testid="chance-wide-range-line">
+            {WIDE_RANGE_LINE}
           </p>
         )}
         <p className="sub ch-fine" data-testid="chance-study-line">

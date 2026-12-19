@@ -6,14 +6,18 @@ import { K, Premarket, PriceNow, dayTitle, toneOf, type NowPrices } from '@/comp
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
   BEST_LINE,
+  HEAVY_VOLUME_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
   SHORT_SURGE_LINE,
   STRONG_LINE,
+  WIDE_RANGE_LINE,
   bestOf,
   dayHighPct,
+  isHeavyVolume,
   isShortSurge,
   isStrong,
+  isWideRange,
   listedRankLine,
   modelOrderOf,
   modelRankLine,
@@ -92,6 +96,20 @@ const ShortSurgePill = () => (
   </span>
 )
 
+/** The Heavy volume pill (2026-12-19, lib/chance isHeavyVolume): after any Short surge pill on the same stock. */
+const HeavyVolumePill = () => (
+  <span className="chip ch-heavy" title={HEAVY_VOLUME_LINE} data-testid="chance-heavy-volume">
+    Heavy volume
+  </span>
+)
+
+/** The Wide range pill (2026-12-19, lib/chance isWideRange): last of the pills on the same stock. */
+const WideRangePill = () => (
+  <span className="chip ch-wide" title={WIDE_RANGE_LINE} data-testid="chance-wide-range">
+    Wide range
+  </span>
+)
+
 function Row({
   p,
   place,
@@ -100,6 +118,8 @@ function Row({
   best,
   strong,
   surge,
+  heavy,
+  wide,
 }: {
   p: ChancePick
   place: number
@@ -108,6 +128,8 @@ function Row({
   best: boolean
   strong: boolean
   surge: boolean
+  heavy: boolean
+  wide: boolean
 }) {
   const mid = reachedLikelyHigh(p)
   // under the chance, where the pick sits in the other order
@@ -123,6 +145,8 @@ function Row({
         </Link>
         {best ? <BestPill /> : strong && <StrongPill />}
         {surge && <ShortSurgePill />}
+        {heavy && <HeavyVolumePill />}
+        {wide && <WideRangePill />}
         {p.name && <div className="sub ch-name">{p.name}</div>}
       </td>
       <td role="cell" className="ch-pre r" data-testid="chance-premarket">
@@ -191,8 +215,8 @@ function PickTable({
   now?: NowPrices | null
 }) {
   const rows = shownOf(picks, order)
-  // Best, Strong and Short surge are +5% Chance's own marks, so never on the Model top 10 page; a Best stock shows
-  // only Best of the first two, and Short surge goes beside either
+  // Best, Strong, Short surge, Heavy volume and Wide range are +5% Chance's own marks, so never on the Model top 10
+  // page; a Best stock shows only Best of the first two, and the top-3 pills follow either, in that order
   const best = order === 'listed' ? bestOf(picks) : null
   const last = rows.at(-1)?.place ?? 0
   const cols = now ? 8 : 7
@@ -236,6 +260,8 @@ function PickTable({
               best={best?.id === p.id}
               strong={order === 'listed' && isStrong(p)}
               surge={order === 'listed' && isShortSurge(p, picks)}
+              heavy={order === 'listed' && isHeavyVolume(p, picks)}
+              wide={order === 'listed' && isWideRange(p, picks)}
             />,
             ...(CUTS.includes(place) && last > place ? [<Cut key={`cut-${place}`} top={place} cols={cols} />] : []),
           ])}

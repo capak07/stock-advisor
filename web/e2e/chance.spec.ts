@@ -7,9 +7,11 @@ import {
   MODEL_ORDER_LINE,
   MODEL_PAGE_LINE,
   MODEL_TOP_LINE,
+  HEAVY_VOLUME_LINE,
   PREMARKET_ORDER_LINE,
   SHORT_SURGE_LINE,
   STUDY_LINE,
+  WIDE_RANGE_LINE,
   type ChanceStatus,
 } from '../lib/chance'
 import { longDay } from '../lib/dates'
@@ -26,7 +28,8 @@ const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId)
  * `modelOf(r)`th (by default the (31 - r)th), all priced at 8:25 AM (+12.3% on ZQ1, a point less each rank) but
  * ZQ2 (no trades). A fallback morning: rank = model rank, all but the first 3 failed. `status` gives each rank's
  * settled outcome; `moveOf` each priced rank's move (a fraction); `shortDevOf` each rank's short-sale share above its
- * 20-session average (a fraction; none by default).
+ * 20-session average (a fraction; none by default); `pmOf` each rank's pre-market volume ratio and range (none by
+ * default).
  */
 async function seedMorning(
   day: string,
@@ -36,18 +39,21 @@ async function seedMorning(
     modelOf = (rank) => 31 - rank,
     moveOf = (rank) => 0.133 - rank / 100,
     shortDevOf = () => null,
+    pmOf = () => ({ volRatio: null, pmRange: null }),
   }: {
     fallback?: boolean
     status?: (rank: number) => ChanceStatus
     modelOf?: (rank: number) => number
     moveOf?: (rank: number) => number
     shortDevOf?: (rank: number) => number | null
+    pmOf?: (rank: number) => { volRatio: number | null; pmRange: number | null }
   } = {},
 ) {
   for (let rank = 1; rank <= 30; rank++) {
     const premarketStatus: PremarketStatus = fallback ? (rank <= 3 ? 'priced' : 'failed') : rank === 2 ? 'no_trades' : 'priced'
     const priced = premarketStatus === 'priced'
     const shortDev = shortDevOf(rank)
+    const { volRatio, pmRange } = pmOf(rank)
     await seedPlus5Pick({
       day,
       rank,
@@ -62,6 +68,9 @@ async function seedMorning(
       premarketAt: priced ? nyAt(day, '08:25').toISOString() : null,
       shortRatio: shortDev === null ? null : 0.4 + shortDev,
       shortDev,
+      pmDollars: volRatio === null ? null : 250000,
+      volRatio,
+      pmRange,
     })
   }
 }
@@ -420,4 +429,47 @@ test('Short surge: a top-3 stock far above its short-sale average gets a pill, e
   await expect(page.getByTestId('chance-list')).toHaveCount(1)
   await expect(page.getByTestId('chance-short-surge')).toHaveCount(0)
   await expect(page.getByTestId('chance-short-surge-record')).toHaveCount(0)
+})
+
+test('Heavy volume and Wide range: a top-3 stock with heavy pre-market dollars and a wide range gets both pills, with their records', async ({ page }) => {
+  await seedPlus5Model()
+  // on both mornings (ranked by the pre-market move) ZQ1 and ZQ5 traded 5 times their usual dollars before the open
+  // with a range of 40% of their pre-market price: ZQ1 is in the top 3, ZQ5 is not. Yesterday's settled at +10%.
+  const read = { pmOf: (rank: number) => (rank === 1 || rank === 5 ? { volRatio: 5, pmRange: 0.4 } : { volRatio: null, pmRange: null }) }
+  await seedMorning(today(), read)
+  await seedMorning(lastWeekday(), { ...read, status: () => 'hit' })
+
+  await page.goto('/chance')
+  const rows = lists(page).getByTestId('chance-pick')
+  const heavy = lists(page).getByTestId('chance-heavy-volume')
+  const wide = lists(page).getByTestId('chance-wide-range')
+  await expect(heavy).toHaveCount(1)
+  await expect(wide).toHaveCount(1)
+  await expect(heavy).toHaveText('Heavy volume')
+  await expect(wide).toHaveText('Wide range')
+  await expect(heavy).toHaveAttribute('title', HEAVY_VOLUME_LINE)
+  await expect(wide).toHaveAttribute('title', WIDE_RANGE_LINE)
+  await expect(rows.nth(0)).toContainText('ZQ1')
+  await expect(rows.nth(0).getByTestId('chance-heavy-volume')).toBeVisible()
+  await expect(rows.nth(0).getByTestId('chance-wide-range')).toBeVisible()
+  await expect(rows.nth(4)).toContainText('ZQ5')
+  await expect(rows.nth(4).getByTestId('chance-heavy-volume')).toHaveCount(0)
+  await expect(rows.nth(4).getByTestId('chance-wide-range')).toHaveCount(0)
+
+  const fold = folds(page).first()
+  await fold.locator('summary').click()
+  await expect(fold.getByTestId('chance-heavy-volume')).toHaveCount(1)
+  await expect(fold.getByTestId('chance-wide-range')).toHaveCount(1)
+
+  await expect(page.getByTestId('chance-heavy-volume-record')).toHaveText('Heavy volume: 1 settled · high +5% on 1 · +10% on 1')
+  await expect(page.getByTestId('chance-wide-range-record')).toHaveText('Wide range: 1 settled · high +5% on 1 · +10% on 1')
+  await expect(page.getByTestId('chance-heavy-volume-line')).toHaveText(HEAVY_VOLUME_LINE)
+  await expect(page.getByTestId('chance-wide-range-line')).toHaveText(WIDE_RANGE_LINE)
+  await expect(page.locator('main')).not.toContainText(/\bbuy\b|will rise|recommend/i)
+
+  await page.goto('/chance-model')
+  await expect(page.getByTestId('chance-list')).toHaveCount(1)
+  await expect(page.getByTestId('chance-heavy-volume')).toHaveCount(0)
+  await expect(page.getByTestId('chance-wide-range')).toHaveCount(0)
+  await expect(page.getByTestId('chance-heavy-volume-record')).toHaveCount(0)
 })

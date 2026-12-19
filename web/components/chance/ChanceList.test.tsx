@@ -4,11 +4,13 @@ import type { NowResult } from '@/lib/spikes-now'
 import { ChanceFold, ChanceList } from './ChanceList'
 import {
   FALLBACK_LINE,
+  HEAVY_VOLUME_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   MODEL_TOP_LINE,
   PREMARKET_ORDER_LINE,
   SHORT_SURGE_LINE,
+  WIDE_RANGE_LINE,
   type ChancePick,
 } from '@/lib/chance'
 
@@ -36,6 +38,9 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   premarketAt: null,
   shortRatio: null,
   shortDev: null,
+  pmDollars: null,
+  volRatio: null,
+  pmRange: null,
   ...over,
 })
 
@@ -417,3 +422,58 @@ describe('the Short surge pill (2026-12-19)', () => {
   })
 })
 
+describe('the Heavy volume and Wide range pills (2026-12-19)', () => {
+  /** The made-up morning with readings: #1 has both, #2 Heavy volume only (range just under the bar), #3 Wide range
+   * only (ratio just under the bar), #5 both but below the top 3. */
+  const READ: Record<number, Partial<ChancePick>> = {
+    1: { volRatio: 5, pmRange: 0.4 },
+    2: { volRatio: 3.54, pmRange: 0.2679 },
+    3: { volRatio: 3.5399, pmRange: 0.268 },
+    5: { volRatio: 5, pmRange: 0.4 },
+  }
+  const readMorning = (extra: Record<number, Partial<ChancePick>> = {}) => morning().map((p) => ({ ...p, ...READ[p.rank], ...extra[p.rank] }))
+  const heavy = (html: string) => html.match(/data-testid="chance-heavy-volume"/g) ?? []
+  const wide = (html: string) => html.match(/data-testid="chance-wide-range"/g) ?? []
+  const heavyPill = '<span [^>]*data-testid="chance-heavy-volume"[^>]*>Heavy volume</span>'
+  const widePill = '<span [^>]*data-testid="chance-wide-range"[^>]*>Wide range</span>'
+  const surgePill = '<span [^>]*data-testid="chance-short-surge"[^>]*>Short surge</span>'
+  const after = (symbol: string, pills: string) => new RegExp(`<a [^>]*>${symbol}</a>${pills}`)
+
+  it('puts each pill beside the top-3 stocks at or over its bar, their tooltips saying what they are', () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={readMorning()} />)
+    expect(heavy(html)).toHaveLength(2)
+    expect(wide(html)).toHaveLength(2)
+    expect(html).toMatch(after('ZQB1', heavyPill + widePill))
+    expect(html).toMatch(after('ZQC2', `${heavyPill}(?!<span [^>]*chance-wide-range)`))
+    expect(html).toMatch(after('ZQD3', widePill))
+    expect(rowsOf(html)[4]).not.toContain('chance-heavy-volume') // ranked 5th
+    expect(rowsOf(html)[4]).not.toContain('chance-wide-range')
+    expect(html).toContain(`class="chip ch-heavy" title="${esc(HEAVY_VOLUME_LINE)}" data-testid="chance-heavy-volume"`)
+    expect(html).toContain(`class="chip ch-wide" title="${esc(WIDE_RANGE_LINE)}" data-testid="chance-wide-range"`)
+  })
+
+  it('sits after Short surge when several hold, in the order Short surge, Heavy volume, Wide range', () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={readMorning({ 1: { shortDev: 0.2 } })} />)
+    expect(html).toMatch(after('ZQB1', surgePill + heavyPill + widePill))
+  })
+
+  it("shows neither without readings, on a morning in the model's order, or on the Model top 10 page", () => {
+    const plain = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} />)
+    expect(heavy(plain)).toHaveLength(0)
+    expect(wide(plain)).toHaveLength(0)
+    const fallback = morning(23).map((p) => ({ ...p, rank: p.modelRank ?? p.rank, volRatio: 9, pmRange: 0.9 }))
+    const fell = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={fallback} />)
+    expect(heavy(fell)).toHaveLength(0)
+    expect(wide(fell)).toHaveLength(0)
+    const model = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={readMorning({ 1: { modelRank: 1 }, 30: { modelRank: 30 } })} order="model" />)
+    expect(heavy(model)).toHaveLength(0)
+    expect(wide(model)).toHaveLength(0)
+  })
+
+  it("marks an earlier morning's stocks in its opened table", () => {
+    const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={readMorning()} />)
+    const body = html.slice(html.indexOf('</summary>'))
+    expect(heavy(body)).toHaveLength(2)
+    expect(wide(body)).toHaveLength(2)
+  })
+})

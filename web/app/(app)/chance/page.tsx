@@ -9,10 +9,12 @@ import {
   bestRecordOf,
   chanceNotice,
   comparisonOf,
+  heavyVolumeRecordOf,
   orderChangedLine,
   recordOf,
   shortSurgeRecordOf,
   strongRecordOf,
+  wideRangeRecordOf,
 } from '@/lib/chance'
 import { loadChance } from '@/lib/data/chance'
 import { nyTime } from '@/lib/daytrade'
@@ -81,6 +83,8 @@ export default async function ChancePage() {
             best={bestRecordOf(settled)}
             strong={strongRecordOf(settled)}
             shortSurge={shortSurgeRecordOf(settled)}
+            heavyVolume={heavyVolumeRecordOf(settled)}
+            wideRange={wideRangeRecordOf(settled)}
           />
           {earlier.length > 0 && (
             <section className="card card-pad enter" aria-labelledby="chance-earlier-h">

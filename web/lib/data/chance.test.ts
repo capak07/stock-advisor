@@ -57,6 +57,9 @@ const ROW = {
   premarket_at: '2026-12-11T13:25:00+00:00',
   short_ratio: '0.6123',
   short_dev: '0.1874',
+  pm_dollars: '412345.5',
+  vol_ratio: '4.21',
+  pm_range: '0.3125',
 }
 
 describe('loadChance', () => {
@@ -80,5 +83,28 @@ describe('loadChance', () => {
     const selects = calls.filter((c) => c.table === 'plus5_picks' && c.method === 'select').map((c) => String(c.args[0]))
     expect(selects).toHaveLength(2)
     expect(selects.every((s) => s.includes('short_ratio, short_dev') && !s.includes('*'))).toBe(true)
+  })
+
+  it("selects each pick's pre-market volume and range readings and gives numbers, or null without them", async () => {
+    // a row from before migration 0038 sends the columns as null
+    const old = { ...ROW, id: 8, rank: 3, symbol: 'ZOLD', pm_dollars: null, vol_ratio: null, pm_range: null }
+    const { client, calls } = fakeClient({
+      plus5_picks: [
+        { data: [ROW, old], error: null },
+        { data: [ROW, old], error: null },
+      ],
+    })
+    const data = await loadChance(client)
+    expect(data.lists[0].picks.map((p) => [p.symbol, p.pmDollars, p.volRatio, p.pmRange])).toEqual([
+      ['ZSRG', 412345.5, 4.21, 0.3125],
+      ['ZOLD', null, null, null],
+    ])
+    expect(data.settled.map((p) => [p.pmDollars, p.volRatio, p.pmRange])).toEqual([
+      [412345.5, 4.21, 0.3125],
+      [null, null, null],
+    ])
+    const selects = calls.filter((c) => c.table === 'plus5_picks' && c.method === 'select').map((c) => String(c.args[0]))
+    expect(selects).toHaveLength(2)
+    expect(selects.every((s) => s.includes('pm_dollars, vol_ratio, pm_range'))).toBe(true)
   })
 })

@@ -4,6 +4,8 @@ import {
   CHANCE_LINE,
   EMPTY_LINE,
   FALLBACK_LINE,
+  HEAVY_VOLUME_LINE,
+  HEAVY_VOLUME_RATIO,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   PREMARKET_ORDER_LINE,
@@ -12,13 +14,18 @@ import {
   SHORT_SURGE_TOP,
   STRONG_LINE,
   STUDY_LINE,
+  WIDE_RANGE_LINE,
+  WIDE_RANGE_MIN,
   bestOf,
   bestRecordOf,
   chanceNotice,
   comparisonOf,
   dayHighPct,
+  heavyVolumeRecordOf,
+  isHeavyVolume,
   isShortSurge,
   isStrong,
+  isWideRange,
   listedRankLine,
   modelLine,
   modelOrderOf,
@@ -33,6 +40,7 @@ import {
   strongRecordOf,
   testLine,
   topLine,
+  wideRangeRecordOf,
   type ChanceModel,
   type ChancePick,
   type ChanceStatus,
@@ -67,6 +75,9 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     premarketAt: null,
     shortRatio: null,
     shortDev: null,
+    pmDollars: null,
+    volRatio: null,
+    pmRange: null,
   }
 }
 
@@ -608,6 +619,112 @@ describe('shortSurgeRecordOf', () => {
   it('says what Short surge is and what the check found, as fixed text', () => {
     expect(SHORT_SURGE_LINE).toBe(
       "Short surge: a top-3 stock whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast.",
+    )
+  })
+})
+
+/** Heavy volume and Wide range: the same gating as Short surge, each on its own reading. */
+const PM_RULES = [
+  {
+    name: 'Heavy volume',
+    field: 'volRatio' as const,
+    at: 3.54,
+    under: 3.5399,
+    is: isHeavyVolume,
+    recordOf: heavyVolumeRecordOf,
+  },
+  {
+    name: 'Wide range',
+    field: 'pmRange' as const,
+    at: 0.268,
+    under: 0.2679,
+    is: isWideRange,
+    recordOf: wideRangeRecordOf,
+  },
+]
+
+describe('the pre-market volume and range rules', () => {
+  it('use the spec values', () => {
+    expect(HEAVY_VOLUME_RATIO).toBe(3.54)
+    expect(WIDE_RANGE_MIN).toBe(0.268)
+  })
+
+  for (const rule of PM_RULES) {
+    describe(rule.name, () => {
+      /** A morning ranked by the pre-market move (every reading priced), ranks 1 to 5; the stock at `rank` has `value`. */
+      const morning = (value: number | null, rank = 2): ChancePick[] =>
+        Array.from({ length: 5 }, (_, i) => ({
+          ...at('2026-12-11', i + 1, i + 1, 'open', null),
+          ...(i + 1 === rank ? { [rule.field]: value } : {}),
+        }))
+
+      it('is a rank-2 stock at the threshold on a morning ranked by the move', () => {
+        const m = morning(rule.at)
+        expect(rule.is(m[1], m)).toBe(true)
+        const first = morning(rule.at * 2, 1)
+        expect(rule.is(first[0], first)).toBe(true)
+        const third = morning(rule.at, 3)
+        expect(rule.is(third[2], third)).toBe(true)
+      })
+      it('is not a stock just under the threshold, or without a reading', () => {
+        const under = morning(rule.under)
+        expect(rule.is(under[1], under)).toBe(false)
+        const none = morning(null)
+        expect(rule.is(none[1], none)).toBe(false)
+      })
+      it('is not a stock ranked 4th or lower', () => {
+        const fourth = morning(rule.at * 2, 4)
+        expect(rule.is(fourth[3], fourth)).toBe(false)
+      })
+      it('is not a stock on a morning not ranked by the pre-market move', () => {
+        const fallback = morning(rule.at * 2).map((p, i): ChancePick => ({ ...p, premarketStatus: i === 0 ? 'priced' : 'failed' }))
+        expect(rule.is(fallback[1], fallback)).toBe(false)
+        const old = morning(rule.at * 2).map((p): ChancePick => ({ ...p, premarketStatus: null, modelRank: null }))
+        expect(rule.is(old[1], old)).toBe(false)
+      })
+      it('does not look at the short reading (and Short surge does not look at it)', () => {
+        const m = morning(rule.at).map((p): ChancePick => ({ ...p, shortDev: 0.5 }))
+        expect(rule.is(m[0], m)).toBe(false)
+        expect(isShortSurge(m[1], m)).toBe(true)
+      })
+    })
+
+    describe(`${rule.name} record`, () => {
+      /** A stock carrying the rule, opened at 2.00: a high of 2.24 is +12%, 2.12 is +6%, 2.06 is +3%. */
+      const has = (day: string, rank: number, high: number, status: ChanceStatus = 'hit'): ChancePick => ({
+        ...at(day, rank, rank, status, status === 'open' ? null : 5),
+        high: status === 'open' ? null : high,
+        [rule.field]: rule.at,
+      })
+      const plain = (day: string): ChancePick => ({ ...at(day, 2, 2, 'hit', 5), high: 2.5, [rule.field]: rule.under })
+      const fourth = (day: string): ChancePick => ({ ...at(day, 4, 4, 'hit', 5), high: 2.5, [rule.field]: rule.at * 2 })
+
+      it('counts a settled +6% stock in reached5 only and a +12% one in both', () => {
+        const picks = [has('2026-12-11', 1, 2.12), has('2026-12-11', 2, 2.24), has('2026-12-10', 3, 2.06), plain('2026-12-10'), fourth('2026-12-11')]
+        expect(rule.recordOf(picks)).toEqual({ settled: 3, reached5: 2, reached10: 1 })
+      })
+      it('leaves out open stocks and counts a pick given twice once', () => {
+        const twice = has('2026-12-11', 1, 2.24)
+        expect(rule.recordOf([twice, twice, has('2026-12-15', 1, 0, 'open')])).toEqual({ settled: 1, reached5: 1, reached10: 1 })
+      })
+      it('leaves out a morning not ranked by the pre-market move and rows without a reading', () => {
+        const fallback = [has('2026-12-11', 1, 2.24)].map((p): ChancePick => ({ ...p, premarketStatus: 'failed' }))
+        expect(rule.recordOf(fallback)).toEqual({ settled: 0, reached5: 0, reached10: 0 })
+        const old: ChancePick = { ...has('2026-12-12', 1, 2.24), [rule.field]: null }
+        expect(rule.recordOf([old, has('2026-12-12', 2, 2.12)])).toEqual({ settled: 1, reached5: 1, reached10: 0 })
+      })
+      it('is all zeros with no such stock', () => {
+        expect(rule.recordOf([plain('2026-12-08'), fourth('2026-12-08')])).toEqual({ settled: 0, reached5: 0, reached10: 0 })
+      })
+    })
+  }
+
+  it('say what each pill is and what the check found, as the spec\'s fixed text', () => {
+    expect(HEAVY_VOLUME_LINE).toBe(
+      'Heavy volume: a top-3 stock whose pre-market dollars traded by 8:00 were at least 3.5 times its usual full-day dollars (median of the last 20 sessions). Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 79%, those without on 60%; on the 45 mornings after, 86% vs 73%. Most top-3 stocks carry it now. Past days, not a forecast.',
+    )
+    expect(WIDE_RANGE_LINE).toBe(
+      'Wide range: a top-3 stock whose pre-market range by 8:00 (highest high to lowest low) was at least 27% of its average pre-market price. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 81%, those without on 62%; on the 45 mornings after, 87% vs 75%. Past days, not a forecast.',
     )
   })
 })

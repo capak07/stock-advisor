@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { ChanceList } from './ChanceList'
 import { ChanceRecord } from './ChanceRecord'
 import {
+  HEAVY_VOLUME_LINE,
   SHORT_SURGE_LINE,
   STUDY_LINE,
+  WIDE_RANGE_LINE,
   type ChanceComparison,
   type ChanceModel,
   type ChancePick,
@@ -64,6 +66,9 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   premarketAt: null,
   shortRatio: null,
   shortDev: null,
+  pmDollars: null,
+  volRatio: null,
+  pmRange: null,
   ...over,
 })
 
@@ -281,3 +286,34 @@ describe('the Short surge record (2026-12-19)', () => {
   })
 })
 
+
+describe('the Heavy volume and Wide range records (2026-12-19)', () => {
+  const SURGE = { settled: 5, reached5: 4, reached10: 2 }
+  const render = (heavyVolume?: ShortSurgeTally, wideRange?: ShortSurgeTally) =>
+    renderToStaticMarkup(
+      <ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} shortSurge={SURGE} heavyVolume={heavyVolume} wideRange={wideRange} />,
+    )
+  const text = (html: string, testId: string) =>
+    html.match(new RegExp(`data-testid="${testId}"[^>]*>(.*?)</p>`))?.[1].replace(/<[^>]+>/g, '').replaceAll('&#x27;', "'")
+
+  it('says how many settled stocks with each pill got +5% and +10% above the open, after the Short surge line, and what each is', () => {
+    const html = render({ settled: 7, reached5: 6, reached10: 3 }, { settled: 4, reached5: 3, reached10: 1 })
+    expect(text(html, 'chance-heavy-volume-record')).toBe('Heavy volume: 7 settled · high +5% on 6 · +10% on 3')
+    expect(text(html, 'chance-wide-range-record')).toBe('Wide range: 4 settled · high +5% on 3 · +10% on 1')
+    const surge = html.indexOf('chance-short-surge-record')
+    expect(html.indexOf('chance-heavy-volume-record')).toBeGreaterThan(surge)
+    expect(html.indexOf('chance-wide-range-record')).toBeGreaterThan(html.indexOf('chance-heavy-volume-record'))
+    expect(text(html, 'chance-heavy-volume-line')).toBe(HEAVY_VOLUME_LINE)
+    expect(text(html, 'chance-wide-range-line')).toBe(WIDE_RANGE_LINE)
+  })
+  it('says none has settled yet', () => {
+    const html = render({ settled: 0, reached5: 0, reached10: 0 }, { settled: 0, reached5: 0, reached10: 0 })
+    expect(text(html, 'chance-heavy-volume-record')).toBe('Heavy volume: none settled yet')
+    expect(text(html, 'chance-wide-range-record')).toBe('Wide range: none settled yet')
+  })
+  it('leaves both out when not given (the Model top 10 page)', () => {
+    const html = render()
+    expect(html).not.toContain('chance-heavy-volume')
+    expect(html).not.toContain('chance-wide-range')
+  })
+})

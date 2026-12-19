@@ -50,6 +50,18 @@ export interface ChancePick {
    * 10 of them, or without `shortRatio`.
    */
   shortDev: number | null
+  /**
+   * US dollars traded before the open on the list day (Alpaca SIP five-minute bars from 4:00 AM ET, closed by 8:20 AM
+   * or 16 minutes before the run); null when not read, and on rows from before the reading.
+   */
+  pmDollars: number | null
+  /** `pmDollars` over the stock's median full-day dollars of the last 20 sessions to T; null without at least 10. */
+  volRatio: number | null
+  /**
+   * A fraction: 0.268 is 26.8%. The pre-market range (highest guarded high to lowest low) over the pre-market VWAP;
+   * null with fewer than 2 bars.
+   */
+  pmRange: number | null
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -354,19 +366,22 @@ export function isShortSurge(p: ChancePick, morning: ChancePick[]): boolean {
   return rankedByPremarket(morning)
 }
 
+/** The settled stocks carrying a top-3 pill (Short surge, Heavy volume, Wide range) and how many of them got +5% and
+ * +10% above the open (their day high). */
+export type PillTally = { settled: number; reached5: number; reached10: number }
+
 /** The settled Short surge stocks and how many of them got +5% and +10% above the open (their day high). */
-export type ShortSurgeTally = { settled: number; reached5: number; reached10: number }
+export type ShortSurgeTally = PillTally
 
 /**
- * The Short surge stocks' record: every morning among `picks` (each pick once, by `id`), each of its Short surge stocks
- * (`isShortSurge` against that morning) when settled, and how many got +5% and +10% above the open (`dayHighPct`).
- * A morning can hold up to three.
+ * A top-3 pill's record: every morning among `picks` (each pick once, by `id`), each of its stocks that `has` the pill
+ * (against that morning) when settled, and how many got +5% and +10% above the open (`dayHighPct`).
  */
-export function shortSurgeRecordOf(picks: ChancePick[]): ShortSurgeTally {
-  const tally: ShortSurgeTally = { settled: 0, reached5: 0, reached10: 0 }
+function pillRecordOf(picks: ChancePick[], has: (p: ChancePick, morning: ChancePick[]) => boolean): PillTally {
+  const tally: PillTally = { settled: 0, reached5: 0, reached10: 0 }
   for (const morning of byDay(picks).values())
     for (const p of morning) {
-      const high = isShortSurge(p, morning) ? dayHighPct(p) : null
+      const high = has(p, morning) ? dayHighPct(p) : null
       if (high === null) continue
       tally.settled += 1
       if (high >= 5) tally.reached5 += 1
@@ -374,6 +389,51 @@ export function shortSurgeRecordOf(picks: ChancePick[]): ShortSurgeTally {
     }
   return tally
 }
+
+/**
+ * The Short surge stocks' record: every morning among `picks` (each pick once, by `id`), each of its Short surge stocks
+ * (`isShortSurge` against that morning) when settled, and how many got +5% and +10% above the open (`dayHighPct`).
+ * A morning can hold up to three.
+ */
+export const shortSurgeRecordOf = (picks: ChancePick[]): ShortSurgeTally => pillRecordOf(picks, isShortSurge)
+
+/** Heavy volume's reading: pre-market dollars 3.54 or more times the stock's median full-day dollars (`volRatio`). */
+export const HEAVY_VOLUME_RATIO = 3.54
+
+/** Wide range's reading: a pre-market range 26.8% or more of the pre-market VWAP (a fraction, as `pmRange`). */
+export const WIDE_RANGE_MIN = 0.268
+
+/** Under the record and in the Heavy volume pill's tooltip: what Heavy volume is, the check that set it, and its limit. */
+export const HEAVY_VOLUME_LINE =
+  'Heavy volume: a top-3 stock whose pre-market dollars traded by 8:00 were at least 3.5 times its usual full-day dollars (median of the last 20 sessions). Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 79%, those without on 60%; on the 45 mornings after, 86% vs 73%. Most top-3 stocks carry it now. Past days, not a forecast.'
+
+/** Under the record and in the Wide range pill's tooltip: what Wide range is and the check that set it. */
+export const WIDE_RANGE_LINE =
+  'Wide range: a top-3 stock whose pre-market range by 8:00 (highest high to lowest low) was at least 27% of its average pre-market price. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 81%, those without on 62%; on the 45 mornings after, 87% vs 75%. Past days, not a forecast.'
+
+/**
+ * A Heavy volume stock (2026-12-19): the same gating as Short surge (ranked 1, 2 or 3 on a morning ranked by the
+ * pre-market move), with pre-market dollars 3.54 or more times its median full-day dollars. Never without a reading.
+ */
+export function isHeavyVolume(p: ChancePick, morning: ChancePick[]): boolean {
+  if (p.rank > SHORT_SURGE_TOP || p.volRatio === null || !(p.volRatio >= HEAVY_VOLUME_RATIO)) return false
+  return rankedByPremarket(morning)
+}
+
+/**
+ * A Wide range stock (2026-12-19): the same gating as Short surge (ranked 1, 2 or 3 on a morning ranked by the
+ * pre-market move), with a pre-market range 26.8% or more of its pre-market VWAP. Never without a reading.
+ */
+export function isWideRange(p: ChancePick, morning: ChancePick[]): boolean {
+  if (p.rank > SHORT_SURGE_TOP || p.pmRange === null || !(p.pmRange >= WIDE_RANGE_MIN)) return false
+  return rankedByPremarket(morning)
+}
+
+/** The Heavy volume stocks' record, counted as Short surge's (`pillRecordOf`). */
+export const heavyVolumeRecordOf = (picks: ChancePick[]): PillTally => pillRecordOf(picks, isHeavyVolume)
+
+/** The Wide range stocks' record, counted as Short surge's (`pillRecordOf`). */
+export const wideRangeRecordOf = (picks: ChancePick[]): PillTally => pillRecordOf(picks, isWideRange)
 
 /** "Model #4 of 30"; null on rows from before the pre-market reading. */
 export const modelRankLine = (p: ChancePick): string | null =>

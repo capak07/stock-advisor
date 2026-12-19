@@ -1260,8 +1260,9 @@ export async function seedFlagNight(over: Partial<FlagNight> = {}) {
 /** One `afterhours_flags` row (its night must be seeded before it). Defaults: AH01, "Ah One Corp", on Mon 2026-11-23's
  * night: closed at US$95, met the rule on the bar ending 4:35 PM New York (its close US$104.50, 6 traded bars), listed
  * at the 4:36:20 PM cutoff at US$105 (+10.5% over the close), US$310,000 traded by the flag (read 16 minutes after the
- * bar), open. The met bar ends 80 seconds before the listing unless given. A settled row stores the high and the 9:25
- * AM price its changes imply (from the flag price), settled at 9:51 AM New York the next day. */
+ * bar), open, with no pullback or after-hours range reading (0038). The met bar ends 80 seconds before the listing
+ * unless given. A settled row stores the high and the 9:25 AM price its changes imply (from the flag price), settled at
+ * 9:51 AM New York the next day. */
 export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; metBars?: number } = {}) {
   const listedAt = over.listedAt ?? '2026-11-23T21:36:20Z'
   const r: FlagRow & { metPrice: number; metBars: number } = {
@@ -1280,6 +1281,8 @@ export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; met
     status: 'open',
     highChange: null,
     endChange: null,
+    pullback: null,
+    ahRange: null,
     ...over,
   }
   const resultDay = addDays(r.night, 1)
@@ -1305,6 +1308,8 @@ export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; met
     end_925: r.endChange === null ? null : r.listedPrice * (1 + r.endChange),
     end_change: r.endChange,
     settled_at: r.status === 'open' ? null : nyAt(resultDay, '09:51').toISOString(),
+    pullback: r.pullback,
+    ah_range: r.ahRange,
   })}`
 }
 

@@ -45,19 +45,24 @@ type RowDb = {
   status: FlagStatus
   high_change: unknown
   end_change: unknown
+  pullback: unknown
+  ah_range: unknown
 }
 
-type ResultDb = Pick<RowDb, 'night' | 'listed_price' | 'sip_listed_price' | 'dollars_by_flag' | 'high_change' | 'end_change'>
+type ResultDb = Pick<
+  RowDb,
+  'night' | 'listed_price' | 'sip_listed_price' | 'dollars_by_flag' | 'high_change' | 'end_change' | 'pullback' | 'ah_range'
+>
 
 const NIGHT_COLUMNS =
   'night, result_day, close_at, builds, first_cutoff, last_cutoff, universe, answered, in_band, flagged, dropped_split, partial, alpaca, settled_at'
 
 /** What a row shows: never the met price, the high's price or time, or when the dollars were read. */
 const ROW_COLUMNS =
-  'night, symbol, name, base, met_at, listed_at, listed_price, listed_move, sip_listed_price, dollars_by_flag, status, high_change, end_change'
+  'night, symbol, name, base, met_at, listed_at, listed_price, listed_move, sip_listed_price, dollars_by_flag, status, high_change, end_change, pullback, ah_range'
 
-/** What the record and the check read of a settled flag. */
-const RESULT_COLUMNS = 'night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change'
+/** What the record, the check and the Pulled back and Wide range records read of a settled flag. */
+const RESULT_COLUMNS = 'night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range'
 
 const toNight = (d: NightDb): FlagNight => ({
   night: d.night,
@@ -83,6 +88,8 @@ const toResult = (r: ResultDb): FlagResult => ({
   dollarsByFlag: num(r.dollars_by_flag),
   highChange: num(r.high_change),
   endChange: num(r.end_change),
+  pullback: num(r.pullback),
+  ahRange: num(r.ah_range),
 })
 
 const toRow = (r: RowDb): FlagRow => ({
@@ -99,6 +106,8 @@ const toRow = (r: RowDb): FlagRow => ({
   status: r.status,
   highChange: num(r.high_change),
   endChange: num(r.end_change),
+  pullback: num(r.pullback),
+  ahRange: num(r.ah_range),
 })
 
 /**

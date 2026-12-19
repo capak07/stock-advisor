@@ -14,15 +14,25 @@ import {
   FLAG_CHECK_MIN,
   FLAG_CHECK_NIGHTS,
   FLAG_PRICE_GAP,
+  FLAG_PULLBACK_MAX,
   FLAG_THIN_BELOW,
   FLAG_UP20,
   FLAG_UP50,
+  FLAG_WIDE_RANGE_LINE,
+  FLAG_WIDE_RANGE_MIN,
+  PULLED_BACK_LINE,
   flagCheckLine,
   flagCheckOf,
   flagNightTally,
   flagNow,
+  flagPillRecordLine,
+  flagPillRecordOf,
   flagPriceCell,
   flagRecord,
+  flagWideRangeRecordOf,
+  isFlagWideRange,
+  isPulledBack,
+  pulledBackRecordOf,
   flagResultCell,
   flagUpCell,
   flagsFootLine,
@@ -76,6 +86,8 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   status: 'open',
   highChange: null,
   endChange: null,
+  pullback: null,
+  ahRange: null,
   ...over,
 })
 
@@ -272,6 +284,8 @@ describe('the record', () => {
     dollarsByFlag,
     listedPrice: 1,
     sipListedPrice: null,
+    pullback: null,
+    ahRange: null,
   })
 
   it('keeps a record of all, not-thin and thin flags, and says nothing is settled without one', () => {
@@ -312,6 +326,85 @@ describe('the record', () => {
   })
 })
 
+describe('Pulled back and Wide range (2026-12-19)', () => {
+  const s = (over: Partial<FlagResult> = {}): FlagResult => ({
+    night: '2026-12-07',
+    listedPrice: 1,
+    sipListedPrice: null,
+    dollarsByFlag: 200_000,
+    highChange: 0.1,
+    endChange: -0.1,
+    pullback: null,
+    ahRange: null,
+    ...over,
+  })
+
+  it('pins the numbers and the copy of the design', () => {
+    expect([FLAG_PULLBACK_MAX, FLAG_WIDE_RANGE_MIN]).toEqual([0.914, 0.313])
+    expect(PULLED_BACK_LINE).toBe(
+      "Pulled back: the flag price was at least 8.6% under the stock's highest five-minute high since the close. In the test such flags reached +20% above the flag price on 36%, the others on 19%; on 6 later nights, 25% vs 19%. Past days, not a forecast.",
+    )
+    expect(FLAG_WIDE_RANGE_LINE).toBe(
+      "Wide range: from the close to the flag, the stock's range (highest five-minute high to lowest low) was at least 31% of its average price since the close. In the test such flags reached +20% above the flag price on 40%, the others on 18%; on 6 later nights, 30% vs 17%. Past days, not a forecast.",
+    )
+    for (const line of [PULLED_BACK_LINE, FLAG_WIDE_RANGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
+  })
+
+  it('marks a flag pulled back at 0.914 of its high or under, never without a reading', () => {
+    expect(isPulledBack({ pullback: 0.914 })).toBe(true)
+    expect(isPulledBack({ pullback: 0.5 })).toBe(true)
+    expect(isPulledBack({ pullback: 0.9141 })).toBe(false)
+    expect(isPulledBack({ pullback: 1 })).toBe(false)
+    expect(isPulledBack({ pullback: null })).toBe(false)
+  })
+
+  it('marks a wide range at 0.313 of the price or more, never without a reading', () => {
+    expect(isFlagWideRange({ ahRange: 0.313 })).toBe(true)
+    expect(isFlagWideRange({ ahRange: 1.2 })).toBe(true)
+    expect(isFlagWideRange({ ahRange: 0.3129 })).toBe(false)
+    expect(isFlagWideRange({ ahRange: 0 })).toBe(false)
+    expect(isFlagWideRange({ ahRange: null })).toBe(false)
+  })
+
+  it('counts the settled flags with the pill against the others with a reading, skipping those without one', () => {
+    const rows = [
+      s({ pullback: 0.85, highChange: 0.25 }),
+      s({ pullback: 0.9, highChange: 1.2 / 1 - 1 }), // exactly +20%, with a floating-point margin
+      s({ pullback: 0.7, highChange: 0.05 }),
+      s({ pullback: 0.95, highChange: 0.3 }),
+      s({ pullback: 0.99, highChange: 0.1 }),
+      s({ pullback: null, highChange: 0.9 }), // no reading: on neither side
+      s({ pullback: null, highChange: 0.05 }),
+    ]
+    expect(pulledBackRecordOf(rows)).toEqual({ with: 3, withUp20: 2, others: 2, othersUp20: 1 })
+    expect(flagPillRecordOf(rows, (r) => (r.pullback === null ? null : isPulledBack(r)))).toEqual(pulledBackRecordOf(rows))
+    // a high under the flag price never counts as +20%
+    expect(pulledBackRecordOf([s({ pullback: 0.8, highChange: -0.05 })])).toEqual({ with: 1, withUp20: 0, others: 0, othersUp20: 0 })
+    expect(pulledBackRecordOf([])).toEqual({ with: 0, withUp20: 0, others: 0, othersUp20: 0 })
+  })
+
+  it('counts Wide range on its own reading only', () => {
+    const rows = [
+      s({ ahRange: 0.4, highChange: 0.5 }),
+      s({ ahRange: 0.313, highChange: 0.1 }),
+      s({ ahRange: 0.2, highChange: 0.2 }),
+      s({ ahRange: null, pullback: 0.5, highChange: 0.6 }),
+    ]
+    expect(flagWideRangeRecordOf(rows)).toEqual({ with: 2, withUp20: 1, others: 1, othersUp20: 1 })
+    // the old rows (before 0038) carry no reading: not counted
+    expect(flagWideRangeRecordOf([s(), s()])).toEqual({ with: 0, withUp20: 0, others: 0, othersUp20: 0 })
+  })
+
+  it('says each record in one line', () => {
+    expect(flagPillRecordLine('Pulled back', { with: 3, withUp20: 2, others: 2, othersUp20: 1 })).toBe(
+      'Pulled back: 2 of 3 reached +20%; others: 1 of 2',
+    )
+    expect(flagPillRecordLine('Wide range', { with: 1_200, withUp20: 480, others: 0, othersUp20: 0 })).toBe(
+      'Wide range: 480 of 1,200 reached +20%; others: 0 of 0',
+    )
+  })
+})
+
 describe('the check after 20 nights', () => {
   const FIRST = '2026-11-02'
 
@@ -330,7 +423,7 @@ describe('the check after 20 nights', () => {
 
   /** `count` settled flags on the first night, each with the given high and dollars. */
   const flags = (count: number, highChange: number, dollarsByFlag: number | null, night = FIRST): FlagResult[] =>
-    Array.from({ length: count }, () => ({ night, highChange, endChange: -0.1, dollarsByFlag, listedPrice: 1, sipListedPrice: null }))
+    Array.from({ length: count }, () => ({ night, highChange, endChange: -0.1, dollarsByFlag, listedPrice: 1, sipListedPrice: null, pullback: null, ahRange: null }))
 
   it('counts 7 of 20 until 20 counted nights are settled', () => {
     const check = flagCheckOf(counted(7), flags(5, 0.3, 200_000))
@@ -391,6 +484,8 @@ describe('the check after 20 nights', () => {
       dollarsByFlag: 200_000,
       listedPrice,
       sipListedPrice,
+      pullback: null,
+      ahRange: null,
     })
     const check = flagCheckOf(counted(20), [at(1.021, 1.0), at(1.02, 1.0), at(0.979, 1.0), at(1.5, null)])
     expect(check).toMatchObject({ kind: 'passed', apart: { hit: 2, of: 3 } })

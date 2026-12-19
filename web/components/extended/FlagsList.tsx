@@ -10,6 +10,8 @@ import {
   FLAGS_NONE_LINE,
   FLAGS_PARTIAL_LINE,
   FLAGS_TITLE,
+  FLAG_WIDE_RANGE_LINE,
+  PULLED_BACK_LINE,
   flagNightTally,
   flagNow,
   flagPriceCell,
@@ -17,6 +19,8 @@ import {
   flagUpCell,
   flagsFootLine,
   flagsHeadLabel,
+  isFlagWideRange,
+  isPulledBack,
   tradedCell,
   type FlagNight,
   type FlagNow,
@@ -144,14 +148,30 @@ function Result({ row }: { row: FlagRow }) {
   }
 }
 
+/** The Pulled back pill (2026-12-19, lib/afterhours-flags isPulledBack): first of the two beside the symbol. */
+const PulledBackPill = () => (
+  <span className="chip fl-pulled" title={PULLED_BACK_LINE} data-testid="fl-pulled-back">
+    Pulled back
+  </span>
+)
+
+/** The flags' Wide range pill (2026-12-19, lib/afterhours-flags isFlagWideRange): after any Pulled back pill. */
+const WideRangePill = () => (
+  <span className="chip fl-wide" title={FLAG_WIDE_RANGE_LINE} data-testid="fl-wide-range">
+    Wide range
+  </span>
+)
+
 function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | null }) {
   const traded = tradedCell(row, night)
   return (
     <tr role="row" data-testid="fl-row" className={traded.kind === 'thin' ? 'fl-thin' : undefined}>
-      <td role="rowheader" className="ch-stock">
+      <td role="rowheader" className="ch-stock" data-testid="fl-stock">
         <Link className="sym" href={tickerHref(row.symbol, 'stock')}>
           {row.symbol}
         </Link>
+        {isPulledBack(row) && <PulledBackPill />}
+        {isFlagWideRange(row) && <WideRangePill />}
         {row.name && <div className="sub ch-name">{row.name}</div>}
       </td>
       <td role="cell" className="fl-up r" data-testid="fl-up">
@@ -186,7 +206,8 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
 
 /**
  * A night's table: every flag in the order given (the loader's: lib/afterhours-flags sortFlags, the move at the flag
- * biggest first), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden; with `now`
+ * biggest first), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden, and the
+ * Pulled back and Wide range pills beside the symbol (thin flags too); with `now`
  * (the newest night, while a flag is open) a Price now column before the result. The forecasts' markup and styles
  * (components/extended/AfterhoursList): where it has less room than its columns need, each row becomes a stacked block,
  * each value under its label (K). No rank column: the order is a sort, not a rank.

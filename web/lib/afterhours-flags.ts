@@ -73,10 +73,19 @@ export interface FlagRow {
   highChange: number | null
   /** The 9:25 AM price over the flag price. */
   endChange: number | null
+  /** The last consolidated five-minute close by the flag over the highest guarded high since the close (0038); null
+   * without a bar complete by the flag, and on rows from before it. */
+  pullback: number | null
+  /** The range since the close (highest guarded high minus lowest low, bars complete by the flag) over the VWAP since
+   * the close (0038); null with fewer than 2 bars, and on rows from before it. */
+  ahRange: number | null
 }
 
 /** A settled flag, as the record and the check read it. */
-export type FlagResult = Pick<FlagRow, 'night' | 'listedPrice' | 'sipListedPrice' | 'dollarsByFlag' | 'highChange' | 'endChange'>
+export type FlagResult = Pick<
+  FlagRow,
+  'night' | 'listedPrice' | 'sipListedPrice' | 'dollarsByFlag' | 'highChange' | 'endChange' | 'pullback' | 'ahRange'
+>
 
 /** What the card reads (lib/data/afterhours-flags.ts loadFlags). Newest night first; `rows` in `sortFlags` order. */
 export interface FlagsData {
@@ -101,6 +110,10 @@ export const FLAG_CHECK_MIN = 0.2
 export const FLAG_CHECK_BY = 16 * 60 + 35
 /** The cross-check: the flag price and the consolidated price more than this far apart. */
 export const FLAG_PRICE_GAP = 0.02
+/** Pulled back (2026-12-19): the flag's pullback at this or under. */
+export const FLAG_PULLBACK_MAX = 0.914
+/** Wide range (2026-12-19): the flag's range since the close at this or more. */
+export const FLAG_WIDE_RANGE_MIN = 0.313
 
 /** The server action that prices a night's flags (Task 6), for the first `NOW_MAX` symbols as shown. */
 export type RefreshFlagsNow = (symbols: string[], night: string, resultDay: string) => Promise<NowResult>
@@ -115,6 +128,12 @@ export const FLAGS_WAIT_LINE = 'No live prices between 8:00 PM and 4:00 AM New Y
 export const FLAGS_OVER_LINE = 'Price now ended at the 9:30 AM open.'
 export const FLAGS_RECORD_LINE =
   'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.'
+/** The Pulled back pill's tooltip and fixed text (spec 2026-12-19-volume-and-pullback-pills-design.md). */
+export const PULLED_BACK_LINE =
+  "Pulled back: the flag price was at least 8.6% under the stock's highest five-minute high since the close. In the test such flags reached +20% above the flag price on 36%, the others on 19%; on 6 later nights, 25% vs 19%. Past days, not a forecast."
+/** The flags' Wide range pill's tooltip and fixed text (the same spec). */
+export const FLAG_WIDE_RANGE_LINE =
+  "Wide range: from the close to the flag, the stock's range (highest five-minute high to lowest low) was at least 31% of its average price since the close. In the test such flags reached +20% above the flag price on 40%, the others on 18%; on 6 later nights, 30% vs 17%. Past days, not a forecast."
 export const FLAGS_NOTES: readonly string[] = [
   'The rule: a five-minute close 10% or more over the 4:00 PM close, on at least 2 of the last 3 traded bars, from the 5th traded bar after the close on. A stock is flagged once a night and stays listed whatever it does next.',
   'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close and never from an earlier bar.',
@@ -347,6 +366,60 @@ export function flagRecord(settled: FlagResult[]): { all: FlagTally; notThin: Fl
 
 /** One night's line in the record: its settled flags only. */
 export const flagNightTally = (rows: FlagRow[]): FlagTally => tally(rows.filter((r) => r.status === 'settled'))
+
+// ---------- Pulled back and Wide range (2026-12-19) ----------
+
+/** Pulled back: the flag price at least 8.6% under the highest five-minute high since the close; never without a
+ * reading. A rule match, not a recommendation. */
+export const isPulledBack = (r: Pick<FlagRow, 'pullback'>): boolean => r.pullback !== null && r.pullback <= FLAG_PULLBACK_MAX
+
+/** Wide range: the range since the close at least 31.3% of the VWAP since the close; never without a reading. */
+export const isFlagWideRange = (r: Pick<FlagRow, 'ahRange'>): boolean => r.ahRange !== null && r.ahRange >= FLAG_WIDE_RANGE_MIN
+
+/** A pill's record: the settled flags with it and how many reached +20% from the flag price, against the other settled
+ * flags with the reading. */
+export interface FlagPillTally {
+  with: number
+  withUp20: number
+  others: number
+  othersUp20: number
+}
+
+/**
+ * A pill's record over `rows` (the settled flags, as `flagRecord` counts them: splits and no-price flags are never
+ * among them): `has` says whether a row carries the pill, or null when it has no reading, and those rows are on
+ * neither side. +20% as the record's (`FLAG_UP20`, a high of exactly +20% counts).
+ */
+export function flagPillRecordOf(rows: FlagResult[], has: (r: FlagResult) => boolean | null): FlagPillTally {
+  const t: FlagPillTally = { with: 0, withUp20: 0, others: 0, othersUp20: 0 }
+  for (const r of rows) {
+    const mark = has(r)
+    if (mark === null) continue
+    const up = reached(r, FLAG_UP20) ? 1 : 0
+    if (mark) {
+      t.with += 1
+      t.withUp20 += up
+    } else {
+      t.others += 1
+      t.othersUp20 += up
+    }
+  }
+  return t
+}
+
+/** Pulled back's record: the settled flags with a pullback reading. */
+export const pulledBackRecordOf = (settled: FlagResult[]): FlagPillTally =>
+  flagPillRecordOf(settled, (r) => (r.pullback === null ? null : isPulledBack(r)))
+
+/** Wide range's record: the settled flags with a range reading. */
+export const flagWideRangeRecordOf = (settled: FlagResult[]): FlagPillTally =>
+  flagPillRecordOf(settled, (r) => (r.ahRange === null ? null : isFlagWideRange(r)))
+
+/** "Pulled back: 2 of 3 reached +20%; others: 1 of 2" */
+export const flagPillRecordLine = (label: string, t: FlagPillTally): string => {
+  const n = (v: number) => v.toLocaleString('en-CA')
+  return `${label}: ${n(t.withUp20)} of ${n(t.with)} reached +${Math.round(FLAG_UP20 * 100)}%; others: ${n(t.othersUp20)} of ${n(t.others)}`
+}
 
 // ---------- The check after 20 nights ----------
 

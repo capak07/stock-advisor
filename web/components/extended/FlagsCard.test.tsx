@@ -10,6 +10,8 @@ import {
   FLAGS_PARTIAL_LINE,
   FLAGS_RECORD_LINE,
   FLAGS_TITLE,
+  FLAG_WIDE_RANGE_LINE,
+  PULLED_BACK_LINE,
   flagCheckLine,
   flagCheckOf,
   flagsFootLine,
@@ -58,6 +60,8 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   status: 'open',
   highChange: null,
   endChange: null,
+  pullback: null,
+  ahRange: null,
   ...over,
 })
 
@@ -69,6 +73,8 @@ const result = (over: Partial<FlagResult> = {}): FlagResult => ({
   dollarsByFlag: 310_000,
   highChange: 0.25,
   endChange: -0.05,
+  pullback: null,
+  ahRange: null,
   ...over,
 })
 
@@ -363,5 +369,85 @@ describe('Price now on a page left open', () => {
     expect(flagsUpdates(over)).toBeNull()
     expect(flagNowOf(row(), over)).toEqual({ kind: 'over' })
     expect(flagNowOf(row(), answer({ updates: 'early' }))).toEqual({ kind: 'wait' })
+  })
+})
+
+describe('the Pulled back and Wide range pills and records (2026-12-19)', () => {
+  /** A row's pills' test ids, in order. */
+  const pillsOf = (rowHtml: string): string[] => [...rowHtml.matchAll(/data-testid="(fl-pulled-back|fl-wide-range)"/g)].map((m) => m[1])
+
+  it('marks the flags with each reading over its line beside the symbol, thin ones too, with the fixed text as the tooltip', () => {
+    const rows = [
+      row({ symbol: 'ZP1', dollarsByFlag: 310_000, pullback: 0.85, ahRange: 0.4 }),
+      row({ symbol: 'ZP2', dollarsByFlag: 42_000, pullback: 0.914, ahRange: 0.313 }), // thin, both on the line
+      row({ symbol: 'ZP3', dollarsByFlag: 310_000, pullback: 0.95, ahRange: 0.2 }),
+      row({ symbol: 'ZP4', dollarsByFlag: 310_000, pullback: null, ahRange: null }), // before 0038, or no bar by the flag
+      row({ symbol: 'ZP5', dollarsByFlag: 310_000, pullback: 0.95, ahRange: 0.5 }),
+      row({ symbol: 'ZP6', dollarsByFlag: 310_000, pullback: 0.6, ahRange: null }),
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
+    expect(rowsOf(html).map(pillsOf)).toEqual([
+      ['fl-pulled-back', 'fl-wide-range'],
+      ['fl-pulled-back', 'fl-wide-range'],
+      [],
+      [],
+      ['fl-wide-range'],
+      ['fl-pulled-back'],
+    ])
+    const [first, thin] = rowsOf(html)
+    expect(thin).toContain('fl-thin')
+    // beside the symbol, before the name, in the stock's cell
+    const stock = cellOf(first, 'fl-stock')
+    expect(stock.indexOf('ZP1</a>')).toBeLessThan(stock.indexOf('data-testid="fl-pulled-back"'))
+    expect(stock.indexOf('data-testid="fl-wide-range"')).toBeLessThan(stock.indexOf('Zf One Corp'))
+    expect(text(first.match(/<span[^>]*data-testid="fl-pulled-back"[^>]*>(.*?)<\/span>/)?.[1] ?? '')).toBe('Pulled back')
+    expect(text(first.match(/<span[^>]*data-testid="fl-wide-range"[^>]*>(.*?)<\/span>/)?.[1] ?? '')).toBe('Wide range')
+    expect(text(first.match(/title="([^"]*)"[^>]*data-testid="fl-pulled-back"/)?.[1] ?? '')).toBe(PULLED_BACK_LINE)
+    expect(text(first.match(/title="([^"]*)"[^>]*data-testid="fl-wide-range"/)?.[1] ?? '')).toBe(FLAG_WIDE_RANGE_LINE)
+    // their own classes: never Short surge's, Heavy volume's or +5% Chance's Wide range
+    expect(first).toContain('chip fl-pulled')
+    expect(first).toContain('chip fl-wide')
+    expect(html).not.toMatch(/ch-(surge|heavy|wide)\b/)
+    expect(html).not.toMatch(/\b(buy|sell|should|will)\b/i)
+  })
+
+  it('marks an earlier night\'s flags too', () => {
+    const earlier = night({ night: '2026-12-04', resultDay: '2026-12-07', settledAt: iso('2026-12-07', '09:51') })
+    const html = renderToStaticMarkup(
+      <FlagsCard
+        data={data({
+          nights: [
+            { night: night(), rows: [row()] },
+            { night: earlier, rows: [row({ night: '2026-12-04', status: 'settled', highChange: 0.3, endChange: 0, pullback: 0.8, ahRange: 0.5 })] },
+          ],
+        })}
+      />,
+    )
+    const fold = html.split('data-testid="fl-earlier"')[1]
+    expect(pillsOf(fold)).toEqual(['fl-pulled-back', 'fl-wide-range'])
+  })
+
+  it('says each record under the record table: settled flags with the pill reaching +20%, against the others with a reading', () => {
+    const settled = [
+      result({ pullback: 0.85, ahRange: 0.4, highChange: 0.25 }),
+      result({ pullback: 0.9, ahRange: 0.1, highChange: 0.05 }),
+      result({ pullback: 0.95, ahRange: 0.35, highChange: 0.3 }),
+      result({ pullback: 0.99, ahRange: 0.2, highChange: 0.1 }),
+      result({ pullback: null, ahRange: null, highChange: 0.9 }), // no reading: on neither side
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ settled })} />)
+    expect(lineOf(html, 'fl-pulled-back-record')).toBe('Pulled back: 1 of 2 reached +20%; others: 1 of 2')
+    expect(lineOf(html, 'fl-wide-range-record')).toBe('Wide range: 2 of 2 reached +20%; others: 0 of 2')
+    // with the record: after its table, Pulled back first, then the small print with each pill's fixed text
+    const record = html.split('data-testid="fl-record"')[1]
+    expect(record.indexOf('</table>')).toBeLessThan(record.indexOf('fl-pulled-back-record'))
+    expect(record.indexOf('fl-pulled-back-record')).toBeLessThan(record.indexOf('fl-wide-range-record'))
+    expect(lineOf(html, 'fl-pulled-back-line')).toBe(PULLED_BACK_LINE)
+    expect(lineOf(html, 'fl-wide-range-line')).toBe(FLAG_WIDE_RANGE_LINE)
+    expect(record.indexOf('fl-record-line')).toBeLessThan(record.indexOf('fl-pulled-back-line'))
+
+    const none = renderToStaticMarkup(<FlagsCard data={data()} />)
+    expect(lineOf(none, 'fl-pulled-back-record')).toBe('Pulled back: 0 of 0 reached +20%; others: 0 of 0')
+    expect(lineOf(none, 'fl-wide-range-record')).toBe('Wide range: 0 of 0 reached +20%; others: 0 of 0')
   })
 })

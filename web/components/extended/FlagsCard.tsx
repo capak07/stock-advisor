@@ -5,9 +5,14 @@ import {
   FLAGS_NOTES,
   FLAGS_RECORD_LINE,
   FLAGS_TITLE,
+  FLAG_WIDE_RANGE_LINE,
+  PULLED_BACK_LINE,
   flagCheckLine,
   flagCheckOf,
+  flagPillRecordLine,
   flagRecord,
+  flagWideRangeRecordOf,
+  pulledBackRecordOf,
   type FlagTally,
   type FlagsData,
   type RefreshFlagsNow,
@@ -74,8 +79,10 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: Fla
 /**
  * The record of every settled flag (lib/afterhours-flags flagRecord), from the flag price: all flags (those whose
  * dollars were never read included), the not-thin and the thin ones, each with how many reached +20% and +50% and the
- * medians of the high through the 9:25 AM bar and of the 9:25 AM price. Under it, what is counted and the check after
- * 20 nights (flagCheckOf, flagCheckLine).
+ * medians of the high through the 9:25 AM bar and of the 9:25 AM price. Under it, one line per pill (2026-12-19): the
+ * settled flags with Pulled back, then with Wide range, reaching +20% against the other settled flags with that reading
+ * (pulledBackRecordOf, flagWideRangeRecordOf); then what is counted, each pill's fixed text and the check after 20
+ * nights (flagCheckOf, flagCheckLine).
  */
 function Record({ data }: { data: FlagsData }) {
   const record = flagRecord(data.settled)
@@ -113,9 +120,21 @@ function Record({ data }: { data: FlagsData }) {
           <RecordRow label="Thin" testId="fl-record-thin" t={record.thin} />
         </tbody>
       </table>
+      <p className="sub fl-pill-rec" data-testid="fl-pulled-back-record">
+        {flagPillRecordLine('Pulled back', pulledBackRecordOf(data.settled))}
+      </p>
+      <p className="sub fl-pill-rec" data-testid="fl-wide-range-record">
+        {flagPillRecordLine('Wide range', flagWideRangeRecordOf(data.settled))}
+      </p>
       <div className="ch-small">
         <p className="sub ch-fine" data-testid="fl-record-line">
           {FLAGS_RECORD_LINE}
+        </p>
+        <p className="sub ch-fine" data-testid="fl-pulled-back-line">
+          {PULLED_BACK_LINE}
+        </p>
+        <p className="sub ch-fine" data-testid="fl-wide-range-line">
+          {FLAG_WIDE_RANGE_LINE}
         </p>
         <p className="sub ch-fine" data-testid="fl-check">
           {flagCheckLine(flagCheckOf(data.allNights, data.settled))}

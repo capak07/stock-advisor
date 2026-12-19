@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { FLAGS_EMPTY_LINE, FLAGS_WAIT_LINE } from '../lib/afterhours-flags'
+import { FLAGS_EMPTY_LINE, FLAGS_WAIT_LINE, FLAG_WIDE_RANGE_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
 import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { addDays } from '../lib/dates'
@@ -194,6 +194,41 @@ test('a settled night shows each result from the flag price, and the record', as
   await expect(folds(page).first().getByTestId('fl-now')).toHaveCount(0)
 })
 
+test('Pulled back and Wide range mark their flags, thin ones too, and each has a record line', async ({ page }) => {
+  // Monday's night, settled: ZP01 (thin) pulled back to 0.85 of its high with a 40% range, reached +25%; ZP02 at 0.95
+  // and 20%, reached +10%; ZP03 with no reading, reached +50%; a split and a no-price flag with readings over both
+  // lines, never counted
+  await seedFlagNight({ flagged: 5, settledAt: '2026-11-24T14:51:00Z' })
+  await seedFlag({ symbol: 'ZP01', name: 'Zp One Inc', dollarsByFlag: 42_000, status: 'settled', highChange: 0.25, endChange: -0.05, pullback: 0.85, ahRange: 0.4 })
+  await seedFlag({ symbol: 'ZP02', name: 'Zp Two Inc', status: 'settled', highChange: 0.1, endChange: -0.1, pullback: 0.95, ahRange: 0.2 })
+  await seedFlag({ symbol: 'ZP03', name: 'Zp Three Inc', status: 'settled', highChange: 0.5, endChange: 0.1 })
+  await seedFlag({ symbol: 'ZP04', name: 'Zp Four Inc', status: 'void', pullback: 0.8, ahRange: 0.5 })
+  await seedFlag({ symbol: 'ZP05', name: 'Zp Five Inc', status: 'no_price', pullback: 0.8, ahRange: 0.5 })
+  await page.goto('/extended')
+
+  const flag = (symbol: string) => newestRows(page).filter({ has: page.locator('a.sym', { hasText: symbol }) })
+  const zp01 = flag('ZP01')
+  await expect(zp01).toHaveClass('fl-thin')
+  await expect(zp01.getByTestId('fl-pulled-back')).toHaveText('Pulled back')
+  await expect(zp01.getByTestId('fl-pulled-back')).toHaveAttribute('title', PULLED_BACK_LINE)
+  await expect(zp01.getByTestId('fl-wide-range')).toHaveText('Wide range')
+  await expect(zp01.getByTestId('fl-wide-range')).toHaveAttribute('title', FLAG_WIDE_RANGE_LINE)
+  expect(await zp01.locator('[data-testid^="fl-"][title]').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))).toEqual([
+    'fl-pulled-back',
+    'fl-wide-range',
+  ])
+  for (const symbol of ['ZP02', 'ZP03']) {
+    await expect(flag(symbol).getByTestId('fl-pulled-back')).toHaveCount(0)
+    await expect(flag(symbol).getByTestId('fl-wide-range')).toHaveCount(0)
+  }
+
+  const record = card(page).getByTestId('fl-record')
+  await expect(record.getByTestId('fl-pulled-back-record')).toHaveText('Pulled back: 1 of 1 reached +20%; others: 0 of 1')
+  await expect(record.getByTestId('fl-wide-range-record')).toHaveText('Wide range: 1 of 1 reached +20%; others: 0 of 1')
+  await expect(record.getByTestId('fl-pulled-back-line')).toHaveText(PULLED_BACK_LINE)
+  await expect(record.getByTestId('fl-wide-range-line')).toHaveText(FLAG_WIDE_RANGE_LINE)
+})
+
 test('after 20 counted nights the check says passed or failed', async ({ page }) => {
   // 20 nights from Mon Nov 2 (New York is on standard time: 21:06 UTC is 4:06 PM), each first checked at 4:06 PM and
   // settled, each with one flag that is not thin (the first 5 reaching +20%) and one thin flag (the first reaching it);
@@ -259,7 +294,10 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   const fri = { night: '2026-11-20' }
   await seedFlagNight({ ...fri, resultDay: '2026-11-23', closeAt: '2026-11-20T21:00:00Z', firstCutoff: '2026-11-20T21:06:20Z', lastCutoff: '2026-11-21T11:56:20Z', settledAt: '2026-11-23T14:51:00Z' })
   await seedFlag({ ...fri, symbol: 'ZH05', name: 'A Rather Long Company Name Holdings Inc', listedAt: '2026-11-20T21:36:20Z', base: 0.399, listedPrice: 0.5421, listedMove: 0.3586, dollarsByFlag: 42_000, status: 'settled', highChange: -0.0123, endChange: -0.1234 })
+  // every flag carries both pills beside its symbol, the widest stock cell
+  await sql`update afterhours_flags set pullback = 0.85, ah_range = 0.4`
   await page.goto('/extended')
+  await expect(newestRows(page).getByTestId('fl-wide-range')).toHaveCount(4)
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('fl-row').first()).toBeVisible()
   await expect(newestRows(page).nth(3).getByTestId('fl-now')).toContainText('US$112.00')

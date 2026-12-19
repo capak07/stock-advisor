@@ -1287,11 +1287,16 @@ def test_insert_plus5_picks_stores_the_model_rank_and_premarket_columns(db):
 
 
 def test_insert_plus5_picks_stores_the_short_columns(db):
-    surged = plus5_pick(short_ratio=0.512345, short_dev=0.1875)
+    surged = plus5_pick(short_ratio=0.512345, short_dev=0.1875, pm_dollars=4123456.5, vol_ratio=3.875,
+                        pm_range=0.3125)
     assert repo.insert_plus5_picks(db, [surged, plus5_pick(rank=2, symbol="ZBBB")]) == 2
-    first, second = db.execute("select short_ratio, short_dev from plus5_picks order by rank").fetchall()
+    first, second = db.execute(
+        "select short_ratio, short_dev, pm_dollars, vol_ratio, pm_range from plus5_picks order by rank").fetchall()
     assert (float(first["short_ratio"]), float(first["short_dev"])) == (0.512345, 0.1875)
+    assert (float(first["pm_dollars"]), float(first["vol_ratio"]), float(first["pm_range"])) == (
+        4123456.5, 3.875, 0.3125)
     assert (second["short_ratio"], second["short_dev"]) == (None, None)
+    assert (second["pm_dollars"], second["vol_ratio"], second["pm_range"]) == (None, None, None)
 
 
 def test_unsettled_plus5_picks_are_the_open_ones_in_day_and_rank_order(db):

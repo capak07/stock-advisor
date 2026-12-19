@@ -120,6 +120,24 @@ def test_fetch_retries_then_notes_a_failing_day():
     assert len(notes) == 1 and notes[0].startswith("2026-12-15") and "503" in notes[0]
 
 
+def test_fetch_retries_then_notes_a_request_error_on_one_day():  # a bad body or a redirect loop, not a dead line
+    good, bad = date(2026, 12, 17), date(2026, 12, 16)
+    calls = {good: 0, bad: 0}
+    by_url = {short.URL.format(d): d for d in calls}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        day = by_url[str(request.url)]
+        calls[day] += 1
+        if day == bad:
+            raise httpx.DecodingError("bad gzip", request=request)
+        return httpx.Response(200, text=f"{HEADER}\n20261217|ZAAA|300|0|20000|B,Q,N\n")
+
+    data, notes = short.fetch_short_volume([good, bad], {"ZAAA"}, client_of(handler))
+    assert data == {good: {"ZAAA": (300.0, 20000.0)}}  # the other day is kept
+    assert calls == {good: 1, bad: 3}  # 2 retries
+    assert notes == ["2026-12-16: DecodingError"]
+
+
 def test_readings_uses_t_and_the_20_sessions_before_it():
     t = date(2026, 12, 17)  # a Thursday session
     asked = []

@@ -26,7 +26,7 @@ MIN_LOOKBACK = 10
 
 USER_AGENT = "stock-advisor-pipeline"
 TIMEOUT = 15.0  # seconds per file
-RETRIES = 2  # on 429, 5xx and transport errors
+RETRIES = 2  # on 429, 5xx and request errors
 RETRY_WAIT = 1.0  # seconds, times the attempt number
 WORKERS = 4  # files fetched at a time
 _LEFT_OUT = (403, 404)  # FINRA's answer for a day with no file
@@ -68,7 +68,7 @@ def _fetch_day(day: date, symbols: set[str], client: httpx.Client) -> tuple[DayD
             _sleep(RETRY_WAIT * attempt)
         try:
             resp = client.get(url, timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:  # a dead line, a bad body, a redirect loop: that day only
             reason = type(exc).__name__
             continue
         status = resp.status_code

@@ -402,6 +402,9 @@ describe('Pulled back and Wide range (2026-12-19)', () => {
     expect(flagPillRecordLine('Wide range', { with: 1_200, withUp20: 480, others: 0, othersUp20: 0 })).toBe(
       'Wide range: 480 of 1,200 reached +20%; others: 0 of 0',
     )
+    // before any settled flag has a reading: the +5% records' empty wording, not "0 of 0"
+    expect(flagPillRecordLine('Pulled back', { with: 0, withUp20: 0, others: 0, othersUp20: 0 })).toBe('Pulled back: none settled yet')
+    expect(flagPillRecordLine('Wide range', { with: 0, withUp20: 0, others: 0, othersUp20: 0 })).toBe('Wide range: none settled yet')
   })
 })
 

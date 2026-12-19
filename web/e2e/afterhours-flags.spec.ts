@@ -183,6 +183,9 @@ test('a settled night shows each result from the flag price, and the record', as
   expect(await recordCells(page, 'fl-record-notthin')).toEqual(['1', '1 of 1', '0 of 1', '+31.2%', '−8.0%'])
   expect(await recordCells(page, 'fl-record-thin')).toEqual(['1', '0 of 1', '0 of 1', '+5.0%', '−10.0%'])
   await expect(card(page).getByTestId('fl-record-label')).toHaveText('since Nov 20 · 2 nights')
+  // no settled flag has a pullback or range reading yet
+  await expect(card(page).getByTestId('fl-pulled-back-record')).toHaveText('Pulled back: none settled yet')
+  await expect(card(page).getByTestId('fl-wide-range-record')).toHaveText('Wide range: none settled yet')
   // Friday's night was first checked after 4:35 PM: Monday's alone counts
   await expect(card(page).getByTestId('fl-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
 

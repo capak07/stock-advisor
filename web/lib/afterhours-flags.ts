@@ -415,8 +415,10 @@ export const pulledBackRecordOf = (settled: FlagResult[]): FlagPillTally =>
 export const flagWideRangeRecordOf = (settled: FlagResult[]): FlagPillTally =>
   flagPillRecordOf(settled, (r) => (r.ahRange === null ? null : isFlagWideRange(r)))
 
-/** "Pulled back: 2 of 3 reached +20%; others: 1 of 2" */
+/** "Pulled back: 2 of 3 reached +20%; others: 1 of 2"; "Pulled back: none settled yet" before any settled flag has a
+ * reading (the +5% records' wording). */
 export const flagPillRecordLine = (label: string, t: FlagPillTally): string => {
+  if (t.with + t.others === 0) return `${label}: none settled yet`
   const n = (v: number) => v.toLocaleString('en-CA')
   return `${label}: ${n(t.withUp20)} of ${n(t.with)} reached +${Math.round(FLAG_UP20 * 100)}%; others: ${n(t.othersUp20)} of ${n(t.others)}`
 }

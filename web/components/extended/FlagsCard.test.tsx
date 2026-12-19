@@ -447,7 +447,7 @@ describe('the Pulled back and Wide range pills and records (2026-12-19)', () => 
     expect(record.indexOf('fl-record-line')).toBeLessThan(record.indexOf('fl-pulled-back-line'))
 
     const none = renderToStaticMarkup(<FlagsCard data={data()} />)
-    expect(lineOf(none, 'fl-pulled-back-record')).toBe('Pulled back: 0 of 0 reached +20%; others: 0 of 0')
-    expect(lineOf(none, 'fl-wide-range-record')).toBe('Wide range: 0 of 0 reached +20%; others: 0 of 0')
+    expect(lineOf(none, 'fl-pulled-back-record')).toBe('Pulled back: none settled yet')
+    expect(lineOf(none, 'fl-wide-range-record')).toBe('Wide range: none settled yet')
   })
 })

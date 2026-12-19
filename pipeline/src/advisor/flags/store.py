@@ -126,10 +126,18 @@ def dollars_due(conn: psycopg.Connection, listed_by: datetime) -> list[dict]:
     ).fetchall()
 
 
-def set_dollars(conn: psycopg.Connection, id: int, dollars: float, sip_listed_price: float | None) -> None:
-    """Store a flag's US$ traded by the flag and Alpaca's price at the listing, once: a stored value is fixed."""
+def set_dollars(
+    conn: psycopg.Connection,
+    id: int,
+    dollars: float,
+    sip_listed_price: float | None,
+    pullback: float | None,
+    ah_range: float | None,
+) -> None:
+    """Store a flag's US$ traded by the flag, Alpaca's price at the listing, and its pullback and after-hours range by
+    the flag (migration 0038), once: a stored value is fixed."""
     conn.execute(
-        "update afterhours_flags set dollars_by_flag = %s, sip_listed_price = %s, dollars_at = now()"
-        " where id = %s and dollars_at is null",
-        (dollars, sip_listed_price, id),
+        "update afterhours_flags set dollars_by_flag = %s, sip_listed_price = %s, pullback = %s, ah_range = %s,"
+        " dollars_at = now() where id = %s and dollars_at is null",
+        (dollars, sip_listed_price, pullback, ah_range, id),
     )

@@ -3,6 +3,8 @@
 - The thin mark's dollars (`dollars_by`): close times volume summed over the window bars (from T's close to 8:00 PM,
   then from D's 4:00 AM) complete by the flag's met bar, as the study summed them.
 - The cross-check price (`sip_price_at`): the close of the last window bar complete at the listing.
+- The pullback (`pullback_by`) and the range (`range_by`) by the flag's met bar, over the same window bars, each high
+  guarded as in the result (`_high`, with the close of the bar before it).
 - The settled result (`result`): the highest five-minute high from the bar in progress at the listing through D's
   9:25 AM bar, a high more than twice both its close and the previous bar's close counted as its close (the study's
   bad-print guard), and the close of the last bar at or before D's 9:25 AM bar, both from the flag price.
@@ -60,6 +62,34 @@ def _high(bar: SipBar, prev_close: float | None) -> float:
     over_own = bar.high > BAD_PRINT_X * bar.close
     over_prev = prev_close is None or bar.high > BAD_PRINT_X * prev_close
     return bar.close if over_own and over_prev else bar.high
+
+
+def _guarded_highs(done: Sequence[SipBar]) -> list[float]:
+    """Each bar's guarded high (`_high`), with the close of the bar before it in `done` (none for the first)."""
+    return [_high(b, done[i - 1].close if i else None) for i, b in enumerate(done)]
+
+
+def pullback_by(bars: Sequence[SipBar], night: Night, met_at: datetime) -> float | None:
+    """The last close of the window bars complete at `met_at` over their highest guarded high; None without one."""
+    done = _complete(bars, night, met_at)
+    if not done:
+        return None
+    return done[-1].close / max(_guarded_highs(done))
+
+
+def range_by(bars: Sequence[SipBar], night: Night, met_at: datetime) -> float | None:
+    """The range of the window bars complete at `met_at`: their highest guarded high less their lowest low (a bar
+    without a low counts its close), over their VWAP (volume times price over volume, the price vw when it is above 0,
+    else the close). None with fewer than 2 such bars, or when none of them traded a share."""
+    done = _complete(bars, night, met_at)
+    if len(done) < 2:
+        return None
+    shares = sum(b.volume for b in done)
+    if shares <= 0:
+        return None
+    vwap = sum(b.volume * (b.vw if b.vw is not None and b.vw > 0 else b.close) for b in done) / shares
+    low = min(b.close if b.low is None else b.low for b in done)
+    return (max(_guarded_highs(done)) - low) / vwap
 
 
 def _bar_at(t: datetime) -> datetime:

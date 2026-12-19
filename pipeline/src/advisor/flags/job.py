@@ -305,7 +305,9 @@ def settle(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | None, 
 
 def fill_dollars(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | None) -> dict:
     """Read the thin mark of every open or settled flag listed at least `LAG` ago whose dollars are not read yet: the
-    dollars traded by its met bar (`results.dollars_by`) and Alpaca's price at its listing (`results.sip_price_at`).
+    dollars traded by its met bar (`results.dollars_by`), Alpaca's price at its listing (`results.sip_price_at`), and
+    its pullback and range by the met bar (`results.pullback_by`, `results.range_by`; None without a complete bar, the
+    range also with only one), all in the same once-only write.
 
     One `fetch` a night, from T's close to `LAG` ago (never past D's 9:30 AM). Returns {} when nothing is due;
     `dollars_skipped` without keys; else `dollars_filled` (rows written, in one transaction) and `dollars_error`
@@ -317,7 +319,7 @@ def fill_dollars(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | 
     if fetch is None:
         return {"dollars_skipped": NO_KEYS}
     out: dict = {}
-    writes: list[tuple[int, float, float | None]] = []
+    writes: list[tuple[int, float, float | None, float | None, float | None]] = []
     for its in _by_night(rows).values():
         night = _night_of(its[0])
         symbols = sorted({row["symbol"] for row in its})
@@ -328,11 +330,13 @@ def fill_dollars(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | 
             continue
         for row in its:
             bars = got.get(row["symbol"], [])
-            writes.append((row["id"], results.dollars_by(bars, night, row["met_at"]),
-                           results.sip_price_at(bars, night, row["listed_at"])))
+            met_at = row["met_at"]
+            writes.append((row["id"], results.dollars_by(bars, night, met_at),
+                           results.sip_price_at(bars, night, row["listed_at"]),
+                           results.pullback_by(bars, night, met_at), results.range_by(bars, night, met_at)))
     with conn.transaction():
-        for row_id, dollars, price in writes:
-            store.set_dollars(conn, row_id, dollars, price)
+        for row_id, dollars, price, pullback, ah_range in writes:
+            store.set_dollars(conn, row_id, dollars, price, pullback, ah_range)
     return {"dollars_filled": len(writes), **out}
 
 

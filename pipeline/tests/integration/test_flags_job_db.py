@@ -24,9 +24,10 @@ STORED = {item["symbol"]: item["response"][0]
           for item in json.loads(_FIXTURE.read_text(encoding="utf-8"))["spark"]["result"]}
 
 
-def sip(day: date, hh: int, mm: int, close: float, volume: float, high: float | None = None) -> SipBar:
+def sip(day: date, hh: int, mm: int, close: float, volume: float, high: float | None = None,
+        low: float | None = None, vw: float | None = None) -> SipBar:
     """One consolidated five-minute bar starting at hh:mm New York time on `day` (its high the close unless given)."""
-    return SipBar(et(day, hh, mm).astimezone(UTC), close if high is None else high, close, volume)
+    return SipBar(et(day, hh, mm).astimezone(UTC), close if high is None else high, close, volume, low, vw)
 
 
 class Calls:
@@ -164,6 +165,26 @@ def test_the_thin_mark_waits_16_minutes_then_is_read_once(db):
     assert (float(fgl["dollars_by_flag"]), fgl["sip_listed_price"]) == (pytest.approx(73_500.0), Decimal("1.29"))
     run(db, et(T, 17, 1), calls)  # FGL read; TWG (listed 4:51 PM) not 16 minutes old: no request
     assert len(calls.sips) == 1
+
+
+def test_the_thin_mark_stores_the_pullback_and_range_once_and_none_for_a_flag_without_a_complete_bar(db):
+    universe(db, STORED)
+    calls = Calls(STORED)
+    calls.sip_bars = {"FGL": [sip(T, 16, 20, 1.1, 100, high=1.2, low=0.9, vw=1.0),
+                              sip(T, 16, 30, 1.2, 100, high=1.3, low=1.0, vw=1.2),
+                              sip(T, 16, 35, 9.0, 9e6, high=9.5, low=0.1, vw=9.0)]}  # ends after FGL's met bar
+    run(db, et(T, 16, 36), calls)  # FGL met by its 4:35 PM bar
+    run(db, et(T, 16, 41), calls)  # TWG met by its 4:40 PM bar: Alpaca has no bar for it
+    assert run(db, et(T, 16, 57), calls)["dollars_filled"] == 2
+    got = flags(db)
+    fgl, twg = got["FGL"], got["TWG"]
+    assert float(fgl["pullback"]) == pytest.approx(1.2 / 1.3) and float(fgl["ah_range"]) == pytest.approx(0.4 / 1.1)
+    assert float(fgl["dollars_by_flag"]) == pytest.approx(230.0)
+    assert (twg["pullback"], twg["ah_range"], twg["dollars_by_flag"]) == (None, None, 0) and twg["dollars_at"]
+    calls.sip_bars = {"FGL": [sip(T, 16, 20, 0.5, 100, high=3.0, low=0.1, vw=0.5)],
+                      "TWG": [sip(T, 16, 30, 2.0, 100, high=2.5, low=1.5, vw=2.0)]}
+    run(db, et(T, 17, 30), calls)  # both read: never asked again, never overwritten
+    assert len(calls.sips) == 1 and flags(db) == got
 
 
 def test_without_alpacas_keys_flags_are_still_listed_and_the_summary_says_so(db):

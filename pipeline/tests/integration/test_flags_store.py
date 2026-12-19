@@ -57,11 +57,21 @@ def test_dollars_are_due_once_the_listing_is_old_enough_and_are_stored_once(db):
                          end_925=2.2, end_change=-0.08)
     assert [r["symbol"] for r in store.dollars_due(db, et(T, 16, 40))] == ["ZAA"]  # settled rows still get it
     with db.transaction():
-        store.set_dollars(db, zaa, 85_000.0, 2.41)
-        store.set_dollars(db, zaa, 1.0, None)  # fixed once stored
+        store.set_dollars(db, zaa, 85_000.0, 2.41, 0.9, 0.35)
+        store.set_dollars(db, zaa, 1.0, None, 0.1, 0.9)  # fixed once stored
     row = flags(db)["ZAA"]
     assert (row["dollars_by_flag"], row["sip_listed_price"]) == (85_000, Decimal("2.41")) and row["dollars_at"]
+    assert (row["pullback"], row["ah_range"]) == (Decimal("0.9"), Decimal("0.35"))
     assert store.dollars_due(db, et(T, 16, 40)) == []
+
+
+def test_a_flag_without_a_complete_bar_stores_no_pullback_and_no_range(db):
+    with db.transaction():
+        store.store_build(db, night(), [stock("ZAA")])
+    with db.transaction():
+        store.set_dollars(db, flags(db)["ZAA"]["id"], 0.0, None, None, None)
+    row = flags(db)["ZAA"]
+    assert (row["pullback"], row["ah_range"], row["dollars_by_flag"]) == (None, None, 0) and row["dollars_at"]
 
 
 def test_a_night_closes_once_none_of_its_flags_is_open_and_an_empty_night_closes_too(db):

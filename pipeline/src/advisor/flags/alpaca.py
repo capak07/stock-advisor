@@ -33,12 +33,19 @@ LAG = timedelta(minutes=16)  # Alpaca's free plan delays consolidated bars 15 mi
 
 @dataclass(frozen=True)
 class SipBar:
-    """One consolidated five-minute bar: its start (UTC, as Alpaca gives it), high, close and volume in shares."""
+    """One consolidated five-minute bar: its start (UTC, as Alpaca gives it), high, close, volume in shares, low and
+    volume-weighted price (`vw`). Low and vw are None when Alpaca leaves them out (or a caller does not give them)."""
 
     start: datetime
     high: float
     close: float
     volume: float
+    low: float | None = None
+    vw: float | None = None
+
+
+def _optional(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 # (symbols, start, end) -> each symbol's five-minute bars, oldest first; a symbol with none left out.
@@ -52,7 +59,8 @@ def _utc(t: datetime) -> str:
 def sip_bars(
     client: httpx.Client, key_id: str, secret: str, symbols: Sequence[str], start: datetime, end: datetime,
 ) -> dict[str, list[SipBar]]:
-    """Consolidated five-minute bars from Alpaca (raw prices), per symbol as asked; raises on an error answer."""
+    """Consolidated five-minute bars from Alpaca (raw prices), per symbol as asked; raises on an error answer. A bar
+    without a low (`l`) or a volume-weighted price (`vw`) has None there."""
     by_alpaca = {_alpaca(s): s for s in symbols}
     out: dict[str, list[SipBar]] = {}
     for i in range(0, len(symbols), BATCH):
@@ -77,7 +85,7 @@ def sip_bars(
                     continue
                 out.setdefault(by_alpaca.get(name, name), []).extend(
                     SipBar(datetime.fromisoformat(b["t"].replace("Z", "+00:00")), float(b["h"]), float(b["c"]),
-                           float(b["v"]))
+                           float(b["v"]), _optional(b.get("l")), _optional(b.get("vw")))
                     for b in bars)
             token = body.get("next_page_token")
             if not token:

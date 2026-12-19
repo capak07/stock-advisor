@@ -31,8 +31,8 @@ def test_sip_bars_asks_alpacas_raw_consolidated_bars_with_the_keys_in_headers_an
     start, end = NIGHT.close_at, et(D, 9, 30)
     got = alpaca.sip_bars(client, KEY_ID, SECRET, ["BRK-B", "ZAA"], start, end)
     assert got == {
-        "BRK-B": [SipBar(datetime(2026, 12, 7, 21, 20, tzinfo=UTC), 2.6, 2.5, 1200.0)],
-        "ZAA": [SipBar(datetime(2026, 12, 7, 21, 25, tzinfo=UTC), 3.0, 2.9, 500.0)],
+        "BRK-B": [SipBar(datetime(2026, 12, 7, 21, 20, tzinfo=UTC), 2.6, 2.5, 1200.0, 2.5)],
+        "ZAA": [SipBar(datetime(2026, 12, 7, 21, 25, tzinfo=UTC), 3.0, 2.9, 500.0, 2.9)],
     }
     first = seen[0]
     assert first.url.host == "data.alpaca.markets" and first.url.path == "/v2/stocks/bars"
@@ -42,6 +42,22 @@ def test_sip_bars_asks_alpacas_raw_consolidated_bars_with_the_keys_in_headers_an
     assert first.headers["APCA-API-KEY-ID"] == KEY_ID and first.headers["APCA-API-SECRET-KEY"] == SECRET
     assert KEY_ID not in str(first.url) and SECRET not in str(first.url)
     assert seen[1].url.params["page_token"] == "next1"
+
+
+def test_sip_bars_reads_each_bars_low_and_vwap_and_a_missing_one_is_none():
+    page = {"bars": {"ZAA": [
+        {"t": "2026-12-07T21:20:00Z", "o": 2.5, "h": 2.6, "l": 2.4, "c": 2.5, "v": 1200, "vw": 2.53},
+        {"t": "2026-12-07T21:25:00Z", "o": 2.5, "h": 2.7, "c": 2.6, "v": 300},  # no low, no vwap
+    ]}, "next_page_token": None}
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=page)))
+    [first, second] = alpaca.sip_bars(client, KEY_ID, SECRET, ["ZAA"], NIGHT.close_at, et(D, 9, 30))["ZAA"]
+    assert (first.high, first.low, first.close, first.volume, first.vw) == (2.6, 2.4, 2.5, 1200.0, 2.53)
+    assert (second.low, second.vw) == (None, None)
+
+
+def test_a_sip_bar_made_without_a_low_or_a_vwap_has_none():
+    got = SipBar(datetime(2026, 12, 7, 21, 20, tzinfo=UTC), 2.6, 2.5, 1200.0)
+    assert (got.low, got.vw) == (None, None)
 
 
 def test_sip_bars_leaves_out_a_symbol_with_no_bar():

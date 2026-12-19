@@ -7,14 +7,22 @@ import pytest
 
 from advisor.flags import alpaca, results
 from advisor.flags.alpaca import SipBar
-from advisor.flags.results import dollars_by, result, settle_through, sip_price_at
+from advisor.flags.results import (
+    dollars_by,
+    pullback_by,
+    range_by,
+    result,
+    settle_through,
+    sip_price_at,
+)
 from flags_data import NIGHT, D, T, et
 
 
-def bar(day: date, hh: int, mm: int, close: float, volume: float = 1000.0, high: float | None = None) -> SipBar:
+def bar(day: date, hh: int, mm: int, close: float, volume: float = 1000.0, high: float | None = None,
+        low: float | None = None, vw: float | None = None) -> SipBar:
     """A five-minute bar starting at hh:mm New York on `day`, as Alpaca gives it (UTC)."""
     start: datetime = et(day, hh, mm).astimezone(UTC)
-    return SipBar(start, close if high is None else high, close, volume)
+    return SipBar(start, close if high is None else high, close, volume, low, vw)
 
 
 def test_the_numbers():
@@ -70,6 +78,54 @@ def test_no_bar_after_the_listing_keeps_the_flag_price_and_the_last_close():
     got = result([bar(T, 16, 20, 2.38)], NIGHT, et(T, 16, 26), 2.4)
     assert (got["high"], got["high_at"], got["high_change"]) == (2.4, None, 0.0)
     assert (got["end_925"], got["end_change"]) == (2.38, pytest.approx(2.38 / 2.4 - 1))
+
+
+def test_the_pullback_is_the_last_close_over_the_highest_guarded_high_by_the_met_bar():
+    bars = [bar(T, 16, 20, 0.95, high=1.0), bar(T, 16, 25, 1.00, high=1.20), bar(T, 16, 30, 1.02, high=1.05),
+            bar(T, 16, 35, 0.50, high=9.0)]  # ends after the met bar: left out
+    assert pullback_by(bars, NIGHT, et(T, 16, 35)) == pytest.approx(1.02 / 1.20, abs=1e-9)
+
+
+def test_the_range_is_the_highest_guarded_high_less_the_lowest_low_over_the_vwap():
+    bars = [bar(T, 16, 20, 1.1, 100, high=1.2, low=0.9, vw=1.0), bar(T, 16, 25, 1.2, 100, high=1.3, low=1.0, vw=1.2),
+            bar(T, 16, 30, 5.0, 9e6, high=6.0, low=0.1, vw=5.0)]  # ends after the met bar: left out
+    assert range_by(bars, NIGHT, et(T, 16, 30)) == pytest.approx(0.4 / 1.1, abs=1e-9)
+
+
+def test_the_range_prices_a_bar_at_its_close_without_a_vw_and_takes_its_close_without_a_low():
+    bars = [bar(T, 16, 20, 1.0, 100, high=1.1, vw=None), bar(T, 16, 25, 2.0, 300, high=2.0, low=0.8, vw=0.0)]
+    assert range_by(bars, NIGHT, et(T, 16, 30)) == pytest.approx((2.0 - 0.8) / 1.75, abs=1e-9)
+    without_low = [bar(T, 16, 20, 1.0, 100, high=1.1), bar(T, 16, 25, 1.2, 100, high=1.3)]
+    assert range_by(without_low, NIGHT, et(T, 16, 30)) == pytest.approx((1.3 - 1.0) / 1.1, abs=1e-9)
+
+
+def test_a_bad_print_counts_as_its_close_in_the_pullback_and_the_range():
+    bars = [bar(T, 16, 20, 1.0, 100, high=1.1, low=0.9, vw=1.0),
+            bar(T, 16, 25, 1.0, 100, high=5.0, low=1.0, vw=1.0)]  # over 2 x 1.0 and 2 x the close before: 1.0
+    assert pullback_by(bars, NIGHT, et(T, 16, 30)) == pytest.approx(1.0 / 1.1, abs=1e-9)
+    assert range_by(bars, NIGHT, et(T, 16, 30)) == pytest.approx(0.2, abs=1e-9)
+    first = [bar(T, 16, 20, 1.0, 100, high=5.0, low=1.0, vw=1.0), bar(T, 16, 25, 1.0, 100, low=1.0, vw=1.0)]
+    assert pullback_by(first, NIGHT, et(T, 16, 30)) == pytest.approx(1.0)  # no bar before it: guarded by its own
+
+
+def test_without_a_complete_bar_both_are_none_and_one_bar_has_a_pullback_but_no_range():
+    later = [bar(T, 16, 35, 2.0, high=2.2, low=1.9, vw=2.0)]
+    for bars in ([], later):
+        assert pullback_by(bars, NIGHT, et(T, 16, 35)) is None and range_by(bars, NIGHT, et(T, 16, 35)) is None
+    one = [bar(T, 16, 20, 1.8, high=2.0, low=1.7, vw=1.9)]
+    assert pullback_by(one, NIGHT, et(T, 16, 35)) == pytest.approx(0.9) and range_by(one, NIGHT, et(T, 16, 35)) is None
+
+
+def test_the_range_is_none_when_no_share_traded():
+    bars = [bar(T, 16, 20, 1.0, 0, high=1.1, low=0.9), bar(T, 16, 25, 1.0, 0, high=1.2, low=0.8)]
+    assert range_by(bars, NIGHT, et(T, 16, 30)) is None
+
+
+def test_a_bar_in_the_hours_between_8_pm_and_4_am_is_left_out_of_both():
+    bars = [bar(T, 19, 55, 1.0, 100, high=1.0, vw=1.0), bar(D, 3, 55, 0.2, 9e6, high=3.0, low=0.1, vw=0.2),
+            bar(D, 4, 0, 0.9, 100, high=1.0, vw=0.9)]
+    assert pullback_by(bars, NIGHT, et(D, 4, 5)) == pytest.approx(0.9, abs=1e-9)
+    assert range_by(bars, NIGHT, et(D, 4, 5)) == pytest.approx(0.1 / 0.95, abs=1e-9)
 
 
 @pytest.mark.parametrize(("now", "through"), [

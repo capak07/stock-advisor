@@ -11,6 +11,7 @@ import {
   comparisonOf,
   orderChangedLine,
   recordOf,
+  shortSurgeRecordOf,
   strongRecordOf,
 } from '@/lib/chance'
 import { loadChance } from '@/lib/data/chance'
@@ -79,6 +80,7 @@ export default async function ChancePage() {
             model={model}
             best={bestRecordOf(settled)}
             strong={strongRecordOf(settled)}
+            shortSurge={shortSurgeRecordOf(settled)}
           />
           {earlier.length > 0 && (
             <section className="card card-pad enter" aria-labelledby="chance-earlier-h">

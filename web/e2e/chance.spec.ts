@@ -8,6 +8,7 @@ import {
   MODEL_PAGE_LINE,
   MODEL_TOP_LINE,
   PREMARKET_ORDER_LINE,
+  SHORT_SURGE_LINE,
   STUDY_LINE,
   type ChanceStatus,
 } from '../lib/chance'
@@ -24,7 +25,8 @@ const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId)
  * A morning of 30 made-up picks (ZQ1-ZQ30 by rank). Ranked by the pre-market move: rank r is the model's
  * `modelOf(r)`th (by default the (31 - r)th), all priced at 8:25 AM (+12.3% on ZQ1, a point less each rank) but
  * ZQ2 (no trades). A fallback morning: rank = model rank, all but the first 3 failed. `status` gives each rank's
- * settled outcome; `moveOf` each priced rank's move (a fraction).
+ * settled outcome; `moveOf` each priced rank's move (a fraction); `shortDevOf` each rank's short-sale share above its
+ * 20-session average (a fraction; none by default).
  */
 async function seedMorning(
   day: string,
@@ -33,16 +35,19 @@ async function seedMorning(
     status,
     modelOf = (rank) => 31 - rank,
     moveOf = (rank) => 0.133 - rank / 100,
+    shortDevOf = () => null,
   }: {
     fallback?: boolean
     status?: (rank: number) => ChanceStatus
     modelOf?: (rank: number) => number
     moveOf?: (rank: number) => number
+    shortDevOf?: (rank: number) => number | null
   } = {},
 ) {
   for (let rank = 1; rank <= 30; rank++) {
     const premarketStatus: PremarketStatus = fallback ? (rank <= 3 ? 'priced' : 'failed') : rank === 2 ? 'no_trades' : 'priced'
     const priced = premarketStatus === 'priced'
+    const shortDev = shortDevOf(rank)
     await seedPlus5Pick({
       day,
       rank,
@@ -55,6 +60,8 @@ async function seedMorning(
       premarketPrice: priced ? 1.5 : null,
       premarketMove: priced ? moveOf(rank) : null,
       premarketAt: priced ? nyAt(day, '08:25').toISOString() : null,
+      shortRatio: shortDev === null ? null : 0.4 + shortDev,
+      shortDev,
     })
   }
 }
@@ -379,4 +386,38 @@ test("Strong: stocks in the model's top 10 up 20%+ before the open get a pill, e
   await expect(page.getByTestId('chance-list')).toHaveCount(1)
   await expect(page.getByTestId('chance-strong')).toHaveCount(0)
   await expect(page.getByTestId('chance-strong-record')).toHaveCount(0)
+})
+
+test('Short surge: a top-3 stock far above its short-sale average gets a pill, earlier mornings too, with its record', async ({ page }) => {
+  await seedPlus5Model()
+  // on both mornings (ranked by the pre-market move) ZQ2 and ZQ5 are 20 points above their 20-session short-sale share:
+  // ZQ2 is in the top 3, ZQ5 is not. Yesterday's settled at +10% (2.00 -> 2.20).
+  const surge = { shortDevOf: (rank: number) => (rank === 2 || rank === 5 ? 0.2 : null) }
+  await seedMorning(today(), surge)
+  await seedMorning(lastWeekday(), { ...surge, status: () => 'hit' })
+
+  await page.goto('/chance')
+  const rows = lists(page).getByTestId('chance-pick')
+  const pill = lists(page).getByTestId('chance-short-surge')
+  await expect(pill).toHaveCount(1)
+  await expect(pill).toHaveText('Short surge')
+  await expect(pill).toHaveAttribute('title', SHORT_SURGE_LINE)
+  await expect(rows.nth(1)).toContainText('ZQ2')
+  await expect(rows.nth(1).getByTestId('chance-short-surge')).toBeVisible()
+  await expect(rows.nth(4)).toContainText('ZQ5')
+  await expect(rows.nth(4).getByTestId('chance-short-surge')).toHaveCount(0)
+
+  const fold = folds(page).first()
+  await fold.locator('summary').click()
+  await expect(fold.getByTestId('chance-short-surge')).toHaveCount(1)
+  await expect(fold.getByTestId('chance-pick').nth(1).getByTestId('chance-short-surge')).toBeVisible()
+
+  await expect(page.getByTestId('chance-short-surge-record')).toHaveText('Short surge: 1 settled · high +5% on 1 · +10% on 1')
+  await expect(page.getByTestId('chance-short-surge-line')).toHaveText(SHORT_SURGE_LINE)
+  await expect(page.locator('main')).not.toContainText(/\bbuy\b|will rise|recommend/i)
+
+  await page.goto('/chance-model')
+  await expect(page.getByTestId('chance-list')).toHaveCount(1)
+  await expect(page.getByTestId('chance-short-surge')).toHaveCount(0)
+  await expect(page.getByTestId('chance-short-surge-record')).toHaveCount(0)
 })

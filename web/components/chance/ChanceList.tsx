@@ -8,9 +8,11 @@ import {
   BEST_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
+  SHORT_SURGE_LINE,
   STRONG_LINE,
   bestOf,
   dayHighPct,
+  isShortSurge,
   isStrong,
   listedRankLine,
   modelOrderOf,
@@ -83,6 +85,13 @@ const StrongPill = () => (
   </span>
 )
 
+/** The Short surge pill (2026-12-19, lib/chance isShortSurge): after any Best or Strong pill on the same stock. */
+const ShortSurgePill = () => (
+  <span className="chip ch-surge" title={SHORT_SURGE_LINE} data-testid="chance-short-surge">
+    Short surge
+  </span>
+)
+
 function Row({
   p,
   place,
@@ -90,6 +99,7 @@ function Row({
   now,
   best,
   strong,
+  surge,
 }: {
   p: ChancePick
   place: number
@@ -97,6 +107,7 @@ function Row({
   now: NowPrices | null
   best: boolean
   strong: boolean
+  surge: boolean
 }) {
   const mid = reachedLikelyHigh(p)
   // under the chance, where the pick sits in the other order
@@ -111,6 +122,7 @@ function Row({
           {p.symbol}
         </Link>
         {best ? <BestPill /> : strong && <StrongPill />}
+        {surge && <ShortSurgePill />}
         {p.name && <div className="sub ch-name">{p.name}</div>}
       </td>
       <td role="cell" className="ch-pre r" data-testid="chance-premarket">
@@ -179,7 +191,8 @@ function PickTable({
   now?: NowPrices | null
 }) {
   const rows = shownOf(picks, order)
-  // Best and Strong are +5% Chance's own marks, so never on the Model top 10 page; a Best stock shows only Best
+  // Best, Strong and Short surge are +5% Chance's own marks, so never on the Model top 10 page; a Best stock shows
+  // only Best of the first two, and Short surge goes beside either
   const best = order === 'listed' ? bestOf(picks) : null
   const last = rows.at(-1)?.place ?? 0
   const cols = now ? 8 : 7
@@ -222,6 +235,7 @@ function PickTable({
               now={now}
               best={best?.id === p.id}
               strong={order === 'listed' && isStrong(p)}
+              surge={order === 'listed' && isShortSurge(p, picks)}
             />,
             ...(CUTS.includes(place) && last > place ? [<Cut key={`cut-${place}`} top={place} cols={cols} />] : []),
           ])}

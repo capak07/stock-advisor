@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   BEST_LINE,
+  SHORT_SURGE_LINE,
   STRONG_LINE,
   STUDY_LINE,
   modelLine,
@@ -11,6 +12,7 @@ import {
   type ChanceModel,
   type ChanceOrder,
   type ChanceTally,
+  type ShortSurgeTally,
   type StrongTally,
 } from '@/lib/chance'
 import { fmtMoney } from '@/lib/format'
@@ -153,6 +155,7 @@ export function ChanceRecord({
   order = 'listed',
   best,
   strong,
+  shortSurge,
 }: {
   records: ChanceTally[]
   comparisons: ChanceComparison[]
@@ -163,6 +166,8 @@ export function ChanceRecord({
   best?: BestTally
   /** +5% Chance's Strong stocks (lib/chance strongRecordOf); the Model top 10 page passes none. */
   strong?: StrongTally
+  /** +5% Chance's Short surge stocks (lib/chance shortSurgeRecordOf); the Model top 10 page passes none. */
+  shortSurge?: ShortSurgeTally
 }) {
   const line = model ? testLine(model) : ''
   return (
@@ -190,6 +195,13 @@ export function ChanceRecord({
             : `Strong: ${strong.settled} settled · high +10% on ${strong.reached10} · +15% on ${strong.reached15} · +20% on ${strong.reached20}`}
         </p>
       )}
+      {shortSurge && (
+        <p className="sub ch-surge-rec" data-testid="chance-short-surge-record">
+          {shortSurge.settled === 0
+            ? 'Short surge: none settled yet'
+            : `Short surge: ${shortSurge.settled} settled · high +5% on ${shortSurge.reached5} · +10% on ${shortSurge.reached10}`}
+        </p>
+      )}
       <Comparison comparisons={comparisons} order={order} />
       <div className="ch-small">
         {changed && (
@@ -210,6 +222,11 @@ export function ChanceRecord({
         {strong && (
           <p className="sub ch-fine" data-testid="chance-strong-line">
             {STRONG_LINE}
+          </p>
+        )}
+        {shortSurge && (
+          <p className="sub ch-fine" data-testid="chance-short-surge-line">
+            {SHORT_SURGE_LINE}
           </p>
         )}
         <p className="sub ch-fine" data-testid="chance-study-line">

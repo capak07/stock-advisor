@@ -2,7 +2,16 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ChanceList } from './ChanceList'
 import { ChanceRecord } from './ChanceRecord'
-import { STUDY_LINE, type ChanceComparison, type ChanceModel, type ChancePick, type ChanceTally, type ChanceTest } from '@/lib/chance'
+import {
+  SHORT_SURGE_LINE,
+  STUDY_LINE,
+  type ChanceComparison,
+  type ChanceModel,
+  type ChancePick,
+  type ChanceTally,
+  type ChanceTest,
+  type ShortSurgeTally,
+} from '@/lib/chance'
 
 const test = (over: Partial<ChanceTest> = {}): ChanceTest => ({
   picks: 1200,
@@ -245,6 +254,30 @@ describe('the Strong record (owner 2026-12-15)', () => {
   })
   it('leaves Strong out without `strong` (the Model top 10 page)', () => {
     expect(render()).not.toContain('chance-strong')
+  })
+})
+
+describe('the Short surge record (2026-12-19)', () => {
+  const STRONG = { settled: 9, reached10: 6, reached15: 5, reached20: 4 }
+  const render = (shortSurge?: ShortSurgeTally) =>
+    renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} strong={STRONG} shortSurge={shortSurge} />)
+
+  it('says how many settled Short surge stocks got +5% and +10% above the open, under the Strong line, and what Short surge is', () => {
+    const html = render({ settled: 5, reached5: 4, reached10: 2 })
+    const line = html.match(/data-testid="chance-short-surge-record"[^>]*>(.*?)<\/p>/)?.[1].replace(/<[^>]+>/g, '')
+    expect(line).toBe('Short surge: 5 settled · high +5% on 4 · +10% on 2')
+    expect(html.indexOf('chance-short-surge-record')).toBeGreaterThan(html.indexOf('chance-strong-record'))
+    expect(html).toMatch(/<p class="sub ch-surge-rec" data-testid="chance-short-surge-record">/)
+    const fine = html.match(/data-testid="chance-short-surge-line"[^>]*>(.*?)<\/p>/)?.[1].replaceAll('&#x27;', "'")
+    expect(fine).toBe(SHORT_SURGE_LINE)
+  })
+  it('says no Short surge stock has settled yet', () => {
+    expect(render({ settled: 0, reached5: 0, reached10: 0 })).toMatch(
+      /data-testid="chance-short-surge-record"[^>]*>Short surge: none settled yet</,
+    )
+  })
+  it('leaves Short surge out without `shortSurge` (the Model top 10 page)', () => {
+    expect(render()).not.toContain('chance-short-surge')
   })
 })
 

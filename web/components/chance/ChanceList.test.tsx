@@ -2,7 +2,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { NowResult } from '@/lib/spikes-now'
 import { ChanceFold, ChanceList } from './ChanceList'
-import { FALLBACK_LINE, LIKELY_HIGH_NOTE, MODEL_ORDER_LINE, MODEL_TOP_LINE, PREMARKET_ORDER_LINE, type ChancePick } from '@/lib/chance'
+import {
+  FALLBACK_LINE,
+  LIKELY_HIGH_NOTE,
+  MODEL_ORDER_LINE,
+  MODEL_TOP_LINE,
+  PREMARKET_ORDER_LINE,
+  SHORT_SURGE_LINE,
+  type ChancePick,
+} from '@/lib/chance'
 
 /** A pick on 2026-12-01 opened at 2.00 with a likely high of +9.2% (2.184), still open. */
 const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
@@ -358,6 +366,54 @@ describe('the Strong pill (owner 2026-12-15)', () => {
     expect(html).toMatch(/data-testid="chance-fold-best"[^>]*>Best ZQB1</)
     expect(html).toMatch(/data-testid="chance-fold-strong"[^>]*>Strong ZQD3 ZQF5</)
     expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={morning()} />)).not.toContain('chance-fold-strong')
+  })
+})
+
+describe('the Short surge pill (2026-12-19)', () => {
+  /** The made-up morning with short-sale readings: #2 at +0.20 (ZQC2), #3 just at the bar (+0.123, ZQD3), #1 just
+   * under it (+0.122) and #5 at +0.20 but below the top 3 (ZQF5). */
+  const DEV: Record<number, number> = { 1: 0.122, 2: 0.2, 3: 0.123, 5: 0.2 }
+  const surgeMorning = (extra: Record<number, Partial<ChancePick>> = {}) =>
+    morning().map((p) => ({ ...p, shortDev: DEV[p.rank] ?? null, ...extra[p.rank] }))
+  const pills = (html: string) => html.match(/data-testid="chance-short-surge"/g) ?? []
+  const pillAfter = (symbol: string, before = '') =>
+    new RegExp(`<a [^>]*>${symbol}</a>${before}<span [^>]*data-testid="chance-short-surge"[^>]*>Short surge</span>`)
+
+  it('puts a Short surge pill beside each top-3 stock 12.3 points or more above its short-sale average, its tooltip saying what it is', () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={surgeMorning()} />)
+    expect(pills(html)).toHaveLength(2)
+    expect(html).toMatch(pillAfter('ZQC2'))
+    expect(html).toMatch(pillAfter('ZQD3'))
+    expect(html).not.toMatch(pillAfter('ZQB1')) // just under the bar
+    expect(html).not.toMatch(pillAfter('ZQF5')) // ranked 5th
+    expect(html).toContain(`class="chip ch-surge" title="${esc(SHORT_SURGE_LINE)}" data-testid="chance-short-surge"`)
+  })
+
+  it('sits beside a Best or a Strong pill on the same stock', () => {
+    // #1 the model's #2 at +40% (Best), #3 the model's #4 at +30% (Strong), both with a reading of +0.20
+    const picks = surgeMorning({ 1: { modelRank: 2, premarketMove: 0.4, shortDev: 0.2 }, 3: { modelRank: 4, premarketMove: 0.3, shortDev: 0.2 } })
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} />)
+    expect(pills(html)).toHaveLength(3)
+    expect(html).toMatch(pillAfter('ZQB1', '<span [^>]*data-testid="chance-best"[^>]*>Best</span>'))
+    expect(html).toMatch(pillAfter('ZQD3', '<span [^>]*data-testid="chance-strong"[^>]*>Strong</span>'))
+    expect(html).toMatch(pillAfter('ZQC2'))
+  })
+
+  it("shows none without a reading, on a morning in the model's order, or on the Model top 10 page", () => {
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} />))).toHaveLength(0)
+    // a fallback morning (fewer than 80% answered, ranked by the model) with every stock far above its average
+    const fallback = morning(23).map((p) => ({ ...p, rank: p.modelRank ?? p.rank, shortDev: 0.3 }))
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={fallback} />))).toHaveLength(0)
+    // on Model top 10 the listed #2 is the model's #1 (shown first) and still carries no pill
+    const swapped = surgeMorning({ 2: { modelRank: 1 }, 30: { modelRank: 29 } })
+    const model = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={swapped} order="model" />)
+    expect(rowsOf(model)[0]).toContain('>ZQC2<')
+    expect(pills(model)).toHaveLength(0)
+  })
+
+  it("marks an earlier morning's Short surge stocks in its opened table", () => {
+    const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={surgeMorning()} />)
+    expect(pills(html.slice(html.indexOf('</summary>')))).toHaveLength(2)
   })
 })
 

@@ -53,6 +53,8 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   premarketPrice: null,
   premarketMove: null,
   premarketAt: null,
+  shortRatio: null,
+  shortDev: null,
   ...over,
 })
 

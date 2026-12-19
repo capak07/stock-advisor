@@ -7,6 +7,9 @@ import {
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   PREMARKET_ORDER_LINE,
+  SHORT_SURGE_DEV,
+  SHORT_SURGE_LINE,
+  SHORT_SURGE_TOP,
   STRONG_LINE,
   STUDY_LINE,
   bestOf,
@@ -14,6 +17,7 @@ import {
   chanceNotice,
   comparisonOf,
   dayHighPct,
+  isShortSurge,
   isStrong,
   listedRankLine,
   modelLine,
@@ -25,6 +29,7 @@ import {
   rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
+  shortSurgeRecordOf,
   strongRecordOf,
   testLine,
   topLine,
@@ -60,6 +65,8 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     premarketPrice: null,
     premarketMove: null,
     premarketAt: null,
+    shortRatio: null,
+    shortDev: null,
   }
 }
 
@@ -516,5 +523,87 @@ describe('strongRecordOf', () => {
   it('says what Strong is and what the check found', () => {
     expect(STRONG_LINE).toContain("any stock here in the model's top 10 that was up 20% or more before the open")
     expect(STRONG_LINE).toContain('43%')
+  })
+})
+
+describe('isShortSurge', () => {
+  /** A morning ranked by the pre-market move (every reading priced), ranks 1 to 5; the stock at `rank` has `shortDev`. */
+  const morning = (shortDev: number | null, rank = 3): ChancePick[] =>
+    Array.from({ length: 5 }, (_, i) => ({
+      ...at('2026-12-11', i + 1, i + 1, 'open', null),
+      ...(i + 1 === rank ? { shortRatio: 0.61, shortDev } : {}),
+    }))
+
+  it('uses the spec values: 12.3 points above its average, on the top 3', () => {
+    expect(SHORT_SURGE_DEV).toBe(0.123)
+    expect(SHORT_SURGE_TOP).toBe(3)
+  })
+  it('is a top-3 stock whose short share was 12.3 points or more above its average, on a morning ranked by the move', () => {
+    const third = morning(0.123)
+    expect(isShortSurge(third[2], third)).toBe(true)
+    const first = morning(0.4, 1)
+    expect(isShortSurge(first[0], first)).toBe(true)
+    const second = morning(0.2, 2)
+    expect(isShortSurge(second[1], second)).toBe(true)
+  })
+  it('is not a stock ranked 4th or lower', () => {
+    const fourth = morning(0.123, 4)
+    expect(isShortSurge(fourth[3], fourth)).toBe(false)
+  })
+  it('is not a stock under 12.3 points above its average, or without a reading', () => {
+    const under = morning(0.1229)
+    expect(isShortSurge(under[2], under)).toBe(false)
+    const none = morning(null)
+    expect(isShortSurge(none[2], none)).toBe(false)
+  })
+  it('is not a stock on a morning not ranked by the pre-market move', () => {
+    // four of five readings failed: under 80% answered, so the list fell back to the model's order
+    const fallback = morning(0.3).map((p, i): ChancePick => ({ ...p, premarketStatus: i === 0 ? 'priced' : 'failed' }))
+    expect(isShortSurge(fallback[2], fallback)).toBe(false)
+    // rows from before the pre-market reading
+    const old = morning(0.3).map((p): ChancePick => ({ ...p, premarketStatus: null, modelRank: null }))
+    expect(isShortSurge(old[2], old)).toBe(false)
+  })
+})
+
+describe('shortSurgeRecordOf', () => {
+  /** A Short surge stock opened at 2.00: a high of 2.24 is +12%, 2.12 is +6%, 2.06 is +3%. */
+  const surge = (day: string, rank: number, high: number, status: ChanceStatus = 'hit'): ChancePick => ({
+    ...at(day, rank, rank, status, status === 'open' ? null : 5),
+    high: status === 'open' ? null : high,
+    shortRatio: 0.58,
+    shortDev: 0.2,
+  })
+  /** Settled and high, but not Short surge: under 12.3 points, or ranked 4th. */
+  const plain = (day: string): ChancePick => ({ ...at(day, 2, 2, 'hit', 5), high: 2.5, shortRatio: 0.4, shortDev: 0.05 })
+  const fourth = (day: string): ChancePick => ({ ...at(day, 4, 4, 'hit', 5), high: 2.5, shortRatio: 0.7, shortDev: 0.3 })
+
+  it('counts each settled Short surge stock and how many got +5% and +10% above the open', () => {
+    const picks = [
+      surge('2026-12-11', 1, 2.12), // +6%: reached +5% only
+      surge('2026-12-11', 2, 2.24), // +12%: both
+      surge('2026-12-10', 3, 2.06), // +3%: neither
+      plain('2026-12-10'),
+      fourth('2026-12-11'),
+    ]
+    expect(shortSurgeRecordOf(picks)).toEqual({ settled: 3, reached5: 2, reached10: 1 })
+  })
+  it('leaves out open Short surge stocks and counts a pick given twice once', () => {
+    const twice = surge('2026-12-11', 1, 2.24)
+    expect(shortSurgeRecordOf([twice, twice, surge('2026-12-15', 1, 0, 'open')])).toEqual({ settled: 1, reached5: 1, reached10: 1 })
+  })
+  it('leaves out a morning not ranked by the pre-market move', () => {
+    const fallback = [surge('2026-12-11', 1, 2.24), surge('2026-12-11', 2, 2.24)].map(
+      (p): ChancePick => ({ ...p, premarketStatus: 'failed' }),
+    )
+    expect(shortSurgeRecordOf(fallback)).toEqual({ settled: 0, reached5: 0, reached10: 0 })
+  })
+  it('is all zeros with no Short surge stock', () => {
+    expect(shortSurgeRecordOf([plain('2026-12-08'), fourth('2026-12-08')])).toEqual({ settled: 0, reached5: 0, reached10: 0 })
+  })
+  it('says what Short surge is and what the check found, as fixed text', () => {
+    expect(SHORT_SURGE_LINE).toBe(
+      "Short surge: a top-3 stock whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast.",
+    )
   })
 })

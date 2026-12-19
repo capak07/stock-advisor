@@ -40,6 +40,16 @@ export interface ChancePick {
   premarketMove: number | null
   /** The priced bar's end time. */
   premarketAt: string | null
+  /**
+   * A fraction: 0.61 is 61%. The stock's short-sale share of volume (FINRA) on the session before the list day; null
+   * when it was not read, under 10,000 shares traded, and on rows from before the reading.
+   */
+  shortRatio: number | null
+  /**
+   * A fraction: 0.123 is 12.3 points. `shortRatio` minus its mean over the 20 sessions before; null without at least
+   * 10 of them, or without `shortRatio`.
+   */
+  shortDev: number | null
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -318,6 +328,49 @@ export function strongRecordOf(picks: ChancePick[]): StrongTally {
       if (high >= 10) tally.reached10 += 1
       if (high >= 15) tally.reached15 += 1
       if (high >= 20) tally.reached20 += 1
+    }
+  return tally
+}
+
+/** Short surge's reading: the short-sale share 12.3 points or more above its 20-session average (a fraction, as
+ * `shortDev`). */
+export const SHORT_SURGE_DEV = 0.123
+
+/** Short surge's ranks: the top 3 as listed (by the pre-market move). */
+export const SHORT_SURGE_TOP = 3
+
+/** Under the record and in the Short surge pill's tooltip: what Short surge is, the check that set it, and its limit. */
+export const SHORT_SURGE_LINE =
+  "Short surge: a top-3 stock whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast."
+
+/**
+ * A Short surge stock (2026-12-19): on a morning ranked by the pre-market move (`rankedByPremarket` over `morning`, its
+ * day's picks), ranked 1, 2 or 3 here, with a short-sale share 12.3 points or more above its own 20-session average.
+ * It can carry Best or Strong too. Never on a fallback morning, on rows from before the pre-market reading, or
+ * without a reading.
+ */
+export function isShortSurge(p: ChancePick, morning: ChancePick[]): boolean {
+  if (p.rank > SHORT_SURGE_TOP || p.shortDev === null || !(p.shortDev >= SHORT_SURGE_DEV)) return false
+  return rankedByPremarket(morning)
+}
+
+/** The settled Short surge stocks and how many of them got +5% and +10% above the open (their day high). */
+export type ShortSurgeTally = { settled: number; reached5: number; reached10: number }
+
+/**
+ * The Short surge stocks' record: every morning among `picks` (each pick once, by `id`), each of its Short surge stocks
+ * (`isShortSurge` against that morning) when settled, and how many got +5% and +10% above the open (`dayHighPct`).
+ * A morning can hold up to three.
+ */
+export function shortSurgeRecordOf(picks: ChancePick[]): ShortSurgeTally {
+  const tally: ShortSurgeTally = { settled: 0, reached5: 0, reached10: 0 }
+  for (const morning of byDay(picks).values())
+    for (const p of morning) {
+      const high = isShortSurge(p, morning) ? dayHighPct(p) : null
+      if (high === null) continue
+      tally.settled += 1
+      if (high >= 5) tally.reached5 += 1
+      if (high >= 10) tally.reached10 += 1
     }
   return tally
 }

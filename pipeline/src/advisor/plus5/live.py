@@ -5,9 +5,10 @@ Display only: nothing here places an order or feeds the model, Picks, Invest or 
 """
 
 import math
+import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
 import httpx
@@ -19,6 +20,8 @@ from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
 from advisor.plus5.short import readings
+from advisor.plus5.volume import NO_KEYS
+from advisor.plus5.volume import readings as volume_readings
 from advisor.premarket import Premarket, quotes_for
 from advisor.runners.live import Splits
 from advisor.runners.rule import Series, series_of
@@ -31,7 +34,7 @@ MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothi
 MIN_ANSWERED = 0.80  # the share of the pool `priced` or `no_trades` below which the model's order is kept
 KEPT = timedelta(days=730)
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
-SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short-volume reading before listing without it
+SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short volume and Alpaca's pre-market volume (together)
 
 Scorer = Callable[[np.ndarray], np.ndarray]
 
@@ -153,29 +156,54 @@ def _move(move: float | None) -> float:
     return move if move is not None and math.isfinite(move) else 0.0
 
 
-def _with_short(rows: list[dict], d: date, client: httpx.Client | None) -> tuple[list[dict], str | None]:
-    """The rows with each stock's FINRA `short_ratio` and `short_dev` for D, and the reading's error.
+def _waited(future: Future, deadline: float, late: str) -> tuple[dict, str | None]:
+    """The reading's (fields, error) if it answers by `deadline` (time.monotonic()), else ({}, `late`)."""
+    try:
+        return future.result(timeout=max(0.0, deadline - time.monotonic()))
+    except TimeoutError:
+        return {}, late
 
-    One `readings` call, waited on for at most SHORT_BUDGET_S; past that every row gets none for both and the
-    fetch is left to finish on its own. A stock the reading did not return gets none for both. The error is
-    `readings`' own whenever it gave one, even when some rows still got values, cut to 200 characters. No rows:
-    nothing is fetched.
+
+def _with_readings(
+    rows: list[dict], d: date, today: date, now_utc: datetime, short_client: httpx.Client | None,
+    volume_client: httpx.Client | None,
+) -> tuple[list[dict], dict[str, str]]:
+    """The rows with each stock's FINRA `short_ratio` and `short_dev` for D and its Alpaca `pm_dollars`, `vol_ratio`
+    and `pm_range` for the list day, and the summary's keys for them.
+
+    The two readings (one `readings` call each) start together and share one deadline, SHORT_BUDGET_S after the
+    start; a reading not back by then gives every row none for its fields and is left to finish on its own. A
+    stock a reading did not return gets none for its fields. FINRA's error is `short_error`, its own whenever it
+    gave one, even when some rows still got values; Alpaca's is `volume_error`, or `volume_skipped` for the
+    no-keys answer; each cut to 200 characters. No rows: nothing is fetched.
     """
     if not rows:
-        return rows, None
-    symbols = {row["symbol"] for row in rows}
-    pool = ThreadPoolExecutor(max_workers=1)
+        return rows, {}
+    symbols = sorted({row["symbol"] for row in rows})
+    pool = ThreadPoolExecutor(max_workers=2)
     try:
-        fields, error = pool.submit(readings, d, symbols, client).result(timeout=SHORT_BUDGET_S)
-    except TimeoutError:
-        fields, error = {}, f"short volume timed out after {SHORT_BUDGET_S}s"
+        deadline = time.monotonic() + SHORT_BUDGET_S
+        short_future = pool.submit(readings, d, set(symbols), short_client)
+        volume_future = pool.submit(volume_readings, d, today, symbols, now_utc, volume_client)
+        short_fields, short_error = _waited(short_future, deadline, f"short volume timed out after {SHORT_BUDGET_S}s")
+        volume_fields, volume_error = _waited(
+            volume_future, deadline, f"pre-market volume timed out after {SHORT_BUDGET_S}s")
     finally:
         pool.shutdown(wait=False)
     out = []
     for row in rows:
-        ratio, dev = fields.get(row["symbol"], (None, None))
-        out.append({**row, "short_ratio": ratio, "short_dev": dev})
-    return out, None if error is None else error[:200]
+        ratio, dev = short_fields.get(row["symbol"], (None, None))
+        pm_dollars, vol_ratio, pm_range = volume_fields.get(row["symbol"], (None, None, None))
+        out.append({**row, "short_ratio": ratio, "short_dev": dev, "pm_dollars": pm_dollars, "vol_ratio": vol_ratio,
+                    "pm_range": pm_range})
+    summary: dict[str, str] = {}
+    if short_error is not None:
+        summary["short_error"] = short_error[:200]
+    if volume_error == NO_KEYS:
+        summary["volume_skipped"] = volume_error
+    elif volume_error is not None:
+        summary["volume_error"] = volume_error[:200]
+    return out, summary
 
 
 def plus5_stage(
@@ -189,6 +217,7 @@ def plus5_stage(
     splits: Splits | None = None,
     premarket: Premarket | None = None,
     short_client: httpx.Client | None = None,
+    volume_client: httpx.Client | None = None,
 ) -> dict[str, int | str | dict[str, int]]:
     """Settle every earlier list from its day's bar, then store today's pool of POOL by the newest model,
     ranked by the pre-market move.
@@ -200,8 +229,10 @@ def plus5_stage(
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
     write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left,
     ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
-    short-volume reading for D (`_with_short`, through `short_client` or a client of its own, also before any
-    write); a failed or timed-out reading lists as is and is named under `short_error`. A pool row the store
+    short-volume reading for D and its Alpaca pre-market volume and range for today, read at `now_utc`
+    (`_with_readings`, through `short_client` and `volume_client` or clients of their own, side by side within one
+    SHORT_BUDGET_S, also before any write); a failed or timed-out reading lists as is and is named under
+    `short_error` or `volume_error`, and a run without the Alpaca keys under `volume_skipped`. A pool row the store
     turned away (its day and symbol, rank or model rank taken) is named under `store_error`. Every write
     happens in one transaction.
     """
@@ -228,9 +259,9 @@ def plus5_stage(
                 counts["splits_error"] = error
             ordered, summary = _ordered(kept[:POOL], premarket)
             counts.update(summary)
-            listing, short_error = _with_short([{"day": today, **row} for row in ordered], d, short_client)
-            if short_error is not None:
-                counts["short_error"] = short_error
+            listing, read = _with_readings(
+                [{"day": today, **row} for row in ordered], d, today, now_utc, short_client, volume_client)
+            counts.update(read)
     with conn.transaction():
         due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet
         sessions = sessions_between(min(row["day"] for row in due), d) if due else []

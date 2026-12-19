@@ -44,6 +44,7 @@ LOOKBACK = 20  # daily bars in the median
 MIN_LOOKBACK = 10
 DAILY_SPAN = timedelta(days=45)  # calendar days of daily bars asked, enough for 20 sessions
 FIVE_MINUTES = timedelta(minutes=5)
+NO_KEYS = "no Alpaca keys"  # `readings`' answer without both keys
 
 Fields = dict[str, tuple[float | None, float | None, float | None]]
 
@@ -167,7 +168,7 @@ def readings(
     asked. Never raises: any exception gives ({}, one line naming it), never the request (it carries the keys)."""
     key_id, secret = os.environ.get("ALPACA_API_KEY_ID", ""), os.environ.get("ALPACA_API_SECRET_KEY", "")
     if not key_id or not secret:
-        return {}, "no Alpaca keys"
+        return {}, NO_KEYS
     try:
         if client is not None:
             return _readings(t, list_day, symbols, now, client, key_id, secret), None

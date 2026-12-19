@@ -65,6 +65,9 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           APP_URL: ${{ vars.APP_URL }}
+          # The +5% Chance list's pre-market volume and range (advisor/plus5/volume.py). Without them those stay empty.
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: |
           # kind=auto (the outside scheduler) takes the guarded path: slot window + once per kind per ET date
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$FORCE_KIND" != "auto" ]; then

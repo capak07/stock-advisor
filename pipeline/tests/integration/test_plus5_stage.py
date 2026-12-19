@@ -1,4 +1,5 @@
 import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -38,6 +39,14 @@ def finra_offline(monkeypatch):
     monkeypatch.setattr(short, "_sleep", lambda seconds: None)
 
 
+@pytest.fixture(autouse=True)
+def alpaca_offline(monkeypatch):
+    """No stage test reaches Alpaca: without the keys the volume reading answers "no Alpaca keys" and asks nothing.
+    A test that needs the reading sets fake keys (`alpaca_keys`) and passes a `volume_client`."""
+    monkeypatch.delenv("ALPACA_API_KEY_ID", raising=False)
+    monkeypatch.delenv("ALPACA_API_SECRET_KEY", raising=False)
+
+
 def cheap_bars(symbol: str = "X", last_day: date = D, n: int = 60, price: float = 2.0,
                volume: float = 1_000_000.0, last_change: float = 0.0) -> list[DailyBar]:
     """n weekdays ending `last_day` at `price` on `volume` shares; the last close moves by `last_change`."""
@@ -73,7 +82,8 @@ def picks(db, day: date = TODAY) -> list[dict]:
 def test_without_a_fetcher_the_top_thirty_are_stored_in_chance_order(db):
     bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_day=D, last_change=k / 100) for k in range(32)}
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
-    assert got == {"scored": 32, "listed": 30, "settled": 0, "no_price": 0, "priced": 32, "universe": 32}
+    assert got == {"scored": 32, "listed": 30, "settled": 0, "no_price": 0, "priced": 32, "universe": 32,
+                   "volume_skipped": "no Alpaca keys"}
     rows = picks(db)
     assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(31, 1, -1)]
     assert [r["rank"] for r in rows] == list(range(1, 31))
@@ -133,7 +143,8 @@ def test_a_morning_with_most_prices_missing_lists_nothing_and_a_later_run_lists(
     assert [r["symbol"] for r in repo.unsettled_plus5_picks(db)] == ["S9", "S8", "S7"]  # settled as they came
 
     got = plus5_stage(db, full, infos(full), wed + timedelta(minutes=40), scorer=BY_RET_1)  # the retry: full prices
-    assert got == {"scored": 10, "listed": 10, "settled": 3, "no_price": 0, "priced": 10, "universe": 10}
+    assert got == {"scored": 10, "listed": 10, "settled": 3, "no_price": 0, "priced": 10, "universe": 10,
+                   "volume_skipped": "no Alpaca keys"}
     assert len(picks(db, date(2026, 12, 2))) == 10
 
 
@@ -616,4 +627,154 @@ def test_no_short_volume_is_fetched_when_nothing_is_listed(db):
     got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1,
                       short_client=finra(asked))
     assert got["listed"] == 0 and "short_error" not in got  # already listed this morning
+    assert asked == []
+
+
+# --- the pre-market volume readings (Alpaca) ----------------------------------------------------------------------
+
+ALPACA_KEY_ID, ALPACA_SECRET = "ZKEYIDTEST", "ZSECRETTEST"
+
+
+@pytest.fixture
+def alpaca_keys(monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY_ID", ALPACA_KEY_ID)
+    monkeypatch.setenv("ALPACA_API_SECRET_KEY", ALPACA_SECRET)
+
+
+def alpaca_bar(start: datetime, o: float, h: float, low: float, c: float, v: float, vw: float) -> dict:
+    t = start.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return {"t": t, "o": o, "h": h, "l": low, "c": c, "v": v, "n": 1, "vw": vw}
+
+
+def alpaca_daily(n: int, shares: float = 500.0) -> list[dict]:
+    """n daily bars dated D and the days before it, each $1,000 traded (shares x vw $2.00)."""
+    return [alpaca_bar(datetime.combine(D - timedelta(days=i), datetime.min.time(), tzinfo=ET),
+                       2.0, 2.0, 2.0, 2.0, shares, 2.0) for i in range(n)]
+
+
+def alpaca(asked: list | None = None) -> httpx.Client:
+    """Alpaca's bars for the list day TODAY: ZAAA two five-minute bars (7:00, 7:05) and 20 daily bars; ZBBB one
+    five-minute bar and 9 daily bars; ZCCC none."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if asked is not None:
+            asked.append(request)
+        if request.url.params["timeframe"] == "5Min":
+            bars = {
+                "ZAAA": [alpaca_bar(datetime(2026, 12, 1, 7, 0, tzinfo=ET), 2.0, 2.2, 1.9, 2.1, 1000.0, 2.0),
+                         alpaca_bar(datetime(2026, 12, 1, 7, 5, tzinfo=ET), 2.1, 2.4, 2.0, 2.3, 1000.0, 2.2)],
+                "ZBBB": [alpaca_bar(datetime(2026, 12, 1, 7, 30, tzinfo=ET), 2.0, 2.0, 2.0, 2.0, 500.0, 2.0)],
+            }
+        else:
+            bars = {"ZAAA": alpaca_daily(20), "ZBBB": alpaca_daily(9)}
+        return httpx.Response(200, json={"bars": bars, "next_page_token": None})
+
+    return client_of(handler)
+
+
+def volume_of(row: dict) -> tuple:
+    return tuple(None if row[k] is None else float(row[k]) for k in ("pm_dollars", "vol_ratio", "pm_range"))
+
+
+def test_stage_stores_volume_readings(db, alpaca_keys):
+    asked = []
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=alpaca(asked))
+    assert got["listed"] == 3
+    assert "volume_error" not in got and "volume_skipped" not in got and "short_error" not in got
+    by = {r["symbol"]: r for r in picks(db)}
+    # ZAAA: $2,000 + $2,200 by 8:04; median $1,000; range (2.4 - 1.9) / VWAP 2.1
+    assert volume_of(by["ZAAA"]) == (pytest.approx(4200.0), pytest.approx(4.2), pytest.approx(0.5 / 2.1))
+    assert volume_of(by["ZBBB"]) == (pytest.approx(1000.0), None, None)  # 9 daily bars, one five-minute bar
+    assert volume_of(by["ZCCC"]) == (0.0, None, None)  # Alpaca knows no bar of it
+    five, daily = asked
+    assert five.url.params["symbols"] == daily.url.params["symbols"] == "ZAAA,ZBBB,ZCCC"
+    assert five.url.params["start"] == "2026-12-01T09:00:00Z"  # the list day's 4:00 AM New York
+    assert five.url.params["end"] == "2026-12-01T13:04:00Z"  # the stage's clock: 8:20 - 16 min
+    assert daily.url.params["end"] == "2026-12-01T04:59:00Z"  # T is D (Mon 11-30), 11:59 PM New York
+
+
+def test_stage_lists_when_alpaca_fails(db, alpaca_keys):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=client_of(handler))
+    assert got["listed"] == 3
+    assert "ConnectError" in got["volume_error"] and "volume_skipped" not in got
+    assert ALPACA_KEY_ID not in got["volume_error"] and ALPACA_SECRET not in got["volume_error"]
+    rows = picks(db)
+    assert [r["symbol"] for r in rows] == ["ZAAA", "ZBBB", "ZCCC"]
+    assert {volume_of(r) for r in rows} == {(None, None, None)}
+
+
+def test_a_long_volume_error_is_cut_to_200_characters(db, alpaca_keys):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise RuntimeError("Alpaca fell over " + "x" * 300)
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=client_of(handler))
+    assert got["volume_error"] == f"RuntimeError: Alpaca fell over {'x' * 300}"[:200]
+    assert got["listed"] == 3
+
+
+def test_stage_without_alpaca_keys(db):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("nothing is asked without the keys")
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=client_of(handler))
+    assert got["volume_skipped"] == "no Alpaca keys" and "volume_error" not in got
+    assert got["listed"] == 3
+    assert {volume_of(r) for r in picks(db)} == {(None, None, None)}
+
+
+def test_stage_volume_timeout(db, monkeypatch, alpaca_keys):
+    monkeypatch.setattr(live, "SHORT_BUDGET_S", 0.2)
+    release = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        release.wait(10)  # held until the stage has given up
+        return httpx.Response(200, json={"bars": {}})
+
+    bars = z_bars()
+    try:
+        got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=client_of(handler))
+    finally:
+        release.set()  # the abandoned fetch then finishes at once
+    assert got["volume_error"] == "pre-market volume timed out after 0.2s"
+    assert "short_error" not in got  # FINRA answered in time
+    assert got["listed"] == 3
+    assert {volume_of(r) for r in picks(db)} == {(None, None, None)}
+
+
+def test_slow_finra_and_slow_alpaca_share_one_budget(db, monkeypatch, alpaca_keys):
+    monkeypatch.setattr(live, "SHORT_BUDGET_S", 1.0)
+    release = threading.Event()
+
+    def held(request: httpx.Request) -> httpx.Response:
+        release.wait(10)
+        return httpx.Response(404)
+
+    bars = z_bars()
+    started = time.monotonic()
+    try:
+        got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, short_client=client_of(held),
+                          volume_client=client_of(held))
+    finally:
+        release.set()
+    waited = time.monotonic() - started
+    assert got["short_error"] == "short volume timed out after 1.0s"
+    assert got["volume_error"] == "pre-market volume timed out after 1.0s"
+    assert got["listed"] == 3
+    assert waited < 1.9  # one budget for both, not one each
+
+
+def test_no_volume_is_fetched_when_nothing_is_listed(db, alpaca_keys):
+    asked = []
+    bars = z_bars()
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, volume_client=alpaca())
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1,
+                      volume_client=alpaca(asked))
+    assert got["listed"] == 0 and "volume_error" not in got and "volume_skipped" not in got
     assert asked == []

@@ -17,3 +17,12 @@ def test_auto_runs_the_guarded_path_without_force_kind():
 def test_the_github_crons_stay_as_a_backstop_for_both_dst_offsets():
     for cron in ("15 12", "15 13", "15 16", "15 17", "15 19", "15 20"):
         assert f'cron: "{cron} * * 1-5"' in WORKFLOW
+
+
+def test_the_pipeline_step_gets_the_alpaca_keys():
+    # the +5% Chance list's pre-market volume readings (advisor/plus5/volume.py) ask Alpaca with these
+    step = WORKFLOW.split("- name: Run pipeline", 1)[1].split("run: |", 1)[0]
+    for line in ("ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}",
+                 "ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}"):
+        assert WORKFLOW.count(line) == 1
+        assert line in step

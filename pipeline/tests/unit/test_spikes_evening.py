@@ -27,15 +27,18 @@ def test_j_is_the_latest_session_closed_at_least_thirty_minutes_ago(now, j):
     assert evening_j(now) == j
 
 
-@pytest.mark.parametrize(("summary", "code"), [({"saved": 1}, 0), ({"saved": 0, "failed": "x"}, 1)])
-def test_main_prints_one_json_line_and_fails_on_a_failed_summary(monkeypatch, capsys, summary, code):
+@pytest.mark.parametrize(("summary", "code"), [
+    ({"saved": 1}, 0), ({"saved": 0, "failed": "x"}, 1), ({"saved": 1, "settle_error": "RuntimeError: x"}, 1)])
+def test_main_prints_one_json_line_and_fails_on_a_failed_summary_or_settle(monkeypatch, capsys, summary, code):
+    given: list[dict] = []
     monkeypatch.setattr(evening, "connect", lambda url: contextlib.nullcontext(object()))
-    monkeypatch.setattr(evening, "evening_floats", lambda conn, now_utc: summary)
+    monkeypatch.setattr(evening, "evening_floats", lambda conn, now_utc, **kwargs: given.append(kwargs) or summary)
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     assert evening.main() == code
     out = capsys.readouterr().out
     assert len(out.splitlines()) == 1
     assert json.loads(out) == summary
+    assert [list(kwargs) for kwargs in given] == [["splits"]] and callable(given[0]["splits"])  # Yahoo's split events
 
 
 def _hot_bars(symbol: str) -> list[DailyBar]:
@@ -82,7 +85,12 @@ def _defaults(monkeypatch, open_reader):
 
     def float_pass(**kwargs):  # stands in for yahoo_float_pass
         passes.append(kwargs)
-        return lambda symbols: asked.append(list(symbols)) or FloatPass({}, len(symbols), None)
+        def read(symbols):
+            asked.append(list(symbols))
+            events.append("floats")
+            return FloatPass({}, len(symbols), None)
+
+        return read
 
     monkeypatch.setattr(evening, "YFinanceBars", Bars)
     monkeypatch.setattr(evening, "YahooSummary", Summary)
@@ -90,13 +98,19 @@ def _defaults(monkeypatch, open_reader):
     monkeypatch.setattr(evening.repo, "daytrade_listings", lambda conn: [Listing("HOT", Market.US)])
     monkeypatch.setattr(evening.repo, "saved_floats", lambda conn, symbols: {})
     monkeypatch.setattr(evening.repo, "save_floats", lambda conn, rows: None)
+    def settle(conn, series, universe, j_day, splits, fetch, now_utc):  # stands in for settle_lists
+        events.append(("settle", sorted(series), list(universe), j_day))
+        return {"plus5": {}, "spikes": {}}
+
+    monkeypatch.setattr(evening, "settle_lists", settle)
     return evening_floats(_Conn(), EVENING), events, passes, asked
 
 
 def test_the_defaults_fetch_an_own_crumb_before_the_yahoo_bars_and_read_with_it_for_600_seconds(monkeypatch):
     reader = _Reader()
     got, events, passes, asked = _defaults(monkeypatch, lambda: reader)
-    assert events == ["crumb", ("bars", ["HOT"], EVENING)]  # before the bar download, whose 404s churn yfinance's
+    # the crumb before the bar download, whose 404s churn yfinance's; the settle from those bars, after the floats
+    assert events == ["crumb", ("bars", ["HOT"], EVENING), "floats", ("settle", ["HOT"], ["HOT"], J)]
     assert passes == [{"info": reader.info, "probe": reader.probe, "budget": EVENING_BUDGET}]
     assert EVENING_BUDGET == 600.0  # no `today`: the New York date
     assert asked == [["HOT"]] and got["heat"] == 1 and "crumb_error" not in got
@@ -107,7 +121,7 @@ def test_without_an_own_crumb_the_pass_reads_through_yfinance_and_the_summary_sa
         raise RuntimeError("no crumb: HTTP 429 Too Many Requests")
 
     got, events, passes, asked = _defaults(monkeypatch, refused)
-    assert events == ["crumb", ("bars", ["HOT"], EVENING)]
+    assert events == ["crumb", ("bars", ["HOT"], EVENING), "floats", ("settle", ["HOT"], ["HOT"], J)]
     assert passes == [{"budget": EVENING_BUDGET}]
     assert got["crumb_error"] == "RuntimeError: no crumb: HTTP 429 Too Many Requests"
     assert asked == [["HOT"]] and got["heat"] == 1

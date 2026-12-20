@@ -231,7 +231,7 @@ class _Move:
 
 
 @dataclass(frozen=True)
-class _Settling:
+class Settling:
     """What the settle writes: the summary counts, each row's fields by id and each day's count."""
 
     counts: dict
@@ -328,26 +328,27 @@ def _day_count(moves: Sequence[_Move], marks: Mapping[str, tuple[bool, bool]],
     return {"priced_d": len(moves), "up50_count": up50, "doubled": doubled}
 
 
-def _settling(
+def settling(
     conn: psycopg.Connection,
     series: Mapping[str, Series],
-    universe: Sequence[SymbolInfo],
+    universe: Iterable[str],
     j_day: date,
     splits: Splits | None,
-) -> _Settling:
-    """Settle earlier mornings from this run's bars (reads and the one split fetch only; nothing is written here).
+) -> Settling:
+    """Settle earlier lists from this run's bars (reads and the one split fetch only; nothing is written here). The
+    morning's stage calls it with the run's universe, the evening job (spikes.evening) with the active US stocks.
 
     Every open row dated J or earlier is graded on its D, from D's open (`settled`, `void`, `no_price`, or left
-    `open`), and every unsettled day dated J or earlier gets its whole-market count once at least MIN_PRICED of the
-    day's `priced` stocks have bars on both its J and D in this run (a thin fetch waits for a later run, counted under
-    `days_waiting`), or regardless once GIVE_UP sessions after D are on or before J. The split events of the rows
-    with a bar on D and of the counted days' up-50% stocks are fetched in one `splits` call; one that raises is
-    named under `settle_splits_error` and the settling goes on with `split_days` alone; the symbols asked that its
-    answer leaves out (not checked) settle the same way and are counted under `settle_unchecked`.
+    `open`), and every unsettled day dated J or earlier gets its whole-market count over the `universe` symbols once
+    at least MIN_PRICED of the day's `priced` stocks have bars on both its J and D in this run (a thin fetch waits for
+    a later run, counted under `days_waiting`), or regardless once GIVE_UP sessions after D are on or before J. The
+    split events of the rows with a bar on D and of the counted days' up-50% stocks are fetched in one `splits` call;
+    one that raises is named under `settle_splits_error` and the settling goes on with `split_days` alone; the symbols
+    asked that its answer leaves out (not checked) settle the same way and are counted under `settle_unchecked`.
     """
     open_rows = repo.open_spike_rows(conn, j_day)
     days = repo.unsettled_spike_days(conn, j_day)
-    symbols = sorted({info.symbol for info in universe})
+    symbols = sorted(set(universe))
     gave_up = _given_up([row["day"] for row in open_rows] + [day["day"] for day in days], j_day)
     moves, waiting_days = {}, 0
     for day in days:
@@ -383,7 +384,7 @@ def _settling(
         updates.append((row["id"], settled))
         counts[settled["status"]] += 1
     counted = [(day, _day_count(found, repo.spike_marks(conn, day), events)) for day, found in moves.items()]
-    return _Settling(counts, updates, counted)
+    return Settling(counts, updates, counted)
 
 
 def spikes_stage(
@@ -410,7 +411,7 @@ def spikes_stage(
     stocks' pre-market prices fetched (`premarket`, once, display only: it neither filters nor orders the list),
     all before any write; a float fetch that raises is named under `float_error` and saved readings stand in.
 
-    Every run settles the rows and days dated J or earlier from this run's bars (see `_settling`; its split fetch
+    Every run settles the rows and days dated J or earlier from this run's bars (see `settling`; its split fetch
     also happens before any write) and prunes rows and days older than KEPT. The settling, the pruning, the
     morning's spike_days row (even with nothing listed) and its rows are written in one transaction; a listed row
     the store turned away is named under `store_error`. The stage's time on `clock`, in seconds to 0.1, goes under
@@ -426,11 +427,11 @@ def spikes_stage(
     saves: list[dict] = []
     if market_close_et(today) is not None and not repo.spikes_listed(conn, today):
         listing, day, rows, saves = _listing(conn, series, universe, today, j_day, splits, premarket, floats)
-    settling = _settling(conn, series, universe, j_day, splits)
+    settled_lists = settling(conn, series, [info.symbol for info in universe], j_day, splits)
     with conn.transaction():
-        for row_id, settled in settling.rows:
+        for row_id, settled in settled_lists.rows:
             repo.update_spike_row(conn, row_id, **settled)
-        for settled_day, count in settling.days:
+        for settled_day, count in settled_lists.days:
             repo.settle_spike_day(conn, settled_day, **count)
         repo.prune_spikes(conn, today - KEPT)
         repo.save_floats(conn, saves)
@@ -439,4 +440,4 @@ def spikes_stage(
             if stored < len(rows):  # another run's list got there first; this run's list is not stored whole
                 listing["store_error"] = f"stored {stored} of {len(rows)} rows"
             listing["listed"] = stored
-    return {**listing, **settling.counts, "seconds": round(clock() - started, 1)}
+    return {**listing, **settled_lists.counts, "seconds": round(clock() - started, 1)}

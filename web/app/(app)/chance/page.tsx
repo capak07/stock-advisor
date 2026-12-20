@@ -29,7 +29,8 @@ const COMPARED = [3, 5] as const
 /**
  * +5% Chance: each morning before the open, the pipeline takes the model's top 30 cheap US stocks by chance of
  * reaching +5% above the open, ranks them by the pre-market move (the model's order when fewer than 80% of the
- * pre-market prices load) and stores all 30 with each one's likely high; the next morning it settles each pick.
+ * pre-market prices load) and stores all 30 with each one's likely high; that evening it settles each pick (else
+ * the next morning).
  * The page shows one list a morning (owner 2026-12-07: the model's own top 10 beside it is gone; design in
  * docs/superpowers/specs/2026-12-07-chance-one-list-design.md): the newest list (its top 10 with each stock's live
  * price and its change since today's open, from the server action `refreshChanceNow`; the likely-high note under

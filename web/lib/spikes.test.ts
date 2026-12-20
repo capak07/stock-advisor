@@ -113,7 +113,7 @@ describe('copy', () => {
     expect(NOTES).toEqual([
       "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked saved in the list.",
       'New listings join after 25 sessions of history.',
-      "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are settled the next morning.",
+      "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are filled in that evening, or the next morning at the latest.",
       "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
       "Moves before the open don't count here; they belong on Pre & after hours. In the month the ranking was tested, 7 in 100 of the top 10 rose 50% or more from the open (3 in 100 of the rest), and the typical one closed about 2.5% below its open.",
       'The research and the replay had no delisted stocks, which flatters them.',

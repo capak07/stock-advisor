@@ -1,8 +1,8 @@
 /**
  * Spike watch (owner 2026-12-04): a display-only watch list of cheap US stocks whose tradable shares just shrank (a
  * recent reverse split, List A, or a float under a million shares, List F) and that showed heat on the last session
- * (J). The pipeline lists them before the open (advisor/spikes) and settles each day the next morning. Each list is
- * ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Every result counts the listing day's regular
+ * (J). The pipeline lists them before the open (advisor/spikes) and settles each day that evening
+ * (advisor/spikes/evening), else the next morning. Each list is ranked by the pre-market move and shows its top 10 (owner 2026-12-05). Every result counts the listing day's regular
  * session only, from its open (owner 2026-12-08): a move before the open is Pre & after hours'. Nothing is ordered or
  * sized.
  */
@@ -154,7 +154,7 @@ export const EMPTY_LINE = 'The first list appears before the next US open.'
 export const NOTES: readonly string[] = [
   "Float is Yahoo's figure and can lag a split. When Yahoo refuses, a saved reading up to 30 days old stands in, marked saved in the list.",
   'New listings join after 25 sessions of history.',
-  "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are settled the next morning.",
+  "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are filled in that evening, or the next morning at the latest.",
   "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
   "Moves before the open don't count here; they belong on Pre & after hours. In the month the ranking was tested, 7 in 100 of the top 10 rose 50% or more from the open (3 in 100 of the rest), and the typical one closed about 2.5% below its open.",
   'The research and the replay had no delisted stocks, which flatters them.',

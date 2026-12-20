@@ -1,9 +1,12 @@
 name: spike-floats
 
-# Each weekday evening, after the US close, advisor.spikes.evening reads the floats of the stocks
-# with heat for the Spike watch and saves them for the next morning's run. 22:30 UTC is 5:30 PM EST
-# and 6:30 PM EDT. GitHub often starts scheduled runs hours late; that is fine here, because the job
-# works out the latest settled session itself and a reading saved any time before the 8:15 AM run helps.
+# Each weekday evening, after the US close, advisor.spikes.evening settles the day's +5% Chance and
+# Spike watch lists (their results, which the next morning's run used to fill in), then reads the floats
+# of the stocks with heat for the Spike watch and saves them for the next morning's run. 22:30 UTC is
+# 5:30 PM EST and 6:30 PM EDT. GitHub often starts scheduled runs hours late, so
+# supabase/manual/spike_floats_dispatch_cron.sql has Supabase pg_cron dispatch it on time at 22:31 UTC; this
+# schedule stays as a backstop. The job works out the latest settled session itself, and whatever it misses
+# the 8:15 AM run settles.
 on:
   schedule:
     - cron: "30 22 * * 1-5"

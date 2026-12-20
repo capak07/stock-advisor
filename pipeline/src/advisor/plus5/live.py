@@ -68,6 +68,26 @@ def _settled(row: Mapping, s: Series | None, gave_up: bool) -> dict:
             "result_pct": HIT_PCT if hit else (c / o - 1) * 100}
 
 
+def settle_picks(
+    conn: psycopg.Connection, series: Mapping[str, Series], through: date
+) -> tuple[list[tuple[int, dict]], dict[str, int]]:
+    """The grades of every open pick dated `through` or earlier, from `series` (bars on or before `through`): each
+    graded pick's fields by id, and how many are `settled` and `no_price`. Reads only; the caller writes. A pick
+    `_settled` leaves open (its stock missing from `series`) is tried again by a later run."""
+    due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= through]
+    sessions = sessions_between(min(row["day"] for row in due), through) if due else []
+    updates: list[tuple[int, dict]] = []
+    counts = {"settled": 0, "no_price": 0}
+    for row in due:
+        gave_up = bisect_right(sessions, row["day"]) + GIVE_UP - 1 < len(sessions)  # the 5th session after is <= it
+        fields = _settled(row, series.get(row["symbol"]), gave_up)
+        if not fields:
+            continue
+        updates.append((row["id"], fields))
+        counts["no_price" if fields["status"] == "no_price" else "settled"] += 1
+    return updates, counts
+
+
 def _scorers(model: Mapping | None, scorer: Scorer | None, high_scorer: Scorer | None) -> tuple[Scorer, Scorer]:
     """The chance and likely-high scorers: the given ones, else the stored models'; a given chance scorer
     without a high scorer gets a likely high of 0."""
@@ -275,15 +295,10 @@ def plus5_stage(
                 [{"day": today, **row} for row in ordered], d, today, clock or _utc_now, short_client, volume_client)
             counts.update(read)
     with conn.transaction():
-        due = [row for row in repo.unsettled_plus5_picks(conn) if row["day"] <= d]  # today's list has no bar yet
-        sessions = sessions_between(min(row["day"] for row in due), d) if due else []
-        for row in due:
-            gave_up = bisect_right(sessions, row["day"]) + GIVE_UP - 1 < len(sessions)  # the 5th session after is <= D
-            fields = _settled(row, series.get(row["symbol"]), gave_up)
-            if not fields:  # missing from this run's prices: tried again next run
-                continue
-            repo.update_plus5_pick(conn, row["id"], **fields)
-            counts["no_price" if fields["status"] == "no_price" else "settled"] += 1
+        updates, settled = settle_picks(conn, series, d)  # today's list has no bar yet
+        for row_id, fields in updates:
+            repo.update_plus5_pick(conn, row_id, **fields)
+        counts.update(settled)
         stored = repo.insert_plus5_picks(conn, listing)
         if stored < len(listing):  # another run's rows got there first; the list is not what this run ranked
             counts["store_error"] = f"stored {stored} of {len(listing)} rows"

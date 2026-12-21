@@ -78,21 +78,28 @@ interface Now {
   asked: Set<string>
 }
 
-/** A line that breaks only between its parts ("High +31.2% ·" / "9:25 −8.0%"), so a narrow column never scrolls
- * sideways (styles/pages.css `.xf-start-sub`). */
-function Parts({ text, className }: { text: string; className: string }) {
+/** A line's unbreakable pieces: its parts ("High +31.2% ·" / "9:25 −8.0%"), a part with a time split before it
+ * ("High +31.2%" / "at Mon 7:05 AM ·"). */
+export function linePieces(text: string): string[] {
   const parts = text.split(' · ')
+  return parts.flatMap((part, i) => {
+    const dot = i < parts.length - 1 ? ' ·' : ''
+    const at = part.indexOf(' at ')
+    return at < 0 ? [`${part}${dot}`] : [part.slice(0, at), `${part.slice(at + 1)}${dot}`]
+  })
+}
+
+/** A line that breaks only between its pieces (linePieces), so a narrow column never scrolls sideways (styles/pages.css
+ * `.xf-start-sub`). */
+function Parts({ text, className }: { text: string; className: string }) {
   return (
     <div className={className}>
-      {parts.map((part, i) =>
-        i < parts.length - 1 ? (
-          <Fragment key={i}>
-            <span>{`${part} ·`}</span>{' '}
-          </Fragment>
-        ) : (
-          <span key={i}>{part}</span>
-        ),
-      )}
+      {linePieces(text).map((piece, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span>{piece}</span>
+        </Fragment>
+      ))}
     </div>
   )
 }

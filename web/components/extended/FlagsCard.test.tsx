@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { FlagsCard } from './FlagsCard'
-import { FlagsNewest, answeredSymbols, askFlags, flagNowOf, flagsUpdates, type FlagsAnswer } from './FlagsList'
+import { FlagsNewest, answeredSymbols, askFlags, flagNowOf, flagsUpdates, linePieces, type FlagsAnswer } from './FlagsList'
 import {
   FLAGS_EMPTY_LINE,
   FLAGS_LINE,
@@ -450,5 +450,12 @@ describe('the Pulled back and Wide range pills and records (2026-12-19)', () => 
     const none = renderToStaticMarkup(<FlagsCard data={data()} />)
     expect(lineOf(none, 'fl-pulled-back-record')).toBe('Pulled back: none settled yet')
     expect(lineOf(none, 'fl-wide-range-record')).toBe('Wide range: none settled yet')
+  })
+})
+
+describe('linePieces', () => {
+  it('breaks a result between its parts and before the high\'s time, so a phone column never scrolls sideways', () => {
+    expect(linePieces('High −1.2% at Mon 9:25 AM · 9:25 −12.3%')).toEqual(['High −1.2%', 'at Mon 9:25 AM ·', '9:25 −12.3%'])
+    expect(linePieces('High 0.0% · 9:25 +5.0%')).toEqual(['High 0.0% ·', '9:25 +5.0%'])
   })
 })

@@ -82,16 +82,42 @@ def _day_row(db, day=DAY):
     repo.start_daytrade_day(db, day, "scanning")
 
 
+ON_TIME = datetime(2026, 12, 16, 14, 52, tzinfo=UTC)  # 2 minutes after signal()'s 9:50 breakout
+
+
+def test_a_signal_that_already_hit_its_target_or_stop_is_not_emailed(db):
+    _day_row(db)
+    repo.upsert_daytrade_signal(db, signal("HIT", 0.77, 0.53, 1.25))
+    repo.upsert_daytrade_signal(db, signal("STOP", 3.58, 2.33, 6.08))
+    db.execute("update daytrade_signals set status = 'target' where symbol = 'HIT'")
+    db.execute("update daytrade_signals set status = 'stop' where symbol = 'STOP'")
+    mail = Mail()
+    assert alerts.daytrade_email(db, DAY, mail, None, now=ON_TIME) == []
+    assert mail.sent == []
+
+
+def test_a_signal_emailed_long_after_its_breakout_is_marked_late(db):
+    _day_row(db)
+    repo.upsert_daytrade_signal(db, signal("DOGZ", 0.77, 0.53, 1.25))
+    db.execute("update daytrade_signals set last_price = 1.17 where symbol = 'DOGZ'")
+    mail = Mail()
+    later = datetime(2026, 12, 16, 16, 42, tzinfo=UTC)  # 11:42, 112 minutes after the 9:50 breakout
+    assert alerts.daytrade_email(db, DAY, mail, None, now=later) == ["US:DOGZ"]
+    ((subject, body),) = mail.sent
+    assert subject == "Day trade (late): DOGZ target +62%"
+    assert "late: sent 11:42, 112 min after the breakout, last $1.17 (+52%)" in body
+
+
 def test_the_day_trade_email_sends_each_big_target_once(db):
     _day_row(db)
     repo.upsert_daytrade_signal(db, signal("BIG", 2.0, 1.5, 3.2))  # +60%
     repo.upsert_daytrade_signal(db, signal("SMALL", 10.0, 9.7, 10.6))  # +6%
     mail = Mail()
-    assert alerts.daytrade_email(db, DAY, mail, None) == ["US:BIG"]
+    assert alerts.daytrade_email(db, DAY, mail, None, now=ON_TIME) == ["US:BIG"]
     assert mail.sent[0][0] == "Day trade: BIG target +60%"
     repo.upsert_daytrade_signal(db, signal("NEW", 1.0, 0.8, 1.55))  # +55%, found by a later cycle
-    assert alerts.daytrade_email(db, DAY, mail, None) == ["US:NEW"]
-    assert alerts.daytrade_email(db, DAY, mail, None) == []
+    assert alerts.daytrade_email(db, DAY, mail, None, now=ON_TIME) == ["US:NEW"]
+    assert alerts.daytrade_email(db, DAY, mail, None, now=ON_TIME) == []
     assert [s for s, _ in mail.sent] == ["Day trade: BIG target +60%", "Day trade: NEW target +55%"]
 
 
@@ -101,9 +127,9 @@ def test_a_stock_sent_by_this_job_is_not_sent_again_even_if_the_record_failed(db
     monkeypatch.setattr(repo, "record_email_alerts", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down")))
     mail, here = Mail(), set()
     with pytest.raises(RuntimeError):
-        alerts.daytrade_email(db, DAY, mail, None, sent_here=here)
+        alerts.daytrade_email(db, DAY, mail, None, sent_here=here, now=ON_TIME)
     assert here == {"US:BIG"}
-    assert alerts.daytrade_email(db, DAY, mail, None, sent_here=here) == []
+    assert alerts.daytrade_email(db, DAY, mail, None, sent_here=here, now=ON_TIME) == []
     assert len(mail.sent) == 1
 
 

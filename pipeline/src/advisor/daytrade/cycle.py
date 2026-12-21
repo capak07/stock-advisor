@@ -436,7 +436,8 @@ def run_job(
     between re-check the last full scan's candidates. A cycle that raises is recorded as failed
     and the loop goes on. The job first closes any earlier unfinished day; the afternoon job
     finalizes today. After each cycle, with `mail`, today's signals with a target over +50% not
-    emailed yet go out in one email (alerts.daytrade_email); an email failure never stops the job."""
+    emailed yet and still open go out in one email (alerts.daytrade_email, marked late when sent more than
+    15 minutes after the breakout); an email failure never stops the job."""
     start = clock().astimezone(ET)
     day = start.date()
     sessions = open_sessions(day)
@@ -486,7 +487,7 @@ def run_job(
         log(json.dumps({**summary, "at": at.isoformat(), "error": res.get("error")}))
         if mail is not None:
             try:
-                sent = alerts.daytrade_email(conn, day, mail, app_url, emailed)
+                sent = alerts.daytrade_email(conn, day, mail, app_url, emailed, now=clock())
                 if sent:
                     log(f"emailed targets over +50%: {', '.join(sent)}")
             except Exception as e:  # noqa: BLE001 - an email never stops the job

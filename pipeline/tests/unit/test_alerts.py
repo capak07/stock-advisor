@@ -148,6 +148,50 @@ def test_target_over_50_percent_is_strictly_more():
     assert not alerts.big_target(signal("A", "2.00", "1.50", "3.00"))
 
 
+def test_only_open_signals_with_a_big_target_are_emailed():
+    rows = [
+        signal("OPEN", "2.00", "1.50", "3.20", status="open"),
+        signal("HIT", "0.77", "0.53", "1.25", status="target"),  # DOGZ 2026-12-21: found after its target
+        signal("STOP", "3.58", "2.33", "6.08", status="stop"),
+        signal("SMALL", "10.00", "9.70", "10.60", status="open"),
+    ]
+    assert [r["symbol"] for r in alerts.to_email(rows)] == ["OPEN"]
+
+
+def test_an_email_long_after_the_breakout_says_late_and_shows_the_last_price():
+    dogz = signal(
+        "DOGZ", "0.77", "0.53", "1.25", trigger_at=datetime(2026, 12, 21, 15, 25, tzinfo=UTC),
+        flat_by=datetime(2026, 12, 21, 20, 55, tzinfo=UTC), last_price=Decimal("1.17"),
+    )
+    subject, body = alerts.daytrade_message([dogz], None, now=datetime(2026, 12, 21, 17, 17, tzinfo=UTC))
+    assert subject == "Day trade (late): DOGZ target +62%"
+    assert body.splitlines()[0] == (
+        "DOGZ broke out 10:25 at $0.77 · stop $0.53 · target $1.25 (+62%) · flat by 3:55 · Not picked"
+        " · late: sent 12:17, 112 min after the breakout, last $1.17 (+52%)"
+    )
+
+
+def test_an_email_within_15_minutes_of_the_breakout_is_on_time():
+    tvgn = signal("TVGN", "3.58", "2.33", "6.08", trigger_at=datetime(2026, 12, 21, 14, 55, tzinfo=UTC))
+    for now in (datetime(2026, 12, 21, 14, 57, 32, tzinfo=UTC), datetime(2026, 12, 21, 15, 10, tzinfo=UTC)):
+        subject, body = alerts.daytrade_message([tvgn], None, now=now)
+        assert subject == "Day trade: TVGN target +70%"
+        assert "late" not in body
+
+
+def test_several_names_mark_only_the_late_ones():
+    at = datetime(2026, 12, 21, 17, 0, tzinfo=UTC)
+    rows = [
+        signal("AAA", "1.00", "0.80", "1.60", trigger_at=at),
+        signal("DOGZ", "0.77", "0.53", "1.25", trigger_at=datetime(2026, 12, 21, 15, 0, tzinfo=UTC)),
+    ]
+    subject, body = alerts.daytrade_message(rows, None, now=datetime(2026, 12, 21, 17, 1, tzinfo=UTC))
+    assert subject == "Day trade: targets over +50%: AAA +60% · DOGZ +62% (late)"
+    lines = body.splitlines()
+    assert "late" not in lines[0]
+    assert lines[1].endswith(" · late: sent 12:01, 121 min after the breakout")
+
+
 def test_the_test_command_says_what_is_missing_and_fails(capsys):
     assert alerts.main(["--test"], env={**ENV, "SMTP_HOST": ""}) == 1
     out = capsys.readouterr().out

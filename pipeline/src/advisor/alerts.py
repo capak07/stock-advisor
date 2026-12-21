@@ -4,7 +4,9 @@ Two alerts:
 
 - `plus5_email`: after the morning run stores the +5% Chance list, the shown stocks that carry the Best or Strong
   pill (advisor.plus5.pills).
-- `daytrade_email`: after each Day trade cycle, the day's signals whose target is more than +50% above the entry.
+- `daytrade_email`: after each Day trade cycle, the day's signals whose target is more than +50% above the entry and
+  that are still open. One that goes out more than 15 minutes after its breakout says it is late, with the last price
+  (owner 2026-12-21: DOGZ broke out 10:25 but was found 12:13, after its target, and the email went at 12:17).
 
 Each stock goes out at most once a day per alert: `email_alerts` records what was sent, and a send that fails is not
 recorded, so the next cycle tries again. Callers catch every error: an email never fails a run or a job.
@@ -21,7 +23,7 @@ import smtplib
 import ssl
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any
 
@@ -36,6 +38,7 @@ DEFAULT_PORT = 587
 SSL_PORT = 465
 REQUIRED = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_EMAIL_TO")
 TARGET_OVER = 0.5  # a Day trade target more than +50% above the entry
+LATE = timedelta(minutes=15)  # a Day trade email sent this long after the breakout bar closed says it is late
 FOOTER = "Rule matches, not recommendations. Past days, not a forecast."
 # The records behind the pills, from BEST_LINE and STRONG_LINE in web/lib/chance.ts.
 BEST_RECORD = (
@@ -144,6 +147,27 @@ def big_target(r: Row) -> bool:
     return target_pct(r) > TARGET_OVER
 
 
+def to_email(rows: Sequence[Row]) -> list[Row]:
+    """The signals worth an email: a target over +50% and still open. One that already hit its stop or target (found
+    late: stage 2 charts only the busiest stocks each cycle, so a thin one can be confirmed long after its breakout)
+    has nothing left to act on."""
+    return [r for r in rows if big_target(r) and r.get("status", "open") == "open"]
+
+
+def late_by(r: Row, now: datetime) -> int | None:
+    """Whole minutes from the breakout bar's close (trigger_at) to `now` when that is more than LATE, else None."""
+    gap = now - r["trigger_at"]
+    return int(gap.total_seconds() // 60) if gap > LATE else None
+
+
+def _late_note(r: Row, minutes: int, now: datetime) -> str:
+    note = f" · late: sent {clock(now)}, {minutes} min after the breakout"
+    if r.get("last_price") is not None:
+        last = float(r["last_price"])
+        note += f", last {price(last)} ({pct(last / float(r['entry']) - 1)})"
+    return note
+
+
 def _list_of(r: Row) -> str:
     if r.get("skill_rank") is not None:
         return f"The skill's #{r['skill_rank']}"
@@ -152,17 +176,24 @@ def _list_of(r: Row) -> str:
     return "Not picked"
 
 
-def daytrade_message(rows: Sequence[Row], app_url: str | None) -> tuple[str, str]:
-    """The Day trade email: one line per stock with its breakout, stop, target, flat-by time and list."""
+def daytrade_message(rows: Sequence[Row], app_url: str | None, now: datetime | None = None) -> tuple[str, str]:
+    """The Day trade email: one line per stock with its breakout, stop, target, flat-by time and list. With `now` (when
+    it goes out), a stock sent more than LATE after its breakout is marked late, with the minutes and its last price."""
+    lates = [late_by(r, now) if now is not None else None for r in rows]
     if len(rows) == 1:
-        subject = f"Day trade: {rows[0]['symbol']} target {pct(target_pct(rows[0]))}"
+        late = " (late)" if lates[0] is not None else ""
+        subject = f"Day trade{late}: {rows[0]['symbol']} target {pct(target_pct(rows[0]))}"
     else:
-        subject = "Day trade: targets over +50%: " + " · ".join(f"{r['symbol']} {pct(target_pct(r))}" for r in rows)
+        subject = "Day trade: targets over +50%: " + " · ".join(
+            f"{r['symbol']} {pct(target_pct(r))}{' (late)' if m is not None else ''}"
+            for r, m in zip(rows, lates, strict=True)
+        )
     lines = [
         f"{r['symbol']}{' (TSX)' if r.get('market') == 'TSX' else ''} broke out {clock(r['trigger_at'])}"
         f" at {price(r['entry'])} · stop {price(r['stop'])} · target {price(r['target'])} ({pct(target_pct(r))})"
         f" · flat by {clock(r['flat_by'])} · {_list_of(r)}"
-        for r in rows
+        + (_late_note(r, m, now) if m is not None and now is not None else "")
+        for r, m in zip(rows, lates, strict=True)
     ]
     body = [*lines, "", *_link(app_url, "daytrade"), FOOTER]
     return subject, "\n".join(body) + "\n"
@@ -207,12 +238,16 @@ def daytrade_email(
     send: Send,
     app_url: str | None,
     sent_here: set[str] | None = None,
+    now: datetime | None = None,
 ) -> list[str]:
-    """Today's Day trade signals with a target over +50% not emailed yet, in one email: the keys sent
-    ("US:SKIL"). Raises on a failure; the job catches it."""
-    rows = repo.daytrade_signals_for(conn, day)
-    items = {f"{r['market']}:{r['symbol']}": r for r in rows if big_target(r)}
-    return send_once(conn, day, "daytrade", items, lambda chosen: daytrade_message(chosen, app_url), send, sent_here)
+    """Today's open Day trade signals with a target over +50% not emailed yet (to_email), in one email: the keys sent
+    ("US:SKIL"). `now` (the job's clock; default the wall clock) marks one sent more than LATE after its breakout as
+    late. Raises on a failure; the job catches it."""
+    at = now if now is not None else datetime.now(UTC)
+    items = {f"{r['market']}:{r['symbol']}": r for r in to_email(repo.daytrade_signals_for(conn, day))}
+    return send_once(
+        conn, day, "daytrade", items, lambda chosen: daytrade_message(chosen, app_url, at), send, sent_here
+    )
 
 
 def check_message(app_url: str | None) -> tuple[str, str]:

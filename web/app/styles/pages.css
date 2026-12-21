@@ -430,6 +430,9 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
    fill and a dashed rim, so it reads apart from Strong's filled steel and Best's green */
 .chip.ch-wide { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; --ch-wide: color-mix(in oklch, var(--risk-low) 35%, var(--brand)); color: var(--ch-wide); background: transparent; outline: 1px dashed color-mix(in oklch, var(--ch-wide) 55%, transparent); outline-offset: -1px; cursor: help; }
 .ch-wide-rec { margin-top: 4px; }
+/* +5% Chance's Breaking out pill (owner 2026-12-21, live on the page): the same size, plain ink with no fill on a thin
+   green rim, so it reads apart from Best's filled green */
+.chip.ch-breakout { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; color: var(--foreground); background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--gain) 55%, transparent); cursor: help; white-space: nowrap; }
 /* Runners: the backtest's row labels wrap, so its two columns fit a phone. */
 .rn-backtest td:first-child { white-space: normal; }
 /* Notes: costs, rules, limits. */

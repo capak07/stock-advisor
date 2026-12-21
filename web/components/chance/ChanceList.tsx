@@ -4,6 +4,7 @@ import { ChevronRight, Info, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { K, Premarket, PriceNow, dayTitle, toneOf, type NowPrices } from '@/components/ListCells'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
+import { BREAKOUT_LINE, breakoutLabel } from '@/lib/breakout'
 import {
   BEST_LINE,
   HEAVY_VOLUME_LINE,
@@ -30,7 +31,7 @@ import {
   type ChancePick,
 } from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
-import { nowStatus } from '@/lib/spikes-now'
+import { nowStatus, tradedSince } from '@/lib/spikes-now'
 import { tickerHref } from '@/lib/ticker'
 
 const usdSigned = (value: number) => fmtMoney(value, { prefix: 'US$', digits: 2, signed: true })
@@ -110,6 +111,22 @@ const WideRangePill = () => (
   </span>
 )
 
+/**
+ * The Breaking out pill (owner 2026-12-21, lib/breakout.ts): today's opening-range breakout of a listed stock, from the
+ * live prices (`refreshChanceNow`), last of the pills; nothing before the first answer, for a stock not asked, or on a
+ * quote from before the list's day. Never stored, so never on an earlier morning.
+ */
+export function BreakoutPill({ symbol, now }: { symbol: string; now: NowPrices | null }) {
+  if (!now?.asked.has(symbol)) return null
+  const quote = now.quotes[symbol]
+  if (!quote?.breakout || !tradedSince(quote, now.day)) return null
+  return (
+    <span className="chip ch-breakout" title={BREAKOUT_LINE} data-testid="chance-breakout">
+      {breakoutLabel(quote.breakout)}
+    </span>
+  )
+}
+
 function Row({
   p,
   place,
@@ -147,6 +164,7 @@ function Row({
         {surge && <ShortSurgePill />}
         {heavy && <HeavyVolumePill />}
         {wide && <WideRangePill />}
+        {order === 'listed' && <BreakoutPill symbol={p.symbol} now={now} />}
         {p.name && <div className="sub ch-name">{p.name}</div>}
       </td>
       <td role="cell" className="ch-pre r" data-testid="chance-premarket">

@@ -10,6 +10,7 @@
  * compared with the list's day (`tradedSince`): one from before it has no trades yet today (Ruling R12).
  */
 
+import type { Breakout } from './breakout'
 import { etClock, nyTime } from './daytrade'
 import { chartBase } from './intraday'
 import { getJson, type Fetch } from './quotes'
@@ -43,6 +44,8 @@ export interface NowQuote {
    * the close before it; absent when Yahoo leaves that close out (lib/extended.ts closeLine).
    */
   fromClose?: { close: number; session: 'pre' | 'day' | 'post' }
+  /** +5% Chance only (lib/breakout.ts, `refreshChanceNow`): today's opening-range breakout, once there is one. */
+  breakout?: Breakout
 }
 
 /** What the page's Refresh gets back (the server action `refreshSpikeNow`). */
@@ -125,10 +128,10 @@ const nowUrl = (symbol: string): string =>
   `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=1d`
 
 /** The same stock's 5-minute chart of the day, asked only when the day bar's open was carried over (fetchNow). */
-const barsUrl = (symbol: string): string =>
+export const barsUrl = (symbol: string): string =>
   `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=5m`
 
-const HEADERS = { headers: { 'User-Agent': 'Mozilla/5.0 (stock-advisor)' } }
+export const HEADERS = { headers: { 'User-Agent': 'Mozilla/5.0 (stock-advisor)' } }
 
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 

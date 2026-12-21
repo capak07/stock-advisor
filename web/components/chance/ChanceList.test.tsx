@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { NowResult } from '@/lib/spikes-now'
-import { ChanceFold, ChanceList } from './ChanceList'
+import type { NowPrices } from '@/components/ListCells'
+import { BREAKOUT_LINE } from '@/lib/breakout'
+import type { NowQuote, NowResult } from '@/lib/spikes-now'
+import { BreakoutPill, ChanceFold, ChanceList } from './ChanceList'
 import {
   FALLBACK_LINE,
   HEAVY_VOLUME_LINE,
@@ -475,5 +477,35 @@ describe('the Heavy volume and Wide range pills (2026-12-19)', () => {
     const body = html.slice(html.indexOf('</summary>'))
     expect(heavy(body)).toHaveLength(2)
     expect(wide(body)).toHaveLength(2)
+  })
+})
+
+describe('the Breaking out pill (owner 2026-12-21)', () => {
+  const day = '2026-12-21'
+  const quote = (over: Partial<NowQuote> = {}): NowQuote => ({ price: 1.4, dayHigh: 1.5, open: 1.0, at: '2026-12-21T16:00:00Z', ...over })
+  const now = (quotes: Record<string, NowQuote>, asked: string[] = Object.keys(quotes)): NowPrices => ({ quotes, asked: new Set(asked), day })
+  const breakout = { price: 1.22, at: '2026-12-21T15:15:00Z' } // 10:15 AM New York
+  const pill = (node: React.ReactNode) => renderToStaticMarkup(<div>{node}</div>)
+
+  it('says when the stock broke out and at what price, its tooltip saying what a breakout is', () => {
+    const html = pill(<BreakoutPill symbol="CSAI" now={now({ CSAI: quote({ breakout }) })} />)
+    expect(html).toContain('class="chip ch-breakout"')
+    expect(html).toContain('data-testid="chance-breakout"')
+    expect(html).toContain('>Breaking out 10:15 · US$1.22</span>')
+    expect(html).toContain(`title="${esc(BREAKOUT_LINE)}"`)
+  })
+
+  it('shows nothing before live prices, for a stock not asked, without a breakout, or on a quote from before the list day', () => {
+    expect(pill(<BreakoutPill symbol="CSAI" now={null} />)).toBe('<div></div>')
+    expect(pill(<BreakoutPill symbol="CSAI" now={now({ CSAI: quote({ breakout }) }, [])} />)).toBe('<div></div>')
+    expect(pill(<BreakoutPill symbol="CSAI" now={now({ CSAI: quote() })} />)).toBe('<div></div>')
+    const stale = quote({ breakout, at: '2026-12-18T21:00:00Z' })
+    expect(pill(<BreakoutPill symbol="CSAI" now={now({ CSAI: stale })} />)).toBe('<div></div>')
+  })
+
+  it('says in its tooltip how often it led anywhere, that half the list breaks out, and that it is past days', () => {
+    expect(BREAKOUT_LINE).toContain('19%')
+    expect(BREAKOUT_LINE).toContain('half')
+    expect(BREAKOUT_LINE).toMatch(/Past days, not a forecast\.$/)
   })
 })

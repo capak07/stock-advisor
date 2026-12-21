@@ -6,7 +6,7 @@ import { ownerClient } from '@/lib/auth'
 import { EMPTY_LINE, MODEL_PAGE_LINE, chanceNotice, comparisonOf, modelRecordOf } from '@/lib/chance'
 import { loadChance } from '@/lib/data/chance'
 import { nyTime } from '@/lib/daytrade'
-import { refreshChanceNow } from '../chance/actions'
+import { refreshSpikeNow } from '../spikes/actions'
 
 export const metadata: Metadata = { title: 'Model top 10' }
 
@@ -20,7 +20,7 @@ const COMPARED = [3, 5] as const
  * order's top 3 did not: "create a new page below the +5% chance show the model's top 10 like the 5% chance page"):
  * the same stored +5% picks as +5% Chance, in the model's own order by chance instead of the pre-market move
  * (lib/chance modelOrderOf). The newest morning's top 10 with each stock's live price and its change since today's
- * open (the same `refreshChanceNow` lookup) and its place on +5% Chance; the record of the model's settled top stock
+ * open (Spike watch's `refreshSpikeNow` lookup, without +5% Chance's breakouts) and its place on +5% Chance; the record of the model's settled top stock
  * alone and its top 3, 5 and 10 (US$100 each), with the model's order against the pre-market order on the same mornings, folded; the 5
  * earlier mornings, each folded to its top 3. Display only: nothing here places an order or links to a broker.
  * Before the first training run there is no model and no list, and the page says when the first one comes; when the
@@ -53,7 +53,7 @@ export default async function ChanceModelPage() {
       {!empty && (
         <>
           {newest ? (
-            <ChanceList day={newest.day} picks={newest.picks} order="model" refresh={refreshChanceNow} note />
+            <ChanceList day={newest.day} picks={newest.picks} order="model" refresh={refreshSpikeNow} note />
           ) : (
             <div className="banner info enter">
               <Info />

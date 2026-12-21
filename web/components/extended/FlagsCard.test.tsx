@@ -59,6 +59,7 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   dollarsByFlag: null,
   status: 'open',
   highChange: null,
+  highAt: null,
   endChange: null,
   pullback: null,
   ahRange: null,
@@ -181,7 +182,7 @@ describe('FlagsCard', () => {
 
   it('shows a settled night: High and 9:25 from the flag price, "split, not counted" and "No price"', () => {
     const rows = [
-      row({ symbol: 'ZA', status: 'settled', highChange: 0.312, endChange: -0.08, dollarsByFlag: 310_000 }),
+      row({ symbol: 'ZA', status: 'settled', highChange: 0.312, highAt: '2026-12-08T12:10:00Z', endChange: -0.08, dollarsByFlag: 310_000 }),
       row({ symbol: 'ZB', status: 'settled', highChange: -0.02, endChange: 0.041, dollarsByFlag: 42_000 }),
       row({ symbol: 'ZC', status: 'void' }),
       row({ symbol: 'ZD', status: 'no_price' }),
@@ -189,7 +190,7 @@ describe('FlagsCard', () => {
     ]
     const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
     expect(rowsOf(html).map((r) => text(cellOf(r, 'fl-result')))).toEqual([
-      'Result (after 9:30 AM)High +31.2% · 9:25 −8.0%from US$1.42 at 4:36 PM',
+      'Result (after 9:30 AM)High +31.2% at 7:05 AM · 9:25 −8.0%from US$1.42 at 4:36 PM',
       'Result (after 9:30 AM)High −2.0% · 9:25 +4.1%from US$1.42 at 4:36 PM',
       'Result (after 9:30 AM)split, not counted',
       'Result (after 9:30 AM)No price',

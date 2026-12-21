@@ -79,6 +79,7 @@ const ROW = {
   dollars_by_flag: null,
   status: 'open',
   high_change: null,
+  high_at: null,
   end_change: null,
   pullback: null,
   ah_range: null,
@@ -95,6 +96,7 @@ const SETTLED_ROW = {
   dollars_by_flag: '310000.5',
   status: 'settled',
   high_change: '-0.02',
+  high_at: '2026-12-07T22:40:00+00:00',
   end_change: '-0.08',
   pullback: '0.85',
   ah_range: '0.4',
@@ -182,6 +184,7 @@ describe('loadFlags', () => {
       dollarsByFlag: null,
       status: 'open',
       highChange: null,
+      highAt: null,
       endChange: null,
       pullback: null,
       ahRange: null,
@@ -192,6 +195,7 @@ describe('loadFlags', () => {
       dollarsByFlag: 310_000.5,
       status: 'settled',
       highChange: -0.02,
+      highAt: '2026-12-07T22:40:00+00:00',
       endChange: -0.08,
       pullback: 0.85,
       ahRange: 0.4,
@@ -213,6 +217,7 @@ describe('loadFlags', () => {
     expect(of(1, 'in')).toEqual([['night', ['2026-12-08', '2026-12-07']]])
     expect(of(1, 'order')).toEqual([['night', { ascending: false }], ['symbol']])
     expect(String(of(1, 'select')[0][0])).toContain('dollars_by_flag')
+    expect(String(of(1, 'select')[0][0])).toContain('high_change, high_at, end_change')
     expect(String(of(1, 'select')[0][0])).toMatch(/, pullback, ah_range$/)
     expect(of(1, 'range')).toEqual([[0, 999]])
     // every settled flag, as the record reads it

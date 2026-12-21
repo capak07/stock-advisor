@@ -13,6 +13,7 @@
 
 import { etClock, nyTime } from './daytrade'
 import { addDays, shortDay } from './dates'
+import { overnightClock } from './extended-forecast'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import { AUTO_EVERY, type NowQuote, type NowResult, type Updates } from './spikes-now'
 
@@ -71,6 +72,9 @@ export interface FlagRow {
   status: FlagStatus
   /** The highest five-minute high through D's 9:25 AM bar over the flag price (it may be negative). */
   highChange: number | null
+  /** The end of the five-minute bar with that high (ISO); null when no bar followed the listing (the high is then the
+   * flag price) and while open. */
+  highAt: string | null
   /** The 9:25 AM price over the flag price. */
   endChange: number | null
   /** The last consolidated five-minute close by the flag over the highest guarded high since the close (0038); null
@@ -209,9 +213,17 @@ export type FlagResultCell =
   | { kind: 'settled'; text: string; from: string; endChange: number }
 
 /**
- * Once settled, "High +31.2% · 9:25 −8.0%" from the flag price (the high may be under it), over "from US$1.42 at 4:36
- * PM"; a split "split, not counted"; no result "No price" (as is a settled row missing either change, which the settle
- * never stores); open, nothing yet.
+ * When the high came (owner 2026-12-21): " at 5:35 PM", the start of its five-minute bar (as the 9:25 AM bar and a
+ * chart's candles are named), New York time, with the weekday when it is neither on the night nor the day after
+ * (" at Mon 7:05 AM" for a Friday night's flag); empty without a bar after the listing.
+ */
+const highClock = (row: Pick<FlagRow, 'highAt' | 'night'>): string =>
+  row.highAt === null ? '' : ` at ${overnightClock(new Date(Date.parse(row.highAt) - BAR_MS).toISOString(), row.night)}`
+
+/**
+ * Once settled, "High +31.2% at 5:35 PM · 9:25 −8.0%" from the flag price (the high may be under it; its time is
+ * `highClock`'s), over "from US$1.42 at 4:36 PM"; a split "split, not counted"; no result "No price" (as is a settled
+ * row missing either change, which the settle never stores); open, nothing yet.
  */
 export function flagResultCell(row: FlagRow): FlagResultCell {
   if (row.status === 'open') return { kind: 'open' }
@@ -219,7 +231,7 @@ export function flagResultCell(row: FlagRow): FlagResultCell {
   if (row.status === 'no_price' || row.highChange === null || row.endChange === null) return { kind: 'no_price', text: 'No price' }
   return {
     kind: 'settled',
-    text: `High ${fmtPct(row.highChange * 100)} · 9:25 ${fmtPct(row.endChange * 100)}`,
+    text: `High ${fmtPct(row.highChange * 100)}${highClock(row)} · 9:25 ${fmtPct(row.endChange * 100)}`,
     from: `from ${fmtPrice(row.listedPrice, 'USD')} at ${etClock(row.listedAt)}`,
     endChange: row.endChange,
   }

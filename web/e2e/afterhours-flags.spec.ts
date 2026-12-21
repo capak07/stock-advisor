@@ -169,7 +169,7 @@ test('a settled night shows each result from the flag price, and the record', as
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 3 flags')
   const results = newestRows(page).getByTestId('fl-result')
   await expect(results).toHaveCount(3)
-  await expect(results.nth(0).locator('.xf-start-sub')).toHaveText('High +31.2% · 9:25 −8.0%')
+  await expect(results.nth(0).locator('.xf-start-sub')).toHaveText('High +31.2% at 9:25 AM · 9:25 −8.0%')
   await expect(results.nth(0).locator('div.sub')).toHaveText('from US$105.00 at 4:36 PM')
   await expect(results.nth(1)).toHaveText(/split, not counted$/)
   await expect(results.nth(2)).toHaveText(/No price$/)
@@ -347,7 +347,7 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   await expect(first.locator('[data-testid="fl-result"] .ch-k')).toBeVisible()
   // the settled flag in the opened fold: its result under its label, the high (under the flag price) with its sign
   const settled = folds(page).first().getByTestId('fl-row').first()
-  await expect(settled.getByTestId('fl-result').locator('.xf-start-sub')).toHaveText('High −1.2% · 9:25 −12.3%')
+  await expect(settled.getByTestId('fl-result').locator('.xf-start-sub')).toHaveText('High −1.2% at 9:25 AM · 9:25 −12.3%')
   await expect(settled.getByTestId('fl-result').locator('.ch-k')).toBeVisible()
   await expect(card(page).getByTestId('fl-record').locator('.ch-k').first()).toBeVisible()
 })

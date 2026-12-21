@@ -85,6 +85,7 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   dollarsByFlag: null,
   status: 'open',
   highChange: null,
+  highAt: null,
   endChange: null,
   pullback: null,
   ahRange: null,
@@ -183,6 +184,20 @@ describe('the cells', () => {
     })
     // no bar after the listing: the high is the flag price
     expect(flagResultCell(row({ status: 'settled', highChange: 0, endChange: 0.05 }))).toMatchObject({ text: 'High 0.0% · 9:25 +5.0%' })
+  })
+
+  it('says when the high came: the start of its five-minute bar, with the weekday past the next day', () => {
+    const settled = { status: 'settled' as const, highChange: 0.312, endChange: -0.08 }
+    // the 5:35 PM bar (stored as its end, 5:40 PM) on the night itself
+    expect(flagResultCell(row({ ...settled, highAt: iso('2026-12-07', '17:40') }))).toMatchObject({ text: 'High +31.2% at 5:35 PM · 9:25 −8.0%' })
+    // the next morning's 7:05 AM bar
+    expect(flagResultCell(row({ ...settled, highAt: iso('2026-12-08', '07:10') }))).toMatchObject({ text: 'High +31.2% at 7:05 AM · 9:25 −8.0%' })
+    // a Friday night's flag: Sunday overnight and Monday morning name the day
+    const friday = { ...settled, night: '2026-12-04' }
+    expect(flagResultCell(row({ ...friday, highAt: iso('2026-12-06', '21:10') }))).toMatchObject({ text: 'High +31.2% at Sun 9:05 PM · 9:25 −8.0%' })
+    expect(flagResultCell(row({ ...friday, highAt: iso('2026-12-07', '07:10') }))).toMatchObject({ text: 'High +31.2% at Mon 7:05 AM · 9:25 −8.0%' })
+    // no bar after the listing: the high is the flag price, with no time
+    expect(flagResultCell(row({ status: 'settled', highChange: 0, highAt: null, endChange: 0 }))).toMatchObject({ text: 'High 0.0% · 9:25 0.0%' })
   })
 
   it('says how the night was read, and the stocks left out for a split', () => {

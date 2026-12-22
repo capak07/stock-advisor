@@ -875,3 +875,11 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 /* Refresh's icon turns while the live prices load (Spike watch, +5% Chance, Model top 10). */
 .sw-spin { animation: spin 900ms linear infinite; }
 @media (prefers-reduced-motion: reduce) { .sw-spin { animation: none !important; } }
+
+/* Breakouts: the day's first alert, large. */
+.bo-first { margin-top: 4px; }
+.bo-first-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 4px; }
+.bo-first-head .num { font-size: 20px; font-weight: 600; }
+.bo-first-sym { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; }
+.bo-first-stats { display: flex; flex-wrap: wrap; gap: 12px 32px; margin-top: 12px; }
+.bo-first-stats .num { font-size: 20px; font-weight: 600; }

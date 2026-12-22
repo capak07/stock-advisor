@@ -155,6 +155,11 @@ class YahooClient:
         path = f"/v8/finance/chart/{symbol}?range={rng}&interval={interval}"
         return _parse_chart(self._request(path), symbol)
 
+    def chart_text(self, symbol: str, rng: str, interval: str) -> str:
+        """One chart request's raw answer, for callers that read what `chart` drops (the meta's price and day
+        volume, one-minute bars)."""
+        return self._request(f"/v8/finance/chart/{symbol}?range={rng}&interval={interval}")
+
 
 def _parse_spark(text: str) -> dict[str, list[tuple[datetime, float]]]:
     return {k: v.points for k, v in _parse_spark_series(text).items()}

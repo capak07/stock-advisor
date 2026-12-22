@@ -1,0 +1,188 @@
+/**
+ * Breakouts (owner 2026-12-22): the day's breakout alerts, checked about every minute of the regular session by the
+ * pipeline (pipeline/src/advisor/breakouts), the first one emailed. A stock on one of the morning's lists (+5% Chance,
+ * Spike watch, Pre-market movers, the night before's after-hours flags) alerts at 20% or more above its open with
+ * US$300K traded; any other stock at 30% or more above its open and 25% over the last close with US$1M traded, at
+ * US$0.30 or more. Each stock alerts once a day, at the price the check saw; the results count from that price. The
+ * page leads with the day's first alert. Display only: rule matches, not picks; nothing is ordered.
+ */
+import { etClock, nyTime } from './daytrade'
+import { shortDay } from './dates'
+
+export interface BreakoutAlert {
+  day: string
+  symbol: string
+  /** The check that first saw it over its bar: the alert's time. */
+  seenAt: string
+  /** The end of the first one-minute bar that closed over its level (can be before the check, or never). */
+  crossedAt: string | null
+  listed: boolean
+  /** Where it was listed: "+5% #3 / Model #2 / Spike watch / Movers #7 / Flag". */
+  lists: string | null
+  open: number
+  prevClose: number | null
+  /** The price the check saw: every result counts from it. */
+  alertPrice: number
+  /** alertPrice over open, minus one. */
+  move: number
+  dollars: number
+  highAfter: number | null
+  highAt: string | null
+  lastPrice: number | null
+  lastAt: string | null
+  /** The session's last close, once settled. */
+  close: number | null
+  settledAt: string | null
+}
+
+export interface BreakoutDay {
+  day: string
+  firstCheckAt: string
+  lastCheckAt: string
+  checks: number
+  watched: number
+  movers: number
+  answered: number
+  asked: number
+  note: string | null
+}
+
+export interface BreakoutsData {
+  /** Newest first. */
+  days: BreakoutDay[]
+  /** Every alert of those days, in each day's order (alertOrder). */
+  alerts: BreakoutAlert[]
+}
+
+export const TITLE = 'Breakouts'
+export const HEAD_LABEL = 'Market hours · checked every minute'
+export const PAGE_LINE =
+  'The first stocks to break out each day: a stock on one of the morning lists 20% or more above its open with US$300K traded, or any other stock 30% or more above its open and 25% over the last close with US$1M traded. The first one is emailed.'
+/** The five-year replay of the same rule (BREAKOUT_RECORD in pipeline/src/advisor/alerts.py). */
+export const BREAKOUT_RECORD =
+  "In a five-year replay of this rule (2021 to Dec 2026), the day's first alert reached +20% above its alert price on 41% of days (median high +15%); held to the close it lost money on average."
+export const NOT_SET_UP_LINE = 'Breakouts are not set up yet.'
+export const EMPTY_LINE = 'The first check comes at 9:30 AM New York time on the next trading day.'
+export const NONE_YET_LINE = 'No breakout yet.'
+export const NONE_DAY_LINE = 'No stock broke out.'
+export const RECORD_EMPTY_LINE = 'The record starts once a day with a breakout has passed.'
+/** The big first alert, then these many more as its runners-up. */
+export const NEXT = 2
+/** The record shows this many days. */
+export const RECORD_DAYS = 30
+export const NOTES = [
+  'Each check reads Yahoo’s last price and the day’s volume for half the list stocks (each list stock every two minutes), every stock Alpaca lists as up 25% or more, and every stock already alerted.',
+  'An alert’s time and price are the check’s: what could be acted on. “First bar close” says when a one-minute bar first closed over the level, when that was earlier.',
+  'High since alert counts the one-minute highs from the minute after the alert. The next morning each day is read again from Alpaca’s consolidated one-minute bars, and the close is filled in.',
+  'Each stock alerts once a day; a later, higher move by the same stock is not a new alert.',
+  'The morning job checks from 9:30 AM to 12:38 PM and the afternoon job from 12:38 PM to the close, so a stock that breaks out in the minutes between can be seen a few minutes late.',
+  'Rule matches, not recommendations. Past days, not a forecast. Nothing is ordered.',
+]
+
+/** A day's alerts in the page's order: seen first, then the earlier first bar close, then symbol. */
+export function alertOrder(a: BreakoutAlert, b: BreakoutAlert): number {
+  if (a.seenAt !== b.seenAt) return Date.parse(a.seenAt) - Date.parse(b.seenAt)
+  if (a.crossedAt !== b.crossedAt) {
+    if (a.crossedAt === null) return 1
+    if (b.crossedAt === null) return -1
+    return Date.parse(a.crossedAt) - Date.parse(b.crossedAt)
+  }
+  return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0
+}
+
+/** The alerts of `day`, in order. */
+export const alertsOf = (data: BreakoutsData, day: string): BreakoutAlert[] =>
+  data.alerts.filter((a) => a.day === day).sort(alertOrder)
+
+/** The high after the alert over the alert price, minus one; null before any reading. */
+export const highPct = (a: BreakoutAlert): number | null => (a.highAfter === null ? null : a.highAfter / a.alertPrice - 1)
+
+/** The close (settled) or else the last price a check saw, over the alert price, minus one. */
+export function endPct(a: BreakoutAlert): number | null {
+  const end = a.close ?? a.lastPrice
+  return end === null ? null : end / a.alertPrice - 1
+}
+
+/** "Close" once settled with a close, else "Last". */
+export const endLabel = (a: BreakoutAlert): string => (a.close !== null ? 'Close' : 'Last')
+
+/** "9:37 AM" and, when a bar closed over the level more than a minute before the check, " · first bar close 9:33 AM". */
+export function seenLine(a: BreakoutAlert): string {
+  const seen = etClock(a.seenAt)
+  if (a.crossedAt === null || Date.parse(a.seenAt) - Date.parse(a.crossedAt) <= 60_000) return seen
+  return `${seen} · first bar close ${etClock(a.crossedAt)}`
+}
+
+/** Where it was listed, or that it was on none of the morning lists. */
+export const listsLine = (a: BreakoutAlert): string => (a.listed && a.lists ? a.lists : 'Not on a morning list')
+
+const weekday = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'short', timeZone: 'UTC' })
+
+/** "Tue, Dec 22" */
+export const dayLabel = (day: string): string => `${weekday(day)}, ${shortDay(day)}`
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** "Last check 10:41 AM · 84 list stocks · 12 Alpaca movers · Yahoo answered 50 of 52" and the last check's problem. */
+export function checkLine(d: BreakoutDay): string {
+  const parts = [
+    `Last check ${etClock(d.lastCheckAt)}`,
+    plural(d.watched, 'list stock'),
+    plural(d.movers, 'Alpaca mover'),
+    `Yahoo answered ${d.answered} of ${d.asked}`,
+  ]
+  return parts.join(' · ') + (d.note ? ` · ${d.note}` : '')
+}
+
+/** True while the day's checks go on: a weekday in New York from 9:25 AM to 4:05 PM. */
+export function isLiveNow(now: string): boolean {
+  const t = nyTime(now)
+  return t.weekday !== 'Sat' && t.weekday !== 'Sun' && t.minutes >= 9 * 60 + 25 && t.minutes < 16 * 60 + 5
+}
+
+export interface RecordRow {
+  day: string
+  first: BreakoutAlert
+}
+
+/** The days before `today` with a breakout, newest first, each with its first alert (at most RECORD_DAYS). */
+export function recordRows(data: BreakoutsData, today: string): RecordRow[] {
+  const rows: RecordRow[] = []
+  for (const d of data.days) {
+    if (d.day >= today) continue
+    const [first] = alertsOf(data, d.day)
+    if (first) rows.push({ day: d.day, first })
+    if (rows.length === RECORD_DAYS) break
+  }
+  return rows
+}
+
+export interface RecordTally {
+  days: number
+  /** First alerts whose high after reached +20% over the alert price. */
+  up20: number
+  medianHigh: number | null
+}
+
+export function recordTally(rows: readonly RecordRow[]): RecordTally {
+  const highs = rows.map((r) => highPct(r.first)).filter((h): h is number => h !== null).sort((a, b) => a - b)
+  const mid = highs.length === 0 ? null : highs.length % 2 ? highs[(highs.length - 1) / 2] : (highs[highs.length / 2 - 1] + highs[highs.length / 2]) / 2
+  return { days: rows.length, up20: highs.filter((h) => h >= 0.2 - 1e-9).length, medianHigh: mid }
+}
+
+/** "Since Dec 23, the first alert's high reached +20% on 3 of 5 days; median high +18%." */
+export function tallyLine(rows: readonly RecordRow[]): string | null {
+  if (rows.length === 0) return null
+  const t = recordTally(rows)
+  const since = shortDay(rows[rows.length - 1].day)
+  const median = t.medianHigh === null ? '' : `; median high ${Math.round(t.medianHigh * 100) >= 0 ? '+' : '−'}${Math.abs(Math.round(t.medianHigh * 100))}%`
+  return `Since ${since}, the first alert’s high reached +20% on ${t.up20} of ${plural(t.days, 'day')}${median}.`
+}
+
+/** Migration 0040 not applied yet: a "missing table" error naming the Breakouts tables. */
+export function isMissingBreakouts(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return (code === '42P01' || code === 'PGRST205') && typeof message === 'string' && message.includes('breakout_')
+}

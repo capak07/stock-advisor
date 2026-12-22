@@ -7,6 +7,7 @@ Two alerts:
 - `daytrade_email`: after each Day trade cycle, the day's signals whose target is more than +50% above the entry and
   that are still open. One that goes out more than 15 minutes after its breakout says it is late, with the last price
   (owner 2026-12-21: DOGZ broke out 10:25 but was found 12:13, after its target, and the email went at 12:17).
+- `breakout_email`: the day's first breakout (advisor.breakouts, owner 2026-12-22), once the Breakouts job stores it.
 
 Each stock goes out at most once a day per alert: `email_alerts` records what was sent, and a send that fails is not
 recorded, so the next cycle tries again. Callers catch every error: an email never fails a run or a job.
@@ -40,6 +41,12 @@ REQUIRED = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "ALERT_EMAIL_TO")
 TARGET_OVER = 0.5  # a Day trade target more than +50% above the entry
 LATE = timedelta(minutes=15)  # a Day trade email sent this long after the breakout bar closed says it is late
 FOOTER = "Rule matches, not recommendations. Past days, not a forecast."
+# The five-year replay behind the Breakouts email (2021 to Dec 2026, the same rule; BREAKOUT_RECORD in web/lib/breakouts.ts).
+BREAKOUT_RECORD = (
+    "In a five-year replay of this rule (2021 to Dec 2026), the day's first alert reached +20% above its alert price "
+    "on 41% of days (median high +15%); held to the close it lost money on average."
+)
+BREAKOUT_LATE = timedelta(minutes=3)  # a first bar close over the level this much before the check is said in the email
 # The records behind the pills, from BEST_LINE and STRONG_LINE in web/lib/chance.ts.
 BEST_RECORD = (
     "Best: in a six-year replay (2021 to Oct 2026) the high reached +20% above the open on 49% of picks; "
@@ -250,12 +257,44 @@ def daytrade_email(
     )
 
 
+def breakout_message(r: Row, app_url: str | None) -> tuple[str, str]:
+    """The Breakouts email: the day's first breakout, where it was listed, when a bar first closed over its level when
+    that was more than BREAKOUT_LATE before the check, the replay's record, the link and the footer."""
+    move = float(r["move"])
+    subject = f"First breakout: {r['symbol']} {pct(move)} from the open at {clock(r['seen_at'])}"
+    where = f"On: {r['lists']}." if r.get("listed") and r.get("lists") else "Not on any of the morning's lists."
+    line = (
+        f"{r['symbol']} is today's first breakout: {price(r['alert_price'])} at {clock(r['seen_at'])} ET,"
+        f" {pct(move)} from the open ({price(r['open'])}), ${float(r['dollars']) / 1e6:.1f}M traded. {where}"
+    )
+    lines = [line]
+    crossed = r.get("crossed_at")
+    if crossed is not None and r["seen_at"] - crossed > BREAKOUT_LATE:
+        lines.append(f"A one-minute bar first closed over its level at {clock(crossed)}, before this check.")
+    body = [*lines, "", BREAKOUT_RECORD, "", *_link(app_url, "breakouts"), FOOTER]
+    return subject, "\n".join(body) + "\n"
+
+
+def breakout_email(
+    conn: psycopg.Connection, day: date, first: Row | None, send: Send, app_url: str | None,
+    sent_here: set[str] | None = None,
+) -> list[str]:
+    """The day's first breakout (`first`, the job's first stored alert), emailed once: the key sent ([symbol]) or [].
+    Raises on a failure; the job catches it."""
+    if first is None:
+        return []
+    return send_once(
+        conn, day, "breakout", {first["symbol"]: first}, lambda chosen: breakout_message(chosen[0], app_url), send,
+        sent_here,
+    )
+
+
 def check_message(app_url: str | None) -> tuple[str, str]:
     body = [
         "This is a test of the stock-advisor email alerts. If it reached your phone, they are set up.",
         "",
-        "Alerts come when the morning +5% Chance list has a Best or Strong stock, and when the Day trade list shows "
-        "a stock whose target is more than +50% above its entry.",
+        "Alerts come when the morning +5% Chance list has a Best or Strong stock, when the Day trade list shows "
+        "a stock whose target is more than +50% above its entry, and at the day's first breakout.",
         "",
         *_link(app_url, ""),
         FOOTER,

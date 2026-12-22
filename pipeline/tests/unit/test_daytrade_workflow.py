@@ -48,3 +48,13 @@ def test_sql_function_is_locked_down_and_validates_job():
     assert "'morning', 'afternoon'" in SQL
     assert "raise exception" in SQL
     assert "jsonb_build_object('ref', 'main', 'inputs', jsonb_build_object('job', job))" in SQL
+
+
+def test_the_breakouts_job_runs_beside_the_day_trade_job_with_the_alpaca_keys():
+    jobs = WORKFLOW.split("\njobs:\n", 1)[1]
+    breakouts = jobs.split("\n  breakouts:\n", 1)[1]
+    assert 'uv run python -m advisor.breakouts --job "$JOB"' in breakouts
+    assert "JOB: ${{ inputs.job }}" in breakouts and "timeout-minutes: 330" in breakouts
+    assert "ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}" in breakouts
+    assert "SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}" in breakouts
+    assert "needs:" not in breakouts  # its own job: a failure here never holds the Day trade job back

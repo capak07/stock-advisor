@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest'
+import {
+  alertsOf,
+  checkLine,
+  endLabel,
+  endPct,
+  highPct,
+  isLiveNow,
+  isMissingBreakouts,
+  listsLine,
+  recordRows,
+  recordTally,
+  seenLine,
+  tallyLine,
+  type BreakoutAlert,
+  type BreakoutDay,
+  type BreakoutsData,
+} from './breakout-alerts'
+
+/** 2026-12-22 is a Tuesday; New York is UTC-5. */
+function alert(over: Partial<BreakoutAlert> = {}): BreakoutAlert {
+  return {
+    day: '2026-12-22',
+    symbol: 'EZGO',
+    seenAt: '2026-12-22T14:37:05+00:00',
+    crossedAt: '2026-12-22T14:37:00+00:00',
+    listed: true,
+    lists: 'Spike watch / Flag',
+    open: 2.46,
+    prevClose: 2.4,
+    alertPrice: 2.95,
+    move: 0.199,
+    dollars: 8_000_000,
+    highAfter: 5.9,
+    highAt: '2026-12-22T17:45:00+00:00',
+    lastPrice: 5.31,
+    lastAt: '2026-12-22T19:00:00+00:00',
+    close: null,
+    settledAt: null,
+    ...over,
+  }
+}
+
+function day(over: Partial<BreakoutDay> = {}): BreakoutDay {
+  return {
+    day: '2026-12-22',
+    firstCheckAt: '2026-12-22T14:30:45+00:00',
+    lastCheckAt: '2026-12-22T15:41:10+00:00',
+    checks: 70,
+    watched: 84,
+    movers: 12,
+    answered: 50,
+    asked: 52,
+    note: null,
+    ...over,
+  }
+}
+
+describe('a day’s alerts', () => {
+  it('are in order: seen first, then the earlier first bar close, then symbol', () => {
+    const data: BreakoutsData = {
+      days: [day()],
+      alerts: [
+        alert({ symbol: 'LATE', seenAt: '2026-12-22T14:40:00+00:00' }),
+        alert({ symbol: 'NOBAR', crossedAt: null }),
+        alert({ symbol: 'BBB' }),
+        alert({ symbol: 'AAA' }),
+        alert({ symbol: 'EARLY', crossedAt: '2026-12-22T14:33:00+00:00' }),
+        alert({ symbol: 'OTHER', day: '2026-12-21' }),
+      ],
+    }
+    expect(alertsOf(data, '2026-12-22').map((a) => a.symbol)).toEqual(['EARLY', 'AAA', 'BBB', 'NOBAR', 'LATE'])
+  })
+})
+
+describe('an alert’s lines', () => {
+  it('count the high and the end from the alert price', () => {
+    expect(highPct(alert())).toBeCloseTo(5.9 / 2.95 - 1)
+    expect(highPct(alert({ highAfter: null }))).toBeNull()
+    expect(endPct(alert())).toBeCloseTo(5.31 / 2.95 - 1)
+    expect(endLabel(alert())).toBe('Last')
+    const settled = alert({ close: 2.0, settledAt: '2026-12-23T14:31:00+00:00' })
+    expect(endPct(settled)).toBeCloseTo(2.0 / 2.95 - 1)
+    expect(endLabel(settled)).toBe('Close')
+    expect(endPct(alert({ lastPrice: null }))).toBeNull()
+  })
+
+  it('say the first bar close only when it was more than a minute before the check', () => {
+    expect(seenLine(alert())).toBe('9:37 AM')
+    expect(seenLine(alert({ crossedAt: '2026-12-22T14:33:00+00:00' }))).toBe('9:37 AM · first bar close 9:33 AM')
+    expect(seenLine(alert({ crossedAt: null }))).toBe('9:37 AM')
+  })
+
+  it('name the lists, or say it was on none', () => {
+    expect(listsLine(alert())).toBe('Spike watch / Flag')
+    expect(listsLine(alert({ listed: false, lists: null }))).toBe('Not on a morning list')
+  })
+})
+
+describe('the check line', () => {
+  it('says the last check, the counts and any problem', () => {
+    expect(checkLine(day())).toBe('Last check 10:41 AM · 84 list stocks · 12 Alpaca movers · Yahoo answered 50 of 52')
+    expect(checkLine(day({ watched: 1, movers: 1, note: 'Alpaca movers: HTTP 500' }))).toBe(
+      'Last check 10:41 AM · 1 list stock · 1 Alpaca mover · Yahoo answered 50 of 52 · Alpaca movers: HTTP 500',
+    )
+  })
+})
+
+describe('live', () => {
+  it('is a weekday from 9:25 AM to 4:05 PM New York time', () => {
+    expect(isLiveNow('2026-12-22T14:24:59Z')).toBe(false)
+    expect(isLiveNow('2026-12-22T14:25:00Z')).toBe(true)
+    expect(isLiveNow('2026-12-22T21:04:00Z')).toBe(true)
+    expect(isLiveNow('2026-12-22T21:05:00Z')).toBe(false)
+    expect(isLiveNow('2026-12-26T15:00:00Z')).toBe(false) // a Saturday
+  })
+})
+
+describe('the record', () => {
+  const data: BreakoutsData = {
+    days: [day(), day({ day: '2026-12-21' }), day({ day: '2026-12-18' }), day({ day: '2026-12-17' })],
+    alerts: [
+      alert(),
+      alert({ day: '2026-12-21', symbol: 'MON2', seenAt: '2026-12-21T15:00:00+00:00', highAfter: 3.1 }),
+      alert({ day: '2026-12-21', symbol: 'MON1', seenAt: '2026-12-21T14:40:00+00:00', highAfter: 3.6 }),
+      alert({ day: '2026-12-18', symbol: 'FRI', seenAt: '2026-12-18T14:50:00+00:00', highAfter: 3.0 }),
+    ],
+  }
+
+  it('takes each earlier day’s first alert, newest first, and skips a day with none', () => {
+    const rows = recordRows(data, '2026-12-22')
+    expect(rows.map((r) => [r.day, r.first.symbol])).toEqual([
+      ['2026-12-21', 'MON1'],
+      ['2026-12-18', 'FRI'],
+    ])
+  })
+
+  it('counts the first alerts whose high reached +20% and their median high', () => {
+    const rows = recordRows(data, '2026-12-22')
+    const t = recordTally(rows)
+    expect(t.days).toBe(2)
+    expect(t.up20).toBe(1) // MON1 3.60 is +22%; FRI 3.00 is +1.7%
+    expect(t.medianHigh).toBeCloseTo((3.6 / 2.95 - 1 + (3.0 / 2.95 - 1)) / 2)
+    expect(tallyLine(rows)).toBe('Since Dec 18, the first alert’s high reached +20% on 1 of 2 days; median high +12%.')
+    expect(tallyLine([])).toBeNull()
+  })
+})
+
+describe('missing tables', () => {
+  it('are a missing-table error naming the Breakouts tables', () => {
+    expect(isMissingBreakouts({ code: '42P01', message: 'relation "breakout_days" does not exist' })).toBe(true)
+    expect(isMissingBreakouts({ code: 'PGRST205', message: "Could not find the table 'public.breakout_days'" })).toBe(true)
+    expect(isMissingBreakouts({ code: '42P01', message: 'relation "lots" does not exist' })).toBe(false)
+    expect(isMissingBreakouts(null)).toBe(false)
+  })
+})

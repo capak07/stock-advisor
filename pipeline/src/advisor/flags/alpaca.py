@@ -58,15 +58,17 @@ def _utc(t: datetime) -> str:
 
 def sip_bars(
     client: httpx.Client, key_id: str, secret: str, symbols: Sequence[str], start: datetime, end: datetime,
+    timeframe: str = "5Min",
 ) -> dict[str, list[SipBar]]:
     """Consolidated five-minute bars from Alpaca (raw prices), per symbol as asked; raises on an error answer. A bar
-    without a low (`l`) or a volume-weighted price (`vw`) has None there."""
+    without a low (`l`) or a volume-weighted price (`vw`) has None there. `timeframe` asks another bar size
+    (Breakouts settles on "1Min")."""
     by_alpaca = {_alpaca(s): s for s in symbols}
     out: dict[str, list[SipBar]] = {}
     for i in range(0, len(symbols), BATCH):
         params: dict[str, Any] = {
             "symbols": ",".join(_alpaca(s) for s in symbols[i:i + BATCH]),
-            "timeframe": "5Min",
+            "timeframe": timeframe,
             "start": _utc(start),
             "end": _utc(end),
             "feed": "sip",

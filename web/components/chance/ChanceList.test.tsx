@@ -378,15 +378,15 @@ describe('the Strong pill (owner 2026-12-15)', () => {
 })
 
 describe('the Runner pill (owner 2026-12-22)', () => {
-  /** A 30-pick morning where the model's #2 (listed #29) rose 111% the day before, its #12 (listed #19) 80%, and its #5
-   * (listed #26) 39%; every other pick rose 15.3%. */
+  /** A 30-pick morning where the model's #2 (listed #29) rose 111% the day before, its #3 (listed #28) 39%, and its #5
+   * (listed #26) 80%; every other pick rose 15.3%. */
   const runnerMorning = () =>
     morning().map((p) =>
-      p.modelRank === 2 ? { ...p, prevChange: 1.11 } : p.modelRank === 12 ? { ...p, prevChange: 0.8 } : p.modelRank === 5 ? { ...p, prevChange: 0.39 } : p,
+      p.modelRank === 2 ? { ...p, prevChange: 1.11 } : p.modelRank === 3 ? { ...p, prevChange: 0.39 } : p.modelRank === 5 ? { ...p, prevChange: 0.8 } : p,
     )
   const pills = (html: string) => html.match(/data-testid="chance-runner"/g) ?? []
 
-  it("puts a Runner pill beside each stock in the model's top 10 that was up 40% or more the day before, on the Model top 10 page", () => {
+  it("puts a Runner pill beside each stock in the model's top 3 that was up 40% or more the day before, on the Model top 10 page", () => {
     const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={runnerMorning()} order="model" />)
     expect(pills(html)).toHaveLength(1)
     expect(html).toMatch(/<a [^>]*>ZQD29<\/a><span [^>]*data-testid="chance-runner"[^>]*>Runner<\/span>/)

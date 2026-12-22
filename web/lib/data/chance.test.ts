@@ -60,6 +60,7 @@ const ROW = {
   pm_dollars: '412345.5',
   vol_ratio: '4.21',
   pm_range: '0.3125',
+  sec_news: false,
 }
 
 describe('loadChance', () => {
@@ -106,5 +107,26 @@ describe('loadChance', () => {
     const selects = calls.filter((c) => c.table === 'plus5_picks' && c.method === 'select').map((c) => String(c.args[0]))
     expect(selects).toHaveLength(2)
     expect(selects.every((s) => s.includes('pm_dollars, vol_ratio, pm_range'))).toBe(true)
+  })
+
+  it("selects each pick's SEC news reading as true, false, or null when it was not read", async () => {
+    // below the model's top 3, SEC down, or a row from before migration 0039: null
+    const news = { ...ROW, id: 9, rank: 2, symbol: 'ZNWS', sec_news: true }
+    const unread = { ...ROW, id: 10, rank: 3, symbol: 'ZUNR', sec_news: null }
+    const { client, calls } = fakeClient({
+      plus5_picks: [
+        { data: [ROW, news, unread], error: null },
+        { data: [ROW, news, unread], error: null },
+      ],
+    })
+    const data = await loadChance(client)
+    expect(data.lists[0].picks.map((p) => [p.symbol, p.secNews])).toEqual([
+      ['ZSRG', false],
+      ['ZNWS', true],
+      ['ZUNR', null],
+    ])
+    expect(data.settled.map((p) => p.secNews)).toEqual([false, true, null])
+    const selects = calls.filter((c) => c.table === 'plus5_picks' && c.method === 'select').map((c) => String(c.args[0]))
+    expect(selects.every((s) => s.includes('pm_range, sec_news'))).toBe(true)
   })
 })

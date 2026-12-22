@@ -19,6 +19,9 @@ import psycopg
 from advisor.models import ET, DailyBar, SymbolInfo
 from advisor.plus5.features import FEATURES, HIT_PCT, TARGET, features, in_universe, spreads
 from advisor.plus5.model import likely_high
+from advisor.plus5.news import NO_CONTACT
+from advisor.plus5.news import TOP as NEWS_TOP
+from advisor.plus5.news import readings as news_readings
 from advisor.plus5.short import readings
 from advisor.plus5.volume import NO_KEYS
 from advisor.plus5.volume import readings as volume_readings
@@ -34,7 +37,8 @@ MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothi
 MIN_ANSWERED = 0.80  # the share of the pool `priced` or `no_trades` below which the model's order is kept
 KEPT = timedelta(days=730)
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
-SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short volume and Alpaca's pre-market volume (together)
+SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short volume, Alpaca's pre-market volume and SEC's news
+#   (together)
 
 Scorer = Callable[[np.ndarray], np.ndarray]
 Clock = Callable[[], datetime]
@@ -194,30 +198,36 @@ def _waited(future: Future, deadline: float, late: str) -> tuple[dict, str | Non
 
 def _with_readings(
     rows: list[dict], d: date, today: date, clock: Clock, short_client: httpx.Client | None,
-    volume_client: httpx.Client | None,
+    volume_client: httpx.Client | None, news_client: httpx.Client | None = None,
 ) -> tuple[list[dict], dict[str, str]]:
-    """The rows with each stock's FINRA `short_ratio` and `short_dev` for D and its Alpaca `pm_dollars`, `vol_ratio`
-    and `pm_range` for the list day, and the summary's keys for them.
+    """The rows with each stock's FINRA `short_ratio` and `short_dev` for D, its Alpaca `pm_dollars`, `vol_ratio`
+    and `pm_range` for the list day, and, for the model's top NEWS_TOP (3), its SEC `sec_news` (an 8-K or 6-K in
+    the 72 hours before the reading), and the summary's keys for them.
 
-    The two readings (one `readings` call each) start together and share one deadline, SHORT_BUDGET_S after the
+    The three readings (one `readings` call each) start together and share one deadline, SHORT_BUDGET_S after the
     start; a reading not back by then gives every row none for its fields and is left to finish on its own. The
-    Alpaca reading takes its time from `clock` as it starts, not the run's start, so a run begun at 8:15 still
-    counts the bars Alpaca serves by then. A stock a reading did not return gets none for its fields. FINRA's
-    error is `short_error`, its own whenever it gave one, even when some rows still got values; Alpaca's is
-    `volume_error`, or `volume_skipped` for the no-keys answer; each cut to 200 characters. A reading that raised
-    is named the same way. No rows: nothing is fetched.
+    Alpaca and SEC readings take their time from `clock` as they start, not the run's start, so a run begun at 8:15
+    still counts the bars Alpaca serves and the filings SEC accepted by then. A stock a reading did not return gets
+    none for its fields, and so does every stock below the model's top 3 for `sec_news`. FINRA's error is
+    `short_error`, its own whenever it gave one, even when some rows still got values; Alpaca's is `volume_error`,
+    or `volume_skipped` for the no-keys answer; SEC's is `news_error`, or `news_skipped` without SEC_USER_AGENT;
+    each cut to 200 characters. A reading that raised is named the same way. No rows: nothing is fetched.
     """
     if not rows:
         return rows, {}
     symbols = sorted({row["symbol"] for row in rows})
-    pool = ThreadPoolExecutor(max_workers=2)
+    top = sorted({row["symbol"] for row in rows if row["model_rank"] <= NEWS_TOP})
+    pool = ThreadPoolExecutor(max_workers=3)
     try:
         deadline = time.monotonic() + SHORT_BUDGET_S
+        now = clock()
         short_future = pool.submit(readings, d, set(symbols), short_client)
-        volume_future = pool.submit(volume_readings, d, today, symbols, clock(), volume_client)
+        volume_future = pool.submit(volume_readings, d, today, symbols, now, volume_client)
+        news_future = pool.submit(news_readings, top, now, news_client)
         short_fields, short_error = _waited(short_future, deadline, f"short volume timed out after {SHORT_BUDGET_S}s")
         volume_fields, volume_error = _waited(
             volume_future, deadline, f"pre-market volume timed out after {SHORT_BUDGET_S}s")
+        news_fields, news_error = _waited(news_future, deadline, f"SEC news timed out after {SHORT_BUDGET_S}s")
     finally:
         pool.shutdown(wait=False)
     out = []
@@ -225,7 +235,7 @@ def _with_readings(
         ratio, dev = short_fields.get(row["symbol"], (None, None))
         pm_dollars, vol_ratio, pm_range = volume_fields.get(row["symbol"], (None, None, None))
         out.append({**row, "short_ratio": ratio, "short_dev": dev, "pm_dollars": pm_dollars, "vol_ratio": vol_ratio,
-                    "pm_range": pm_range})
+                    "pm_range": pm_range, "sec_news": news_fields.get(row["symbol"])})
     summary: dict[str, str] = {}
     if short_error is not None:
         summary["short_error"] = short_error[:200]
@@ -233,6 +243,10 @@ def _with_readings(
         summary["volume_skipped"] = volume_error
     elif volume_error is not None:
         summary["volume_error"] = volume_error[:200]
+    if news_error == NO_CONTACT:
+        summary["news_skipped"] = news_error
+    elif news_error is not None:
+        summary["news_error"] = news_error[:200]
     return out, summary
 
 
@@ -248,6 +262,7 @@ def plus5_stage(
     premarket: Premarket | None = None,
     short_client: httpx.Client | None = None,
     volume_client: httpx.Client | None = None,
+    news_client: httpx.Client | None = None,
     clock: Clock | None = None,
 ) -> dict[str, int | str | dict[str, int]]:
     """Settle every earlier list from its day's bar, then store today's pool of POOL by the newest model,
@@ -260,11 +275,12 @@ def plus5_stage(
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
     write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left,
     ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
-    short-volume reading for D and its Alpaca pre-market volume and range for today, read at `clock()` (the real UTC
-    time by default) when the reading starts, not at `now_utc`, which sets only today and D (`_with_readings`,
-    through `short_client` and `volume_client` or clients of their own, side by side within one SHORT_BUDGET_S,
-    also before any write); a failed, raising or timed-out reading lists as is and is named under
-    `short_error` or `volume_error`, and a run without the Alpaca keys under `volume_skipped`. A pool row the store
+    short-volume reading for D and its Alpaca pre-market volume and range for today, and the model's top 3 their SEC
+    news, read at `clock()` (the real UTC time by default) when the readings start, not at `now_utc`, which sets
+    only today and D (`_with_readings`, through `short_client`, `volume_client` and `news_client` or clients of
+    their own, side by side within one SHORT_BUDGET_S, also before any write); a failed, raising or timed-out
+    reading lists as is and is named under `short_error`, `volume_error` or `news_error`, a run without the Alpaca
+    keys under `volume_skipped` and one without SEC_USER_AGENT under `news_skipped`. A pool row the store
     turned away (its day and symbol, rank or model rank taken) is named under `store_error`. Every write
     happens in one transaction.
     """
@@ -292,7 +308,8 @@ def plus5_stage(
             ordered, summary = _ordered(kept[:POOL], premarket)
             counts.update(summary)
             listing, read = _with_readings(
-                [{"day": today, **row} for row in ordered], d, today, clock or _utc_now, short_client, volume_client)
+                [{"day": today, **row} for row in ordered], d, today, clock or _utc_now, short_client, volume_client,
+                news_client)
             counts.update(read)
     with conn.transaction():
         updates, settled = settle_picks(conn, series, d)  # today's list has no bar yet

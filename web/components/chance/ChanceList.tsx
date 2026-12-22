@@ -17,7 +17,7 @@ import {
   bestOf,
   dayHighPct,
   isHeavyVolume,
-  isRunner,
+  runnerOf,
   isShortSurge,
   isStrong,
   isWideRange,
@@ -92,7 +92,7 @@ const StrongPill = () => (
   </span>
 )
 
-/** The Runner pill (owner 2026-12-22, lib/chance isRunner): beside the symbol on the Model top 10 page only. */
+/** The Runner pill (owner 2026-12-22, lib/chance runnerOf): one a morning, beside the symbol, on the Model top 10 page only. */
 const RunnerPill = () => (
   <span className="chip ch-runner" title={RUNNER_LINE} data-testid="chance-runner">
     Runner
@@ -249,6 +249,7 @@ function PickTable({
   // page; a Best stock shows only Best of the first two, and the top-3 pills follow either, in that order. Runner is
   // the Model top 10 page's own mark (owner 2026-12-22), so never on +5% Chance
   const best = order === 'listed' ? bestOf(picks) : null
+  const runner = order === 'model' ? runnerOf(picks) : null
   const last = rows.at(-1)?.place ?? 0
   const cols = now ? 8 : 7
   return (
@@ -293,7 +294,7 @@ function PickTable({
               surge={order === 'listed' && isShortSurge(p, picks)}
               heavy={order === 'listed' && isHeavyVolume(p, picks)}
               wide={order === 'listed' && isWideRange(p, picks)}
-              runner={order === 'model' && isRunner(p)}
+              runner={runner?.id === p.id}
             />,
             ...(CUTS.includes(place) && last > place ? [<Cut key={`cut-${place}`} top={place} cols={cols} />] : []),
           ])}

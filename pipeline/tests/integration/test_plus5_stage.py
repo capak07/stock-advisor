@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from advisor.models import ET, DailyBar
-from advisor.plus5 import live, short
+from advisor.plus5 import live, news, short
 from advisor.plus5.features import FEATURES, features
 from advisor.plus5.live import plus5_stage
 from advisor.premarket import Quote
@@ -47,6 +47,13 @@ def alpaca_offline(monkeypatch):
     monkeypatch.delenv("ALPACA_API_SECRET_KEY", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def sec_offline(monkeypatch):
+    """No stage test reaches SEC: without SEC_USER_AGENT the news reading answers "no SEC_USER_AGENT" and asks
+    nothing. A test that needs the reading sets one (`sec_contact`) and passes a `news_client`."""
+    monkeypatch.delenv("SEC_USER_AGENT", raising=False)
+
+
 def cheap_bars(symbol: str = "X", last_day: date = D, n: int = 60, price: float = 2.0,
                volume: float = 1_000_000.0, last_change: float = 0.0) -> list[DailyBar]:
     """n weekdays ending `last_day` at `price` on `volume` shares; the last close moves by `last_change`."""
@@ -83,7 +90,7 @@ def test_without_a_fetcher_the_top_thirty_are_stored_in_chance_order(db):
     bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_day=D, last_change=k / 100) for k in range(32)}
     got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
     assert got == {"scored": 32, "listed": 30, "settled": 0, "no_price": 0, "priced": 32, "universe": 32,
-                   "volume_skipped": "no Alpaca keys"}
+                   "volume_skipped": "no Alpaca keys", "news_skipped": "no SEC_USER_AGENT"}
     rows = picks(db)
     assert [r["symbol"] for r in rows] == [f"S{k:02d}" for k in range(31, 1, -1)]
     assert [r["rank"] for r in rows] == list(range(1, 31))
@@ -144,7 +151,7 @@ def test_a_morning_with_most_prices_missing_lists_nothing_and_a_later_run_lists(
 
     got = plus5_stage(db, full, infos(full), wed + timedelta(minutes=40), scorer=BY_RET_1)  # the retry: full prices
     assert got == {"scored": 10, "listed": 10, "settled": 3, "no_price": 0, "priced": 10, "universe": 10,
-                   "volume_skipped": "no Alpaca keys"}
+                   "volume_skipped": "no Alpaca keys", "news_skipped": "no SEC_USER_AGENT"}
     assert len(picks(db, date(2026, 12, 2))) == 10
 
 
@@ -808,7 +815,7 @@ def test_slow_finra_and_slow_alpaca_share_one_budget(db, monkeypatch, alpaca_key
     assert got["listed"] == 3
     assert set(began) == {"finra", "alpaca"}
     assert abs(began["finra"] - began["alpaca"]) < 0.5  # the two readings started together, side by side
-    assert len(deadlines) == 2 and deadlines[0] == deadlines[1]  # one deadline for both, not one each
+    assert len(deadlines) == 3 and len(set(deadlines)) == 1  # one deadline for all three readings, not one each
 
 
 def test_a_reading_that_raises_is_named_and_the_stage_still_lists(db, monkeypatch):
@@ -837,3 +844,114 @@ def test_no_volume_is_fetched_when_nothing_is_listed(db, alpaca_keys):
                       volume_client=alpaca(asked))
     assert got["listed"] == 0 and "volume_error" not in got and "volume_skipped" not in got
     assert asked == []
+
+
+SEC_UA = "stock-research-script research@example.com"
+
+
+@pytest.fixture
+def sec_contact(monkeypatch):
+    monkeypatch.setenv("SEC_USER_AGENT", SEC_UA)
+
+
+def sec(asked: list | None = None, filed: dict[str, str] | None = None) -> httpx.Client:
+    """SEC: S00 .. S11 are companies 1 .. 12; each symbol in `filed` has an 8-K accepted at that UTC time."""
+    filed = filed or {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if asked is not None:
+            asked.append(request)
+        if request.url.path.endswith("company_tickers.json"):
+            return httpx.Response(200, json={str(k): {"cik_str": k + 1, "ticker": f"S{k:02d}", "title": "x"}
+                                             for k in range(12)})
+        symbol = f"S{int(request.url.path.rsplit('CIK', 1)[1].removesuffix('.json')) - 1:02d}"
+        rows = [("8-K", filed[symbol])] if symbol in filed else []
+        return httpx.Response(200, json={"filings": {"recent": {"form": [f for f, _ in rows],
+                                                                "acceptanceDateTime": [a for _, a in rows]}}})
+
+    return client_of(handler)
+
+
+def test_stage_stores_sec_news_for_the_models_top_3_only(db, sec_contact):
+    asked = []
+    bars = ten_by_gain()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, clock=lambda: NOW,
+                      news_client=sec(asked, {"S11": "2026-11-29T21:00:00Z", "S09": "2026-11-20T12:00:00Z",
+                                              "S08": "2026-11-30T12:00:00Z"}))
+    assert got["listed"] == 12 and "news_error" not in got and "news_skipped" not in got
+    by = {r["symbol"]: r for r in picks(db)}
+    assert [by[s]["model_rank"] for s in ("S11", "S10", "S09")] == [1, 2, 3]
+    # S11 filed 40 hours before the reading; S09's 8-K is 11 days old; S08 (4th) filed but is not read
+    assert (by["S11"]["sec_news"], by["S10"]["sec_news"], by["S09"]["sec_news"]) == (True, False, False)
+    assert {by[s]["sec_news"] for s in by if by[s]["model_rank"] > 3} == {None}
+    paths = sorted(r.url.path for r in asked if "submissions" in r.url.path)
+    assert paths == ["/submissions/CIK0000000010.json", "/submissions/CIK0000000011.json",
+                     "/submissions/CIK0000000012.json"]
+    assert all(r.headers["User-Agent"] == SEC_UA for r in asked)
+
+
+def test_the_news_window_ends_at_the_clock_when_read(db, sec_contact):
+    bars = ten_by_gain()
+    later = NOW + timedelta(hours=2)  # the 8-K at 14:00Z came after the run's start but before the reading
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, clock=lambda: later,
+                news_client=sec(filed={"S11": "2026-12-01T14:00:00Z"}))
+    assert {r["symbol"]: r["sec_news"] for r in picks(db) if r["model_rank"] == 1} == {"S11": True}
+
+
+def test_stage_without_a_sec_contact_reads_no_news(db):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("nothing is asked without SEC_USER_AGENT")
+
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, news_client=client_of(handler))
+    assert got["news_skipped"] == "no SEC_USER_AGENT" and "news_error" not in got
+    assert got["listed"] == 3
+    assert {r["sec_news"] for r in picks(db)} == {None}
+
+
+def test_a_failed_news_reading_is_named_and_the_stage_still_lists(db, sec_contact):
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1,
+                      news_client=client_of(lambda request: httpx.Response(403)))
+    assert got["news_error"] == "SEC answered 403 for the ticker list"
+    assert got["listed"] == 3
+    assert {r["sec_news"] for r in picks(db)} == {None}
+
+
+def test_stage_news_timeout(db, monkeypatch, sec_contact):
+    monkeypatch.setattr(live, "SHORT_BUDGET_S", 0.5)
+    release = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        release.wait(10)
+        return httpx.Response(404)
+
+    bars = z_bars()
+    try:
+        got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, news_client=client_of(handler))
+    finally:
+        release.set()
+    assert got["news_error"] == "SEC news timed out after 0.5s"
+    assert got["listed"] == 3
+    assert {r["sec_news"] for r in picks(db)} == {None}
+
+
+def test_a_news_reading_that_raises_is_named(db, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("SEC parse broke")
+
+    monkeypatch.setattr(live, "news_readings", boom)
+    bars = z_bars()
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert got["news_error"] == "RuntimeError: SEC parse broke"
+    assert got["listed"] == 3
+
+
+def test_no_news_is_fetched_when_nothing_is_listed(db, sec_contact):
+    asked = []
+    bars = z_bars()
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1, news_client=sec())
+    got = plus5_stage(db, bars, infos(bars), NOW + timedelta(minutes=30), scorer=BY_RET_1, news_client=sec(asked))
+    assert got["listed"] == 0 and "news_error" not in got
+    assert asked == []
+    assert news.TOP == 3

@@ -28,6 +28,7 @@ import {
   isShortSurge,
   isStrong,
   isWideRange,
+  runnerOf,
   listedRankLine,
   modelLine,
   modelOrderOf,
@@ -80,6 +81,7 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     pmDollars: null,
     volRatio: null,
     pmRange: null,
+    secNews: null,
   }
 }
 
@@ -534,14 +536,54 @@ describe('isRunner (owner 2026-12-22)', () => {
     expect(isRunner(runner({ modelRank: null, premarketStatus: null, rank: 4 }))).toBe(false)
     expect(isRunner(runner({ modelRank: null, premarketStatus: 'priced' }))).toBe(false)
   })
-  it('says what Runner is, what the six-year check found, that it still lost money as a trade, and that it is past days', () => {
-    expect(RUNNER_LINE).toContain("in the model's top 3 that was up 40% or more the day before")
-    expect(RUNNER_LINE).toContain('27%')
-    expect(RUNNER_LINE).toContain('33%')
-    expect(RUNNER_LINE).toContain('18%')
-    expect(RUNNER_LINE).toContain('29%')
+  it('says Runner is one stock a morning, how it is picked, what the six-year check found, that it lost money as a trade, and that it is past days', () => {
+    expect(RUNNER_LINE).toContain('one stock a morning')
+    expect(RUNNER_LINE).toContain("the model's top 3 that were up 40% or more the day before")
+    expect(RUNNER_LINE).toContain('8-K or 6-K')
+    expect(RUNNER_LINE).toContain('72 hours')
+    expect(RUNNER_LINE).toContain('the better model place')
+    expect(RUNNER_LINE).toContain('26%')
+    expect(RUNNER_LINE).toContain('35%')
+    expect(RUNNER_LINE).toContain('27% and 33%')
+    expect(RUNNER_LINE).toContain('33% against 26%')
     expect(RUNNER_LINE).toContain('2% cost')
     expect(RUNNER_LINE).toContain('Past days, not a forecast.')
+  })
+})
+
+describe('runnerOf (owner 2026-12-22: one Runner, by no news)', () => {
+  /** A Dec 16-like morning: the model's #1 fell the day before; #2 (YAAS-like) and #3 (SVRE-like) rose 65% and 61%. */
+  const morning = (over: Record<number, Partial<ChancePick>> = {}): ChancePick[] =>
+    [1, 2, 3, 4, 5].map((place) => ({
+      ...at('2026-12-16', place + 10, place, 'open', 0),
+      id: place,
+      symbol: `M${place}`,
+      prevChange: place === 1 ? -0.35 : place === 2 ? 0.65 : place === 3 ? 0.61 : 0.9,
+      ...over[place],
+    }))
+  const symbol = (m: ChancePick[]) => runnerOf(m)?.symbol ?? null
+
+  it('is the Runner without SEC news when the others had it', () => {
+    expect(symbol(morning({ 2: { secNews: true }, 3: { secNews: false } }))).toBe('M3')
+  })
+  it('is the better model place when several Runners had no news, or all had news', () => {
+    expect(symbol(morning({ 2: { secNews: false }, 3: { secNews: false } }))).toBe('M2')
+    expect(symbol(morning({ 2: { secNews: true }, 3: { secNews: true } }))).toBe('M2')
+  })
+  it('is the better model place on a morning without readings (rows from before the reading, or SEC down)', () => {
+    expect(symbol(morning())).toBe('M2')
+    expect(symbol(morning({ 3: { secNews: true } }))).toBe('M2')
+  })
+  it('puts a Runner known to have no news ahead of one not read', () => {
+    expect(symbol(morning({ 3: { secNews: false } }))).toBe('M3')
+  })
+  it("is the only Runner when there is one, news or not, and nothing below the model's top 3 counts", () => {
+    expect(symbol(morning({ 2: { prevChange: 0.39 }, 3: { secNews: true } }))).toBe('M3')
+    expect(symbol(morning({ 4: { secNews: false } }))).toBe('M2')
+  })
+  it('is none on a morning without a Runner', () => {
+    expect(runnerOf(morning({ 2: { prevChange: 0.1 }, 3: { prevChange: 0.39 } }))).toBeNull()
+    expect(runnerOf([])).toBeNull()
   })
 })
 

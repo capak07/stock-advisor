@@ -44,6 +44,7 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   pmDollars: null,
   volRatio: null,
   pmRange: null,
+  secNews: null,
   ...over,
 })
 
@@ -399,6 +400,18 @@ describe('the Runner pill (owner 2026-12-22)', () => {
   it("marks an earlier morning's Runner stocks in its opened table on the Model top 10 page", () => {
     const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={runnerMorning()} order="model" />)
     expect(pills(html)).toHaveLength(1)
+  })
+  it('shows one Runner a morning: of two, the one without SEC news, else the better model place', () => {
+    // the model's #1 (listed #30, ZQE30) also rose 70%: two Runners, #1 and #2
+    const two = (news: Record<number, boolean | null>) =>
+      runnerMorning().map((p) => (p.modelRank === 1 ? { ...p, prevChange: 0.7 } : p)).map((p) => ({ ...p, secNews: news[p.modelRank ?? 0] ?? null }))
+    const runnerAfter = (symbol: string) => new RegExp(`<a [^>]*>${symbol}</a><span [^>]*data-testid="chance-runner"`)
+    const noNews = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={two({ 1: true, 2: false })} order="model" />)
+    expect(pills(noNews)).toHaveLength(1)
+    expect(noNews).toMatch(runnerAfter('ZQD29'))
+    const unread = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={two({})} order="model" />)
+    expect(pills(unread)).toHaveLength(1)
+    expect(unread).toMatch(runnerAfter('ZQE30'))
   })
 })
 

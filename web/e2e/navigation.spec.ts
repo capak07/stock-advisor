@@ -27,6 +27,15 @@ test('the sidebar reaches every page and marks the current one', async ({ page }
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
 })
 
+test('on a short desktop screen the sidebar scrolls down to Settings', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 }) // shorter than the sidebar's 16 links
+  await page.goto('/runners')
+  const sidebar = page.getByRole('complementary', { name: 'Main' })
+  await sidebar.getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+})
+
 test('on a desktop, "/" jumps to the search in the top bar', async ({ page }) => {
   await page.goto('/portfolio')
   await expect(page.getByRole('heading', { name: 'My Portfolio', level: 1 })).toBeVisible()
@@ -49,7 +58,7 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('heading', { name: 'My Portfolio', level: 1 })).toBeVisible()
     await expect(tabs.getByRole('link', { name: 'Portfolio' })).toHaveAttribute('aria-current', 'page')
     await tabs.getByRole('button', { name: 'More' }).click()
-    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link')).toHaveText(['Runners', '+5% Chance', 'Model top 10', 'Spike watch', 'Pre & after hours', 'Pre-market movers', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings'])
+    await expect(page.getByRole('dialog', { name: 'More' }).getByRole('link')).toHaveText(['Runners', '+5% Chance', 'Model top 10', 'Spike watch', 'Pre & after hours', 'Pre-market movers', 'Breakouts', 'History', 'Invest', 'Watchlist', 'Sources', 'Settings'])
     await page.getByRole('dialog', { name: 'More' }).getByRole('link', { name: 'Watchlist' }).click()
     await expect(page.getByRole('heading', { name: 'Watchlist' })).toBeVisible()
     await expect(tabs.getByRole('button', { name: 'More' })).toHaveAttribute('aria-current', 'page')

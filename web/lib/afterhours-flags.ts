@@ -12,7 +12,7 @@
  */
 
 import { etClock, nyTime } from './daytrade'
-import { addDays, shortDay } from './dates'
+import { addDays, daysBetween, shortDay } from './dates'
 import { overnightClock } from './extended-forecast'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
 import { AUTO_EVERY, type NowQuote, type NowResult, type Updates } from './spikes-now'
@@ -128,7 +128,6 @@ export const FLAGS_LINE =
 export const FLAGS_EMPTY_LINE = 'The first list starts at 4:05 PM New York time on a trading day.'
 export const FLAGS_NONE_LINE = 'No stock has met the rule yet.'
 export const FLAGS_PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.'
-export const FLAGS_WAIT_LINE = 'No live prices between 8:00 PM and 4:00 AM New York time.'
 export const FLAGS_OVER_LINE = 'Price now ended at the 9:30 AM open.'
 export const FLAGS_RECORD_LINE =
   'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.'
@@ -249,20 +248,21 @@ export function flagsFootLine(night: FlagNight): string {
 
 /** What a flag's Price now cell shows. */
 export type FlagNow =
-  /** blank: not asked (past the first 60 as shown, or flagged after the last answer); wait: 8:00 PM to 4:00 AM, nothing
-   * asked; over: from the 9:30 AM open; none: Yahoo didn't price it; no_trade: no trade since the flag's bar began. */
+  /** blank: not asked (past the first 60 as shown, or flagged after the last answer); wait: no trading (a weekend or a
+   * holiday between the night and its result day), nothing asked; over: from the 9:30 AM open; none: no price for it;
+   * no_trade: no trade since the flag's bar began. */
   | { kind: 'blank' | 'wait' | 'over' | 'none' | 'no_trade' }
-  /** The latest trade, and its change from the flag price. */
-  | { kind: 'price'; price: number; change: number }
+  /** The latest trade, and its change from the flag price; an overnight one (8:00 PM to 4:00 AM) carries its time. */
+  | { kind: 'price'; price: number; change: number; overnightAt?: string }
 
 /** Five minutes, in ms: New York is a whole number of hours from UTC, so its five-minute bars start on UTC's. */
 const BAR_MS = 5 * 60_000
 
 /**
- * A flag's Price now: not asked, blank; between 8:00 PM and 4:00 AM ('early'), wait; from the open (no updates),
- * over; no quote, blank for a flag stored after the answer (until the next one) and none otherwise; a latest trade
- * from before the start of the five-minute bar in progress at the listing, no trade; else the latest trade and its
- * change from the flag price.
+ * A flag's Price now: not asked, blank; while no session trades ('early'), wait; from the open (no updates), over; no
+ * quote, blank for a flag stored after the answer (until the next one) and none otherwise; a latest trade from before
+ * the start of the five-minute bar in progress at the listing, no trade; else the latest trade and its change from the
+ * flag price, with its time when it is an overnight trade (lib/overnight-now.ts).
  */
 export function flagNow(row: FlagRow, quote: NowQuote | undefined, o: { asked: boolean; updates: Updates; answeredAt: number }): FlagNow {
   if (!o.asked) return { kind: 'blank' }
@@ -271,46 +271,83 @@ export function flagNow(row: FlagRow, quote: NowQuote | undefined, o: { asked: b
   if (!quote) return Date.parse(row.listedAt) > o.answeredAt ? { kind: 'blank' } : { kind: 'none' }
   const barStart = Math.floor(Date.parse(row.listedAt) / BAR_MS) * BAR_MS
   if (Date.parse(quote.at) < barStart) return { kind: 'no_trade' }
-  return { kind: 'price', price: quote.price, change: quote.price / row.listedPrice - 1 }
+  const price = { kind: 'price' as const, price: quote.price, change: quote.price / row.listedPrice - 1 }
+  return quote.overnight ? { ...price, overnightAt: quote.at } : price
 }
 
 /** New York's clock, in minutes after midnight. */
 const EARLY_START = 4 * 60
 const SESSION_OPEN = 9 * 60 + 30
 const WINDOW_END = 20 * 60
-/** Before 4:00 AM on D, the page asks this long after 4:00, in ms. */
-const AFTER_EARLY = 5_000
-/** Between 8:00 PM and 4:00 AM (and over a weekend), the page looks again every hour without asking Yahoo. */
+/** When no session trades, the page asks this long after the next one starts, in ms. */
+const AFTER_START = 5_000
+/** When no session trades (a weekend or a holiday), the page looks again at least every hour without asking Yahoo. */
 const HOURLY = 3_600_000
+
+/** Overnight trading (Blue Ocean, 8:00 PM to 4:00 AM) runs on Sunday to Thursday evenings. */
+const tradesOvernight = (day: string): boolean => new Date(`${day}T12:00:00Z`).getUTCDay() <= 4
+
+/** Whether `now` (ISO) is in the overnight hours, 8:00 PM to before 4:00 AM New York time. */
+export function isOvernightNow(now: string): boolean {
+  const { minutes } = nyTime(now)
+  return minutes >= WINDOW_END || minutes < EARLY_START
+}
+
+/** The evening whose overnight session holds a New York moment: that day from 8:00 PM, the day before until 4:00 AM;
+ * null from 4:00 AM to 8:00 PM. */
+const overnightEvening = (t: { day: string; minutes: number }): string | null =>
+  t.minutes >= WINDOW_END ? t.day : t.minutes < EARLY_START ? addDays(t.day, -1) : null
+
+/** The evening the next overnight session starts, from a New York moment, for the night `night` and its result day:
+ * the first Sunday-to-Thursday evening from then, on or after the night and before the result day. */
+function nextOvernight(night: string, resultDay: string, t: { day: string; minutes: number }): string | null {
+  for (let day = t.minutes < WINDOW_END ? t.day : addDays(t.day, 1); day < resultDay; day = addDays(day, 1)) {
+    if (day >= night && tradesOvernight(day)) return day
+  }
+  return null
+}
 
 /**
  * When Price now updates on its own, at `now` (ISO) for the night of `night` with result day `resultDay`, on New York's
- * clock: on `night` before 8:00 PM every minute; on `resultDay` before 4:00 AM 'early' (asked at 4:00:05), from 4:00 to
- * before 9:30 AM every minute, from the open never; any other time from `night` to `resultDay` (after 8:00 PM, or the
- * days between after a Friday or a holiday) 'early', looked at again hourly; before `night` or after `resultDay` never.
+ * clock: every minute on `night` before 8:00 PM (Yahoo), in the overnight sessions between them (8:00 PM to 4:00 AM,
+ * Sunday to Thursday evenings: Alpaca, lib/overnight-now.ts) and on `resultDay` from 4:00 to before 9:30 AM (Yahoo);
+ * from the open never; any other time from `night` to `resultDay` (a Friday night and the weekend, or a holiday) 'early',
+ * looked at again when the next overnight session starts or within the hour; before `night` or after `resultDay` never.
  */
 export function flagsNowSchedule(night: string, resultDay: string, now: string): { updates: Updates; next: number | null } {
   const t = nyTime(now)
   if (t.day < night || t.day > resultDay) return { updates: null, next: null }
-  if (t.day === resultDay) {
-    if (t.minutes >= SESSION_OPEN) return { updates: null, next: null }
-    if (t.minutes >= EARLY_START) return { updates: 'minute', next: AUTO_EVERY }
-    const clock = new Date(now)
-    const sinceMinute = clock.getUTCSeconds() * 1000 + clock.getUTCMilliseconds()
-    return { updates: 'early', next: (EARLY_START - t.minutes) * 60_000 - sinceMinute + AFTER_EARLY }
-  }
-  if (t.day === night && t.minutes < WINDOW_END) return { updates: 'minute', next: AUTO_EVERY }
-  return { updates: 'early', next: HOURLY }
+  if (t.day === resultDay && t.minutes >= SESSION_OPEN) return { updates: null, next: null }
+  const minute = { updates: 'minute' as const, next: AUTO_EVERY }
+  if (t.day === night && t.minutes < WINDOW_END) return minute
+  if (t.day === resultDay && t.minutes >= EARLY_START) return minute
+  const evening = overnightEvening(t)
+  if (evening !== null && evening >= night && evening < resultDay && tradesOvernight(evening)) return minute
+  const start = nextOvernight(night, resultDay, t)
+  if (start === null) return { updates: 'early', next: HOURLY }
+  const clock = new Date(now)
+  const sinceMinute = clock.getUTCSeconds() * 1000 + clock.getUTCMilliseconds()
+  const until = (daysBetween(t.day, start) * 1440 + WINDOW_END - t.minutes) * 60_000 - sinceMinute + AFTER_START
+  return { updates: 'early', next: Math.min(HOURLY, until) }
 }
 
-/**
- * The wait between the night's Price now and D's: FLAGS_WAIT_LINE when D is the New York day after T; else (a Friday
- * night, or a holiday between) "No live prices until 4:00 AM New York time on Monday, Dec 21." naming D.
- */
-export const flagsWaitLine = (night: string, resultDay: string): string =>
-  resultDay === addDays(night, 1)
-    ? FLAGS_WAIT_LINE
-    : `No live prices until 4:00 AM New York time on ${weekdayOf(resultDay)}, ${shortDay(resultDay)}.`
+/** The next overnight session's evening at `now` (flagsNowSchedule's wait), else the result day's 4:00 AM. */
+function waitStart(night: string, resultDay: string, now: string): { day: string; clock: string } {
+  const start = nextOvernight(night, resultDay, nyTime(now))
+  return start === null ? { day: resultDay, clock: '4:00 AM' } : { day: start, clock: '8:00 PM' }
+}
+
+/** The wait line while no session trades: "No live prices until 8:00 PM New York time on Sunday, Dec 20." */
+export function flagsWaitLine(night: string, resultDay: string, now: string): string {
+  const { day, clock } = waitStart(night, resultDay, now)
+  return `No live prices until ${clock} New York time on ${weekdayOf(day)}, ${shortDay(day)}.`
+}
+
+/** A Price now cell while no session trades: "From Sun 8:00 PM". */
+export function flagsWaitCell(night: string, resultDay: string, now: string): string {
+  const { day, clock } = waitStart(night, resultDay, now)
+  return `From ${weekdayOf(day).slice(0, 3)} ${clock}`
+}
 
 /** The windows the card re-reads the stored list in, each minute: the builds' (the last starts at 8:06 PM and 7:06 AM)
  * with a few minutes after the last, and the 9:51 AM settle's, so a page left open shows the results. */

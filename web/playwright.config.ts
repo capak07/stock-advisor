@@ -42,7 +42,16 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 240_000,
       // E2E_CLOCK lets a test pin the server's clock with a cookie (lib/clock.ts), so time-of-day pages test at any hour.
-      env: { SUPABASE_URL: stack.API_URL, SUPABASE_PUBLISHABLE_KEY: stack.PUBLISHABLE_KEY, YAHOO_CHART_URL: YAHOO_STUB, E2E_CLOCK: '1' },
+      // ALPACA_*: the flags' overnight Price now asks the stub too (lib/overnight-now.ts), with stand-in keys.
+      env: {
+        SUPABASE_URL: stack.API_URL,
+        SUPABASE_PUBLISHABLE_KEY: stack.PUBLISHABLE_KEY,
+        YAHOO_CHART_URL: YAHOO_STUB,
+        ALPACA_DATA_URL: YAHOO_STUB,
+        ALPACA_API_KEY_ID: 'e2e-key-id',
+        ALPACA_API_SECRET_KEY: 'e2e-key-secret',
+        E2E_CLOCK: '1',
+      },
     },
   ],
 })

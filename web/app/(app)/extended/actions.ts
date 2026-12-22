@@ -1,11 +1,12 @@
 'use server'
 
-import { FLAGS_OVER_LINE, flagsNowSchedule, flagsWaitLine } from '@/lib/afterhours-flags'
+import { FLAGS_OVER_LINE, flagsNowSchedule, flagsWaitLine, isOvernightNow } from '@/lib/afterhours-flags'
 import { AH_OVER_LINE } from '@/lib/afterhours-forecast'
 import { ownerClient } from '@/lib/auth'
 import { serverNow } from '@/lib/data/clock'
 import { waitLine } from '@/lib/extended-forecast'
 import { afterhoursSchedule, extendedMessage, fetchExtendedNow, forecastSchedule } from '@/lib/extended-now'
+import { fetchOvernightNow, mergeOvernight, overnightMessage } from '@/lib/overnight-now'
 import { askedSymbols, isListDay, type NowResult } from '@/lib/spikes-now'
 
 /** A listed symbol as the pipeline stores it; anything else sent to these actions is dropped. */
@@ -60,9 +61,11 @@ export async function refreshAfterhoursNow(symbols: string[], day: string): Prom
  * After-hours flags' live prices (2026-12-17): the same fetch for a night's flags (never more than 60, the first as
  * shown: the card sends them in its order, biggest move at the flag first). `night` is T and `resultDay` its next session D. On New York's
  * clock (`flagsNowSchedule` at the server's time, which the browser tests pin): every minute on T before 8:00 PM and on D
- * from 4:00 to before 9:30 AM; between them (and over a weekend or a holiday) nothing is asked of Yahoo and the answer
- * says when it starts again (`flagsWaitLine`: dated when D is not the next day); from D's 9:30 AM open Price now ends,
- * with nothing asked. Nothing is stored.
+ * from 4:00 to before 9:30 AM from Yahoo; in the overnight sessions between them (8:00 PM to 4:00 AM, 2026-12-21) every
+ * minute too, each flag's later trade of Yahoo's last and Alpaca's overnight feed (lib/overnight-now.ts, about 15 minutes
+ * late; without the Alpaca keys Yahoo's alone, the last before 8:00 PM); when no session trades (a Friday night and the
+ * weekend, or a holiday) nothing is asked and the answer says when it starts again (`flagsWaitLine`); from D's 9:30 AM
+ * open Price now ends, with nothing asked. Nothing is stored.
  */
 export async function refreshFlagsNow(symbols: string[], night: string, resultDay: string): Promise<NowResult> {
   const supabase = await ownerClient()
@@ -74,8 +77,14 @@ export async function refreshFlagsNow(symbols: string[], night: string, resultDa
 
   const asked = await serverNow()
   const schedule = flagsNowSchedule(night, resultDay, asked)
-  if (schedule.updates === 'early') return { ok: true, message: flagsWaitLine(night, resultDay), quotes: {}, at: Date.parse(asked), ...schedule }
+  if (schedule.updates === 'early') return { ok: true, message: flagsWaitLine(night, resultDay, asked), quotes: {}, at: Date.parse(asked), ...schedule }
   if (schedule.updates === null) return { ok: true, message: FLAGS_OVER_LINE, quotes: {}, at: Date.parse(asked), ...schedule }
-  const quotes = await fetchExtendedNow(askedSymbols(wanted))
-  return { ...extendedMessage(quotes, wanted.length), quotes, at: Date.parse(await serverNow()), ...schedule }
+  if (!isOvernightNow(asked)) {
+    const quotes = await fetchExtendedNow(askedSymbols(wanted))
+    return { ...extendedMessage(quotes, wanted.length), quotes, at: Date.parse(await serverNow()), ...schedule }
+  }
+  const [yahoo, overnight] = await Promise.all([fetchExtendedNow(askedSymbols(wanted)), fetchOvernightNow(wanted)])
+  const at = await serverNow()
+  const quotes = mergeOvernight(yahoo, overnight, at)
+  return { ...overnightMessage(quotes, overnight, wanted.length), quotes, at: Date.parse(at), ...schedule }
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { FLAGS_EMPTY_LINE, FLAGS_WAIT_LINE, FLAG_WIDE_RANGE_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
+import { FLAGS_EMPTY_LINE, FLAG_WIDE_RANGE_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
 import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { addDays } from '../lib/dates'
@@ -138,16 +138,40 @@ test('the next night takes the card over at its first build, without a reload', 
   await expect(folds(page).first().locator('summary')).toContainText('Friday, Nov 20')
 })
 
-test('from 8 PM the cells wait and Yahoo is not asked every minute', async ({ page }) => {
+test('from 8 PM the cells show overnight trades, about 15 minutes late', async ({ page }) => {
   await pinClocks(page, nyAt('2026-11-23', '20:30'))
   await seedLiveMonday()
   const asks = countAsks(page)
   await page.goto('/extended')
 
-  await expect(card(page).getByTestId('fl-now-status')).toHaveText(FLAGS_WAIT_LINE)
-  const now = card(page).getByTestId('fl-now')
-  await expect(now).toHaveCount(4)
-  for (const text of await now.allInnerTexts()) expect(text).toMatch(/From 4:00 AM$/)
+  const status = card(page).getByTestId('fl-now-status')
+  await expect(status).toHaveText(
+    new RegExp(`^Live prices for 3 of 4: 2 from overnight trading, about 15 minutes late; 1 not traded since 8:00 PM\\. ${STATUS_TIME} Updates every minute\\.$`),
+  )
+  // AH01's overnight trade (US$120 at 8:10 PM) against the flag price (US$105), its time in the tooltip
+  const ah01 = rows(page).nth(3).getByTestId('fl-now')
+  await expect(ah01).toContainText('US$120.00')
+  await expect(ah01).toContainText('+14.3%')
+  await expect(ah01.locator('span.num')).toHaveAttribute('title', 'An overnight trade at 8:10 PM, about 15 minutes late')
+  await expect(rows(page).nth(2).getByTestId('fl-now')).toContainText('US$99.00')
+  // ZH02's overnight trade is a week old: it keeps its last trade, from before its flag; NOPE has none
+  await expect(rows(page).nth(1).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
+  await expect(rows(page).nth(0).getByTestId('fl-now')).toHaveText(/No live price$/)
+  expect(asks()).toBe(1)
+  await page.clock.runFor(61_000)
+  await expect.poll(asks).toBe(2)
+})
+
+test('over a weekend the cells wait for Sunday 8 PM, and nothing is asked every minute', async ({ page }) => {
+  await pinClocks(page, nyAt('2026-11-21', '12:00'))
+  const fri = { night: '2026-11-20' }
+  await seedFlagNight({ ...fri, resultDay: '2026-11-23', closeAt: '2026-11-20T21:00:00Z', firstCutoff: '2026-11-20T21:06:20Z', lastCutoff: '2026-11-21T01:01:20Z' })
+  await seedFlag({ ...fri, listedAt: '2026-11-20T21:36:20Z' })
+  const asks = countAsks(page)
+  await page.goto('/extended')
+
+  await expect(card(page).getByTestId('fl-now-status')).toHaveText('No live prices until 8:00 PM New York time on Sunday, Nov 22.')
+  await expect(card(page).getByTestId('fl-now')).toHaveText(/From Sun 8:00 PM$/)
   await expect.poll(asks).toBe(1)
   await page.clock.runFor(120_000)
   await page.waitForTimeout(500) // a request the clock run started lands before the count is read

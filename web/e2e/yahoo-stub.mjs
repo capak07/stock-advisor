@@ -7,6 +7,9 @@
 // one on the weekday before has exactly one, closed. NOPE fails. A symbol starting AH (Pre & after hours' Price now)
 // trades after hours instead: the same 13 bars from 4:00 to 5:00 PM that day, after a close of 100 (Yahoo's
 // regular-market price, at 4:00 PM) and a previous close of 90.
+// It also stands in for Alpaca's overnight latest trades (lib/overnight-now.ts, `/v2/stocks/trades/latest`), refused
+// without the key headers: AH01 traded at US$120 at 8:10 PM New York time that Monday night and AH03 at US$99 at
+// 8:12 PM; ZH02's latest overnight trade is a week older (US$9); any other symbol has none.
 import { createServer } from 'node:http'
 
 const OPEN = 1795444200 // 2026-11-23 9:30 New York time
@@ -40,7 +43,27 @@ function daily() {
   }
 }
 
+const OVERNIGHT = {
+  AH01: { p: 120, t: '2026-11-24T01:10:00.123456789Z', s: 100 },
+  AH03: { p: 99, t: '2026-11-24T01:12:00Z', s: 100 },
+  ZH02: { p: 9, t: '2026-11-17T02:00:00Z', s: 100 },
+}
+
+/** Alpaca's latest overnight trades for the symbols asked; a 403 without the key headers. */
+function overnight(req, res, url) {
+  if (!req.headers['apca-api-key-id'] || !req.headers['apca-api-secret-key'] || url.searchParams.get('feed') !== 'overnight') {
+    res.statusCode = 403
+    return res.end()
+  }
+  const asked = (url.searchParams.get('symbols') ?? '').split(',')
+  const trades = Object.fromEntries(asked.filter((s) => s in OVERNIGHT).map((s) => [s, OVERNIGHT[s]]))
+  res.setHeader('content-type', 'application/json')
+  res.end(JSON.stringify({ trades }))
+}
+
 createServer((req, res) => {
+  const url = new URL(req.url, 'http://stub')
+  if (url.pathname === '/v2/stocks/trades/latest') return overnight(req, res, url)
   const symbol = decodeURIComponent(new URL(req.url, 'http://stub').pathname.split('/').pop() ?? '')
   if (symbol === 'health') return res.end('ok')
   if (symbol === 'NOPE') {

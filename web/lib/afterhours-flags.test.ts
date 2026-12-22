@@ -9,7 +9,6 @@ import {
   FLAGS_PARTIAL_LINE,
   FLAGS_RECORD_LINE,
   FLAGS_TITLE,
-  FLAGS_WAIT_LINE,
   FLAG_CHECK_BY,
   FLAG_CHECK_MIN,
   FLAG_CHECK_NIGHTS,
@@ -39,8 +38,10 @@ import {
   flagsHeadLabel,
   flagsNowSchedule,
   flagsRereadOpen,
+  flagsWaitCell,
   flagsWaitLine,
   isMissingFlags,
+  isOvernightNow,
   sortFlags,
   tradedCell,
   type FlagNight,
@@ -107,7 +108,6 @@ describe('the numbers and the copy', () => {
     expect(FLAGS_EMPTY_LINE).toBe('The first list starts at 4:05 PM New York time on a trading day.')
     expect(FLAGS_NONE_LINE).toBe('No stock has met the rule yet.')
     expect(FLAGS_PARTIAL_LINE).toBe('Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.')
-    expect(FLAGS_WAIT_LINE).toBe('No live prices between 8:00 PM and 4:00 AM New York time.')
     expect(FLAGS_OVER_LINE).toBe('Price now ended at the 9:30 AM open.')
     expect(FLAGS_RECORD_LINE).toBe(
       'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
@@ -221,19 +221,33 @@ describe('Price now', () => {
     expect(flagNow(row(), undefined, { ...o, updates: null })).toEqual({ kind: 'over' })
   })
 
+  it('carries the time of an overnight trade', () => {
+    const o = { asked: true, updates: 'minute' as const, answeredAt: Date.parse('2026-12-08T02:30:00Z') }
+    const quote = { price: 1.5, dayHigh: null, open: null, at: '2026-12-08T02:10:00.000Z', overnight: true as const }
+    expect(flagNow(row(), quote, o)).toEqual({ kind: 'price', price: 1.5, change: 1.5 / 1.42 - 1, overnightAt: '2026-12-08T02:10:00.000Z' })
+  })
+
   it.each([
     ['2026-12-07', '2026-12-08', iso('2026-12-07', '17:02'), 'minute', 60_000],
-    ['2026-12-07', '2026-12-08', iso('2026-12-07', '20:00'), 'early', 3_600_000],
-    ['2026-12-07', '2026-12-08', '2026-12-08T08:58:30Z', 'early', 95_000], // 3:58:30 AM: 5 seconds past 4:00
+    ['2026-12-07', '2026-12-08', iso('2026-12-07', '20:00'), 'minute', 60_000], // Monday night: overnight trades
+    ['2026-12-07', '2026-12-08', iso('2026-12-07', '23:30'), 'minute', 60_000],
+    ['2026-12-07', '2026-12-08', '2026-12-08T08:58:30Z', 'minute', 60_000], // 3:58:30 AM
     ['2026-12-07', '2026-12-08', iso('2026-12-08', '04:00'), 'minute', 60_000],
     ['2026-12-07', '2026-12-08', iso('2026-12-08', '09:29'), 'minute', 60_000],
     ['2026-12-07', '2026-12-08', iso('2026-12-08', '09:30'), null, null],
     ['2026-12-07', '2026-12-08', iso('2026-12-09', '05:00'), null, null],
     ['2026-12-07', '2026-12-08', iso('2026-12-07', '15:00'), 'minute', 60_000], // the night's day, before 8:00 PM
     ['2026-12-07', '2026-12-08', iso('2026-12-06', '23:00'), null, null], // before the night
-    ['2026-12-04', '2026-12-07', iso('2026-12-05', '12:00'), 'early', 3_600_000], // Saturday: Yahoo is not asked
-    ['2026-12-04', '2026-12-07', iso('2026-12-06', '23:30'), 'early', 3_600_000], // Sunday night
-    ['2026-12-04', '2026-12-07', iso('2026-12-07', '00:30'), 'early', 12_605_000], // Monday 12:30 AM: at 4:00:05
+    ['2026-12-04', '2026-12-07', iso('2026-12-04', '19:59'), 'minute', 60_000], // Friday before 8:00 PM
+    ['2026-12-04', '2026-12-07', iso('2026-12-04', '20:00'), 'early', 3_600_000], // Friday night: no overnight trading
+    ['2026-12-04', '2026-12-07', iso('2026-12-05', '02:00'), 'early', 3_600_000],
+    ['2026-12-04', '2026-12-07', iso('2026-12-05', '12:00'), 'early', 3_600_000], // Saturday: nothing is asked
+    ['2026-12-04', '2026-12-07', iso('2026-12-06', '19:30'), 'early', 1_805_000], // Sunday 7:30 PM: at 8:00:05
+    ['2026-12-04', '2026-12-07', '2026-12-07T00:59:30Z', 'early', 35_000], // Sunday 7:59:30 PM
+    ['2026-12-04', '2026-12-07', iso('2026-12-06', '20:00'), 'minute', 60_000], // Sunday night: overnight trades
+    ['2026-12-04', '2026-12-07', iso('2026-12-07', '00:30'), 'minute', 60_000], // Monday 12:30 AM
+    ['2026-11-25', '2026-11-27', iso('2026-11-26', '12:00'), 'early', 3_600_000], // Thanksgiving day
+    ['2026-11-25', '2026-11-27', iso('2026-11-26', '21:00'), 'minute', 60_000], // Thanksgiving night
     ['2026-12-04', '2026-12-07', iso('2026-12-07', '05:00'), 'minute', 60_000],
   ])('schedules Price now for the night of %s (result day %s) at %s', (n, d, now, updates, next) => {
     expect(flagsNowSchedule(n, d, now)).toEqual({ updates, next })
@@ -277,17 +291,26 @@ describe('the order', () => {
 })
 
 describe('the wait line', () => {
-  const DATED = (day: string) => `No live prices until 4:00 AM New York time on ${day}.`
+  const SUNDAY = 'No live prices until 8:00 PM New York time on Sunday, Dec 20.'
 
   it.each([
-    ['2026-12-18', '2026-12-21', iso('2026-12-18', '21:00'), DATED('Monday, Dec 21')], // Friday 9 PM
-    ['2026-12-18', '2026-12-21', iso('2026-12-19', '12:00'), DATED('Monday, Dec 21')], // Saturday noon
-    ['2026-12-18', '2026-12-21', iso('2026-12-20', '23:00'), DATED('Monday, Dec 21')], // Sunday 11 PM
-    ['2026-12-15', '2026-12-16', iso('2026-12-15', '21:00'), FLAGS_WAIT_LINE], // Tuesday 9 PM
-    ['2026-11-25', '2026-11-27', iso('2026-11-25', '21:00'), DATED('Friday, Nov 27')], // Wednesday before Thanksgiving
-  ])('waits for the night of %s (result day %s) at %s', (n, d, now, line) => {
+    ['2026-12-18', '2026-12-21', iso('2026-12-18', '21:00'), SUNDAY, 'From Sun 8:00 PM'], // Friday 9 PM
+    ['2026-12-18', '2026-12-21', iso('2026-12-19', '12:00'), SUNDAY, 'From Sun 8:00 PM'], // Saturday noon
+    ['2026-12-18', '2026-12-21', iso('2026-12-20', '19:00'), SUNDAY, 'From Sun 8:00 PM'], // Sunday 7 PM
+    ['2026-11-25', '2026-11-27', iso('2026-11-26', '12:00'), 'No live prices until 8:00 PM New York time on Thursday, Nov 26.', 'From Thu 8:00 PM'],
+  ])('waits for the night of %s (result day %s) at %s', (n, d, now, line, cell) => {
     expect(flagsNowSchedule(n, d, now).updates).toBe('early')
-    expect(flagsWaitLine(n, d)).toBe(line)
+    expect(flagsWaitLine(n, d, now)).toBe(line)
+    expect(flagsWaitCell(n, d, now)).toBe(cell)
+  })
+
+  it.each([
+    ['19:59', false],
+    ['20:00', true],
+    ['03:59', true],
+    ['04:00', false],
+  ])('knows the overnight hours: %s is %s', (hhmm, overnight) => {
+    expect(isOvernightNow(iso('2026-12-07', hhmm))).toBe(overnight)
   })
 })
 

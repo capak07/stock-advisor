@@ -46,6 +46,8 @@ export interface NowQuote {
   fromClose?: { close: number; session: 'pre' | 'day' | 'post' }
   /** +5% Chance only (lib/breakout.ts, `refreshChanceNow`): today's opening-range breakout, once there is one. */
   breakout?: Breakout
+  /** After-hours flags only (lib/overnight-now.ts): an overnight trade (8:00 PM to 4:00 AM), about 15 minutes late. */
+  overnight?: true
 }
 
 /** What the page's Refresh gets back (the server action `refreshSpikeNow`). */

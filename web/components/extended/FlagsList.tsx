@@ -19,6 +19,7 @@ import {
   flagUpCell,
   flagsFootLine,
   flagsHeadLabel,
+  flagsWaitCell,
   isFlagWideRange,
   isPulledBack,
   tradedCell,
@@ -72,10 +73,12 @@ export function flagNowOf(row: FlagRow, result: FlagsAnswer | null, asked: Set<s
   return flagNow(row, result.quotes[row.symbol], { asked: asked.has(row.symbol), updates: flagsUpdates(result), answeredAt: result.at })
 }
 
-/** The Price now column's answer, while it shows: the last one (null before the first) and the symbols it covers. */
+/** The Price now column's answer, while it shows: the last one (null before the first), the symbols it covers and,
+ * while no session trades, when prices start again ("From Sun 8:00 PM"). */
 interface Now {
   result: FlagsAnswer | null
   asked: Set<string>
+  wait: string
 }
 
 /** A line's unbreakable pieces: its parts ("High +31.2% ·" / "9:25 −8.0%"), a part with a time split before it
@@ -106,9 +109,9 @@ function Parts({ text, className }: { text: string; className: string }) {
 
 /**
  * The Price now cell (lib/afterhours-flags flagNow): empty until asked (before the first answer, past the first 60 as
- * shown, or flagged after the last answer); "From 4:00 AM" between 8:00 PM and 4:00 AM, nothing asked of Yahoo; "Ended at 9:30
- * AM" from the open; "No live price" for a stock Yahoo didn't price; "No trade since the flag"; else the latest trade
- * over its change from the flag price.
+ * shown, or flagged after the last answer); while no session trades (a weekend or a holiday) when it starts ("From Sun
+ * 8:00 PM"), nothing asked; "Ended at 9:30 AM" from the open; "No live price" for a stock nothing priced; "No trade since
+ * the flag"; else the latest trade over its change from the flag price, an overnight one with its time in the tooltip.
  */
 function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
   const cell = flagNowOf(row, now.result, now.asked)
@@ -116,7 +119,7 @@ function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
     case 'blank':
       return null
     case 'wait':
-      return <span className="sub">From 4:00 AM</span>
+      return <span className="sub">{now.wait}</span>
     case 'over':
       return <span className="sub">Ended at 9:30 AM</span>
     case 'none':
@@ -126,7 +129,9 @@ function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
     case 'price':
       return (
         <>
-          <span className="num">{fmtPrice(cell.price, 'USD')}</span>
+          <span className="num" title={cell.overnightAt ? `An overnight trade at ${etClock(cell.overnightAt)}, about 15 minutes late` : undefined}>
+            {fmtPrice(cell.price, 'USD')}
+          </span>
           <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="The latest trade against the flag price">
             {fmtPct(cell.change * 100)}
           </div>
@@ -284,8 +289,8 @@ function Foot({ night, flags }: { night: FlagNight; flags: number }) {
  * from the flag price once settled) and the foot line. While a flag is open, with `refresh` (the page passes the server
  * action `refreshFlagsNow`), a Price now column for the first 60 flags as shown: each one's latest trade and its change
  * from the flag price, asked when the page opens, every minute in the night's windows and on Refresh
- * (components/useLiveNow; lib/afterhours-flags flagsNowSchedule); between 8:00 PM and 4:00 AM nothing is asked of Yahoo,
- * and from the 9:30 AM open Price now ends. The card keys it by the night, so a new night starts with fresh prices.
+ * (components/useLiveNow; lib/afterhours-flags flagsNowSchedule), overnight trades from 8:00 PM to 4:00 AM (about 15
+ * minutes late); while no session trades nothing is asked, and from the 9:30 AM open Price now ends. The card keys it by the night, so a new night starts with fresh prices.
  * Display only: nothing places an order.
  */
 export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: FlagRow[]; refresh?: RefreshFlagsNow }) {
@@ -294,6 +299,7 @@ export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: 
   const { live, result, pending, ask } = useLiveNow(open && refresh ? askFlags(refresh, night) : undefined, symbols, night.night)
   const answer: FlagsAnswer | null = result
   const over = answer !== null && flagsUpdates(answer) === null
+  const wait = answer ? flagsWaitCell(night.night, night.resultDay, new Date(answer.at).toISOString()) : ''
   return (
     <>
       <div className="section-head ch-head">
@@ -325,7 +331,7 @@ export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: 
         </p>
       )}
       {rows.length > 0 && (
-        <FlagsTable night={night} rows={rows} labelledBy="fl-h" now={live ? { result: answer, asked: answeredSymbols(answer) } : null} />
+        <FlagsTable night={night} rows={rows} labelledBy="fl-h" now={live ? { result: answer, asked: answeredSymbols(answer), wait } : null} />
       )}
       <Foot night={night} flags={rows.length} />
     </>

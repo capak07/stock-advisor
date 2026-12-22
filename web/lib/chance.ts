@@ -323,6 +323,27 @@ export function isStrong(p: ChancePick): boolean {
   return p.premarketStatus === 'priced' && p.premarketMove !== null && p.premarketMove >= STRONG_MOVE
 }
 
+/** Runner's previous-day move: up 40% or more on the close before (a fraction, as `prevChange`). */
+export const RUNNER_PREV = 0.4
+
+/** Runner's model place: in the model's top 10 (`modelOrderOf`). */
+export const RUNNER_MODEL_TOP = 10
+
+/** In the Runner pill's tooltip (Model top 10): what Runner is, the check behind it, and its limit. */
+export const RUNNER_LINE =
+  "Runner: a stock in the model's top 10 that was up 40% or more the day before. The rule came from December's big movers (BYSI, SVRE, SKIL, WIMI, EUDA, DOGZ) and was then checked on 2021 to Oct 2026: its stocks' high reached +20% above the open on 25% (2021 to 2023) and 30% (2024 to Oct 2026); the model's other top-10 stocks 13% and 22%. Most still fade: buying at the open and selling at +10% or +20% (else at the close) lost 0.2% to 1.7% a trade after a 2% cost. Past days, not a forecast."
+
+/**
+ * A Runner (owner 2026-12-22, after BYSI, SVRE, SKIL, WIMI, EUDA and DOGZ): in the model's top 10 (`modelOrderOf`: its
+ * stored rank, or the list's on a morning listed in the model's order) and up 40% or more the session before. Per
+ * stock, at any place on +5% Chance; never without a close before it.
+ */
+export function isRunner(p: ChancePick): boolean {
+  const place = modelOrderOf(p)
+  if (place === null || place > RUNNER_MODEL_TOP) return false
+  return p.prevChange !== null && p.prevChange >= RUNNER_PREV
+}
+
 /** The settled Strong stocks and how many of them got +10%, +15% and +20% above the open (their day high). */
 export type StrongTally = BestTally
 

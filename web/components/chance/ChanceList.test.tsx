@@ -11,6 +11,7 @@ import {
   MODEL_ORDER_LINE,
   MODEL_TOP_LINE,
   PREMARKET_ORDER_LINE,
+  RUNNER_LINE,
   SHORT_SURGE_LINE,
   WIDE_RANGE_LINE,
   type ChancePick,
@@ -373,6 +374,31 @@ describe('the Strong pill (owner 2026-12-15)', () => {
     expect(html).toMatch(/data-testid="chance-fold-best"[^>]*>Best ZQB1</)
     expect(html).toMatch(/data-testid="chance-fold-strong"[^>]*>Strong ZQD3 ZQF5</)
     expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={morning()} />)).not.toContain('chance-fold-strong')
+  })
+})
+
+describe('the Runner pill (owner 2026-12-22)', () => {
+  /** A 30-pick morning where the model's #2 (listed #29) rose 111% the day before, its #12 (listed #19) 80%, and its #5
+   * (listed #26) 39%; every other pick rose 15.3%. */
+  const runnerMorning = () =>
+    morning().map((p) =>
+      p.modelRank === 2 ? { ...p, prevChange: 1.11 } : p.modelRank === 12 ? { ...p, prevChange: 0.8 } : p.modelRank === 5 ? { ...p, prevChange: 0.39 } : p,
+    )
+  const pills = (html: string) => html.match(/data-testid="chance-runner"/g) ?? []
+
+  it("puts a Runner pill beside each stock in the model's top 10 that was up 40% or more the day before, on the Model top 10 page", () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={runnerMorning()} order="model" />)
+    expect(pills(html)).toHaveLength(1)
+    expect(html).toMatch(/<a [^>]*>ZQD29<\/a><span [^>]*data-testid="chance-runner"[^>]*>Runner<\/span>/)
+    expect(html).toContain(`title="${esc(RUNNER_LINE)}"`)
+  })
+  it('shows none on +5% Chance, and none on a morning without a 40% riser', () => {
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={runnerMorning()} />))).toHaveLength(0)
+    expect(pills(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} order="model" />))).toHaveLength(0)
+  })
+  it("marks an earlier morning's Runner stocks in its opened table on the Model top 10 page", () => {
+    const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={runnerMorning()} order="model" />)
+    expect(pills(html)).toHaveLength(1)
   })
 })
 

@@ -419,6 +419,8 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 /* +5% Chance's Strong pill (owner 2026-12-15): the same size as Best, in the cool brand colour */
 .chip.ch-strong { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; color: var(--brand); background: var(--brand-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--brand) 40%, transparent); cursor: help; }
 .ch-strong-rec { margin-top: 4px; }
+/* Model top 10's Runner pill (owner 2026-12-22): Strong's size and steel blue; the two never share a page */
+.chip.ch-runner { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; color: var(--brand); background: var(--brand-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--brand) 40%, transparent); cursor: help; }
 /* +5% Chance's Short surge pill (2026-12-19): the same size, in cold slate so it reads apart from Strong's steel blue */
 .chip.ch-surge { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; color: var(--hold); background: var(--hold-soft); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--hold) 40%, transparent); cursor: help; }
 .ch-surge-rec { margin-top: 4px; }

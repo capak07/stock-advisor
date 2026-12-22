@@ -10,12 +10,14 @@ import {
   HEAVY_VOLUME_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
+  RUNNER_LINE,
   SHORT_SURGE_LINE,
   STRONG_LINE,
   WIDE_RANGE_LINE,
   bestOf,
   dayHighPct,
   isHeavyVolume,
+  isRunner,
   isShortSurge,
   isStrong,
   isWideRange,
@@ -90,6 +92,13 @@ const StrongPill = () => (
   </span>
 )
 
+/** The Runner pill (owner 2026-12-22, lib/chance isRunner): beside the symbol on the Model top 10 page only. */
+const RunnerPill = () => (
+  <span className="chip ch-runner" title={RUNNER_LINE} data-testid="chance-runner">
+    Runner
+  </span>
+)
+
 /** The Short surge pill (2026-12-19, lib/chance isShortSurge): after any Best or Strong pill on the same stock. */
 const ShortSurgePill = () => (
   <span className="chip ch-surge" title={SHORT_SURGE_LINE} data-testid="chance-short-surge">
@@ -137,6 +146,7 @@ function Row({
   surge,
   heavy,
   wide,
+  runner,
 }: {
   p: ChancePick
   place: number
@@ -147,6 +157,7 @@ function Row({
   surge: boolean
   heavy: boolean
   wide: boolean
+  runner: boolean
 }) {
   const mid = reachedLikelyHigh(p)
   // under the chance, where the pick sits in the other order
@@ -160,6 +171,7 @@ function Row({
         <Link className="sym" href={tickerHref(p.symbol, 'stock')}>
           {p.symbol}
         </Link>
+        {runner && <RunnerPill />}
         {best ? <BestPill /> : strong && <StrongPill />}
         {surge && <ShortSurgePill />}
         {heavy && <HeavyVolumePill />}
@@ -234,7 +246,8 @@ function PickTable({
 }) {
   const rows = shownOf(picks, order)
   // Best, Strong, Short surge, Heavy volume and Wide range are +5% Chance's own marks, so never on the Model top 10
-  // page; a Best stock shows only Best of the first two, and the top-3 pills follow either, in that order
+  // page; a Best stock shows only Best of the first two, and the top-3 pills follow either, in that order. Runner is
+  // the Model top 10 page's own mark (owner 2026-12-22), so never on +5% Chance
   const best = order === 'listed' ? bestOf(picks) : null
   const last = rows.at(-1)?.place ?? 0
   const cols = now ? 8 : 7
@@ -280,6 +293,7 @@ function PickTable({
               surge={order === 'listed' && isShortSurge(p, picks)}
               heavy={order === 'listed' && isHeavyVolume(p, picks)}
               wide={order === 'listed' && isWideRange(p, picks)}
+              runner={order === 'model' && isRunner(p)}
             />,
             ...(CUTS.includes(place) && last > place ? [<Cut key={`cut-${place}`} top={place} cols={cols} />] : []),
           ])}

@@ -20,7 +20,8 @@ const COMPARED = [3, 5] as const
  * order's top 3 did not: "create a new page below the +5% chance show the model's top 10 like the 5% chance page"):
  * the same stored +5% picks as +5% Chance, in the model's own order by chance instead of the pre-market move
  * (lib/chance modelOrderOf). The newest morning's top 10 with each stock's live price and its change since today's
- * open (Spike watch's `refreshSpikeNow` lookup, without +5% Chance's breakouts) and its place on +5% Chance; the record of the model's settled top stock
+ * open (Spike watch's `refreshSpikeNow` lookup, without +5% Chance's breakouts), its place on +5% Chance and a Runner pill
+ * when it rose 40% or more the day before (owner 2026-12-22, lib/chance isRunner); the record of the model's settled top stock
  * alone and its top 3, 5 and 10 (US$100 each), with the model's order against the pre-market order on the same mornings, folded; the 5
  * earlier mornings, each folded to its top 3. Display only: nothing here places an order or links to a broker.
  * Before the first training run there is no model and no list, and the page says when the first one comes; when the

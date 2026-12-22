@@ -9,6 +9,7 @@ import {
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   PREMARKET_ORDER_LINE,
+  RUNNER_LINE,
   SHORT_SURGE_DEV,
   SHORT_SURGE_LINE,
   SHORT_SURGE_TOP,
@@ -23,6 +24,7 @@ import {
   dayHighPct,
   heavyVolumeRecordOf,
   isHeavyVolume,
+  isRunner,
   isShortSurge,
   isStrong,
   isWideRange,
@@ -508,6 +510,37 @@ describe('isStrong (owner 2026-12-15)', () => {
     expect(isStrong(strong({ premarketMove: 0.1998 }))).toBe(false)
     expect(isStrong(strong({ premarketStatus: 'no_trades', premarketMove: null }))).toBe(false)
     expect(isStrong(strong({ premarketStatus: 'failed' }))).toBe(false)
+  })
+})
+
+describe('isRunner (owner 2026-12-22)', () => {
+  /** The model's #3, listed #24, up 56% the session before (BYSI on Dec 15). */
+  const runner = (over: Partial<ChancePick> = {}): ChancePick => ({ ...at('2026-12-15', 24, 3, 'hit', 5), prevChange: 0.56, ...over })
+
+  it("is a stock in the model's top 10 that was up 40% or more the day before, at any rank here", () => {
+    expect(isRunner(runner())).toBe(true)
+    expect(isRunner(runner({ modelRank: 10, prevChange: 0.4 }))).toBe(true)
+    expect(isRunner(runner({ modelRank: 1, prevChange: 4.74 }))).toBe(true)
+  })
+  it("is not a stock outside the model's top 10, up under 40% the day before, or without a close before it", () => {
+    expect(isRunner(runner({ modelRank: 11 }))).toBe(false)
+    expect(isRunner(runner({ prevChange: 0.3999 }))).toBe(false)
+    expect(isRunner(runner({ prevChange: -0.5 }))).toBe(false)
+    expect(isRunner(runner({ prevChange: null }))).toBe(false)
+  })
+  it("takes the model's place from the list on a morning listed in the model's order (no reading, no model rank)", () => {
+    expect(isRunner(runner({ modelRank: null, premarketStatus: null, rank: 4 }))).toBe(true)
+    expect(isRunner(runner({ modelRank: null, premarketStatus: null, rank: 12 }))).toBe(false)
+    expect(isRunner(runner({ modelRank: null, premarketStatus: 'priced' }))).toBe(false)
+  })
+  it('says what Runner is, what the six-year check found, that it still lost money as a trade, and that it is past days', () => {
+    expect(RUNNER_LINE).toContain("in the model's top 10 that was up 40% or more the day before")
+    expect(RUNNER_LINE).toContain('25%')
+    expect(RUNNER_LINE).toContain('30%')
+    expect(RUNNER_LINE).toContain('13%')
+    expect(RUNNER_LINE).toContain('22%')
+    expect(RUNNER_LINE).toContain('2% cost')
+    expect(RUNNER_LINE).toContain('Past days, not a forecast.')
   })
 })
 

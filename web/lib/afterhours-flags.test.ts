@@ -5,6 +5,9 @@ import {
   FLAGS_LINE,
   FLAGS_NONE_LINE,
   FLAGS_NOTES,
+  FLAGS_STUDY_LABEL,
+  FLAGS_STUDY_LINES,
+  FLAGS_STUDY_TITLE,
   FLAGS_OVER_LINE,
   FLAGS_PARTIAL_LINE,
   FLAGS_RECORD_LINE,
@@ -103,22 +106,34 @@ describe('the numbers and the copy', () => {
   it('keeps the lines of the design', () => {
     expect(FLAGS_TITLE).toBe('After-hours flags')
     expect(FLAGS_LINE).toBe(
-      'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Sorted by how far each stock was up over the close when flagged, biggest first: a sort, not a chance.',
+      'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Listed in the order they were flagged: each new flag is added at the bottom.',
     )
     expect(FLAGS_EMPTY_LINE).toBe('The first list starts at 4:05 PM New York time on a trading day.')
     expect(FLAGS_NONE_LINE).toBe('No stock has met the rule yet.')
     expect(FLAGS_PARTIAL_LINE).toBe('Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.')
     expect(FLAGS_OVER_LINE).toBe('Price now ended at the 9:30 AM open.')
     expect(FLAGS_RECORD_LINE).toBe(
-      'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
+      'Settled flags only, from the flag price: the highest one-minute high from the first full minute after the flag to the 9:30 AM open, and the 9:25 AM price (the last trade before the open). A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
     )
     expect(FLAGS_NOTES).toHaveLength(9)
     expect(FLAGS_NOTES[0]).toMatch(/^The rule: a five-minute close 10% or more over the 4:00 PM close/)
     expect(FLAGS_NOTES[4]).toMatch(/^The list caught 43% of the big movers of that half /)
     expect(FLAGS_NOTES[4]).toMatch(/ Nothing here says which flag is one of them: there is no rank, score or chance\.$/)
-    expect(FLAGS_NOTES[5]).toBe(
-      'The rows are sorted by "Up at flag": the flag price over the 4:00 PM close. On the second half of the test year, flags up 20% or more when flagged reached +20% from the flag price about 4 times in 10, against under 2 in 10 for flags up 10% to 15%. They also ended lower: their typical 9:25 AM price was 14% to 27% under the flag price, against 7% under. This order was not the test\'s pre-set pick, so it is a sort, not a passed test. Past days, not a forecast.',
+    expect(FLAGS_NOTES[1]).toBe(
+      'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
     )
+    expect(FLAGS_NOTES[5]).toBe(
+      'The rows are in the order the stocks were flagged, each new flag added at the bottom; flags first shown at the same check are sorted by "Up at flag", biggest first. The order is a sort, not a rank, score or chance.',
+    )
+    expect(FLAGS_STUDY_TITLE).toBe('What the test year showed')
+    expect(FLAGS_STUDY_LABEL).toBe('250 nights, Dec 2025 to Dec 2026 · reached +20% above the flag price')
+    expect(FLAGS_STUDY_LINES).toEqual([
+      'By flag time: flagged 4:05 to 5 PM, 31% reached +20% above the flag price; 5 to 6 PM, 27%; 6 to 8 PM, 21%; 4 to 7 AM, 16% to 18%. The early evening led in both halves of the year.',
+      'By pill: Wide range 40%, against 18% without it (30% against 17% on 6 later nights); Pulled back 36%, against 19% (25% against 19% later).',
+      'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
+      'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
+      'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
+    ])
     expect(FLAGS_NOTES[7]).toBe(
       'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
     )
@@ -128,7 +143,7 @@ describe('the numbers and the copy', () => {
   })
 
   it('never advises or promises', () => {
-    for (const line of [...FLAGS_NOTES, FLAGS_LINE, FLAGS_RECORD_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
+    for (const line of [...FLAGS_NOTES, ...FLAGS_STUDY_LINES, FLAGS_LINE, FLAGS_RECORD_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
   })
 })
 
@@ -186,16 +201,16 @@ describe('the cells', () => {
     expect(flagResultCell(row({ status: 'settled', highChange: 0, endChange: 0.05 }))).toMatchObject({ text: 'High 0.0% · 9:25 +5.0%' })
   })
 
-  it('says when the high came: the start of its five-minute bar, with the weekday past the next day', () => {
+  it('says when the high came: the minute it traded in (the start of its one-minute bar), with the weekday past the next day', () => {
     const settled = { status: 'settled' as const, highChange: 0.312, endChange: -0.08 }
-    // the 5:35 PM bar (stored as its end, 5:40 PM) on the night itself
-    expect(flagResultCell(row({ ...settled, highAt: iso('2026-12-07', '17:40') }))).toMatchObject({ text: 'High +31.2% at 5:35 PM · 9:25 −8.0%' })
-    // the next morning's 7:05 AM bar
-    expect(flagResultCell(row({ ...settled, highAt: iso('2026-12-08', '07:10') }))).toMatchObject({ text: 'High +31.2% at 7:05 AM · 9:25 −8.0%' })
+    // the 5:35 PM minute (stored as its bar's end, 5:36 PM) on the night itself
+    expect(flagResultCell(row({ ...settled, highAt: iso('2026-12-07', '17:36') }))).toMatchObject({ text: 'High +31.2% at 5:35 PM · 9:25 −8.0%' })
+    // the next morning's 7:05 AM minute
+    expect(flagResultCell(row({ ...settled, highAt: iso('2026-12-08', '07:06') }))).toMatchObject({ text: 'High +31.2% at 7:05 AM · 9:25 −8.0%' })
     // a Friday night's flag: Sunday overnight and Monday morning name the day
     const friday = { ...settled, night: '2026-12-04' }
-    expect(flagResultCell(row({ ...friday, highAt: iso('2026-12-06', '21:10') }))).toMatchObject({ text: 'High +31.2% at Sun 9:05 PM · 9:25 −8.0%' })
-    expect(flagResultCell(row({ ...friday, highAt: iso('2026-12-07', '07:10') }))).toMatchObject({ text: 'High +31.2% at Mon 7:05 AM · 9:25 −8.0%' })
+    expect(flagResultCell(row({ ...friday, highAt: iso('2026-12-06', '21:06') }))).toMatchObject({ text: 'High +31.2% at Sun 9:05 PM · 9:25 −8.0%' })
+    expect(flagResultCell(row({ ...friday, highAt: iso('2026-12-07', '07:06') }))).toMatchObject({ text: 'High +31.2% at Mon 7:05 AM · 9:25 −8.0%' })
     // no bar after the listing: the high is the flag price, with no time
     expect(flagResultCell(row({ status: 'settled', highChange: 0, highAt: null, endChange: 0 }))).toMatchObject({ text: 'High 0.0% · 9:25 0.0%' })
   })
@@ -275,17 +290,18 @@ describe('Price now', () => {
 })
 
 describe('the order', () => {
-  it('sorts by the move at the flag, biggest first; a tie by the newer flag, then the symbol', () => {
+  it('sorts by flag time, oldest first, so a new flag lands at the bottom; at the same check by the move at the flag, then the symbol', () => {
     const earlierBig = row({ symbol: 'ZB', listedAt: '2026-12-07T21:36:20Z', listedMove: 0.3 })
     const laterSmall = row({ symbol: 'ZA', listedAt: '2026-12-07T23:10:20Z', listedMove: 0.12 })
     const tieOld = row({ symbol: 'ZC', listedAt: '2026-12-07T22:00:20Z', listedMove: 0.2 })
     const tieNew = row({ symbol: 'ZD', listedAt: '2026-12-07T22:30:20Z', listedMove: 0.2 })
     const sameTime5 = row({ symbol: 'ZF5', listedAt: '2026-12-08T09:06:20Z', listedMove: 0.15 })
     const sameTime4 = row({ symbol: 'ZF4', listedAt: '2026-12-08T09:06:20Z', listedMove: 0.15 })
-    const given = [laterSmall, tieOld, sameTime5, earlierBig, tieNew, sameTime4]
-    expect(sortFlags(given).map((r) => r.symbol)).toEqual(['ZB', 'ZD', 'ZC', 'ZF4', 'ZF5', 'ZA'])
+    const sameTimeBig = row({ symbol: 'ZE', listedAt: '2026-12-08T09:06:20Z', listedMove: 0.4 })
+    const given = [laterSmall, tieOld, sameTime5, earlierBig, sameTimeBig, tieNew, sameTime4]
+    expect(sortFlags(given).map((r) => r.symbol)).toEqual(['ZB', 'ZC', 'ZD', 'ZA', 'ZE', 'ZF4', 'ZF5'])
     // a new list: the one given keeps its order
-    expect(given.map((r) => r.symbol)).toEqual(['ZA', 'ZC', 'ZF5', 'ZB', 'ZD', 'ZF4'])
+    expect(given.map((r) => r.symbol)).toEqual(['ZA', 'ZC', 'ZF5', 'ZB', 'ZE', 'ZD', 'ZF4'])
     expect(sortFlags([])).toEqual([])
   })
 })

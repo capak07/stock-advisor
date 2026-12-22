@@ -25,9 +25,14 @@ def bar(day: date, hh: int, mm: int, close: float, volume: float = 1000.0, high:
     return SipBar(start, close if high is None else high, close, volume, low, vw)
 
 
+def minute(day: date, hh: int, mm: int, close: float, high: float | None = None) -> SipBar:
+    """A one-minute bar starting at hh:mm New York on `day` (the settle's bars), as Alpaca gives it (UTC)."""
+    return SipBar(et(day, hh, mm).astimezone(UTC), close if high is None else high, close, 1000.0, None, None)
+
+
 def test_the_numbers():
-    assert (alpaca.LAG, results.SETTLE_FROM, results.END_BAR, results.BAD_PRINT_X) == (
-        timedelta(minutes=16), time(9, 50), time(9, 25), 2.0)
+    assert (alpaca.LAG, results.SETTLE_FROM, results.OPEN_AT, results.BAD_PRINT_X) == (
+        timedelta(minutes=16), time(9, 50), time(9, 30), 2.0)
 
 
 def test_dollars_sum_close_times_volume_from_the_close_through_the_met_bar():
@@ -52,30 +57,44 @@ def test_the_cross_check_price_is_the_last_bar_complete_at_the_listing():
     assert sip_price_at(bars, NIGHT, et(T, 16, 31, 20)) == 2.5
 
 
-def test_the_high_runs_from_the_bar_in_progress_at_the_listing_through_the_9_25_bar():
-    bars = [bar(T, 16, 20, 2.4, high=9.0), bar(T, 16, 25, 2.5, high=2.6), bar(T, 19, 55, 2.8, high=3.0),
-            bar(D, 9, 25, 2.2, high=2.3), bar(D, 9, 30, 5.0, high=6.0)]
+def test_the_high_runs_from_the_first_whole_minute_after_the_listing_through_the_9_29_bar():
+    bars = [minute(T, 16, 26, 2.4, high=9.0),  # the listing's own minute (listed 4:26:10): never counted
+            minute(T, 16, 27, 2.5, high=2.6), minute(T, 19, 59, 2.8, high=3.0),
+            minute(D, 9, 29, 2.2, high=2.3), minute(D, 9, 30, 5.0, high=6.0)]  # from the open: never counted
     assert result(bars, NIGHT, et(T, 16, 26, 10), 2.4) == {
         "status": "settled", "high": 3.0, "high_at": et(T, 20, 0), "high_change": pytest.approx(0.25),
         "end_925": 2.2, "end_change": pytest.approx(2.2 / 2.4 - 1)}
 
 
+def test_a_high_earlier_in_the_flags_five_minutes_never_counts():
+    # ENSC, Dec 21: listed 4:26:34 PM; its +5% came in the 4:25 PM five-minute bar, before the listing
+    bars = [minute(T, 16, 25, 0.47, high=0.48), minute(T, 16, 26, 0.46, high=0.47), minute(T, 16, 27, 0.45, high=0.455)]
+    got = result(bars, NIGHT, et(T, 16, 26, 34), 0.4571)
+    assert (got["high"], got["high_at"]) == (0.455, et(T, 16, 28))
+    assert got["high_change"] == pytest.approx(0.455 / 0.4571 - 1)  # under the flag price: a negative high
+
+
+def test_a_listing_on_a_whole_minute_counts_that_minute():
+    got = result([minute(T, 16, 26, 2.5, high=2.7)], NIGHT, et(T, 16, 26), 2.4)
+    assert (got["high"], got["high_at"]) == (2.7, et(T, 16, 27))
+
+
 def test_a_high_over_twice_its_close_and_the_close_before_counts_as_its_close():
-    bars = [bar(T, 16, 20, 2.0), bar(T, 16, 25, 2.1, high=4.3),  # over 2 x 2.1 and 2 x 2.0: a bad print
-            bar(T, 16, 30, 2.0, high=4.1)]                        # over 2 x 2.0 but not 2 x 2.1: kept
-    got = result(bars, NIGHT, et(T, 16, 26), 2.0)
-    assert (got["high"], got["high_at"]) == (4.1, et(T, 16, 35))
-    alone = result([bar(T, 16, 25, 2.1, high=4.3)], NIGHT, et(T, 16, 26), 2.0)  # no bar before it
+    bars = [minute(T, 16, 26, 2.0), minute(T, 16, 27, 2.1, high=4.3),  # over 2 x 2.1 and 2 x 2.0: a bad print
+            minute(T, 16, 28, 2.0, high=4.1)]                          # over 2 x 2.0 but not 2 x 2.1: kept
+    got = result(bars, NIGHT, et(T, 16, 26, 30), 2.0)
+    assert (got["high"], got["high_at"]) == (4.1, et(T, 16, 29))
+    alone = result([minute(T, 16, 27, 2.1, high=4.3)], NIGHT, et(T, 16, 26, 30), 2.0)  # no bar before it
     assert alone["high"] == 2.1
 
 
 def test_equal_highs_keep_the_earliest_bars_end():
-    bars = [bar(T, 16, 30, 2.5), bar(T, 16, 40, 2.5)]
-    assert result(bars, NIGHT, et(T, 16, 31), 2.4)["high_at"] == et(T, 16, 35)
+    bars = [minute(T, 16, 30, 2.5), minute(T, 16, 40, 2.5)]
+    assert result(bars, NIGHT, et(T, 16, 29, 10), 2.4)["high_at"] == et(T, 16, 31)
 
 
 def test_no_bar_after_the_listing_keeps_the_flag_price_and_the_last_close():
-    got = result([bar(T, 16, 20, 2.38)], NIGHT, et(T, 16, 26), 2.4)
+    got = result([minute(T, 16, 25, 2.38)], NIGHT, et(T, 16, 26), 2.4)
     assert (got["high"], got["high_at"], got["high_change"]) == (2.4, None, 0.0)
     assert (got["end_925"], got["end_change"]) == (2.38, pytest.approx(2.38 / 2.4 - 1))
 

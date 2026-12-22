@@ -165,8 +165,9 @@ function Notes() {
 }
 
 /**
- * After-hours flags (owner 2026-12-17), the first card on Pre & after hours: the newest night's flags sorted by the
- * move at the flag, biggest first (as loaded: lib/afterhours-flags sortFlags), with a Price now from the flag price while
+ * After-hours flags (owner 2026-12-17), the first card on Pre & after hours: what the test year showed, in its own box,
+ * then the newest night's flags in the order they were flagged, each new one at the bottom (as loaded:
+ * lib/afterhours-flags sortFlags), with a Price now from the flag price while
  * a flag is open (components/extended/FlagsList), the record of settled flags with the check after 20 nights, the 6
  * nights before it folded, and the notes folded. Before the first night, one line says when the list starts. The
  * After-hours forecast card's markup and styles (components/extended/AfterhoursCard), its ids and test ids `fl-`. A flag

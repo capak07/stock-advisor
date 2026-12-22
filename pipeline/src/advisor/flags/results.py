@@ -5,9 +5,10 @@
 - The cross-check price (`sip_price_at`): the close of the last window bar complete at the listing.
 - The pullback (`pullback_by`) and the range (`range_by`) by the flag's met bar, over the same window bars, each high
   guarded as in the result (`_high`, with the close of the bar before it).
-- The settled result (`result`): the highest five-minute high from the bar in progress at the listing through D's
-  9:25 AM bar, a high more than twice both its close and the previous bar's close counted as its close (the study's
-  bad-print guard), and the close of the last bar at or before D's 9:25 AM bar, both from the flag price.
+- The settled result (`result`), on one-minute bars: the highest high from the first whole minute at or after the
+  listing (owner 2026-12-22: never a trade before the flag, as the study counted only bars after the flag's) through
+  the last bar before D's 9:30 AM open, a high more than twice both its close and the previous bar's close counted as
+  its close (the study's bad-print guard), and the close of the last bar before D's open, both from the flag price.
 
 A stock Alpaca has nothing for is US$0 traded (thin), no cross-check price, and a result that keeps the flag price.
 The settle is due from 9:50 AM New York (Alpaca serves D's 9:25 bar from about 9:45). Display only: nothing here
@@ -25,7 +26,8 @@ from advisor.flags.rule import Night
 from advisor.models import ET
 
 SETTLE_FROM = time(9, 50)  # New York: the settle of D's flags is due from here
-END_BAR = time(9, 25)  # D's last bar counted (it ends at the open)
+OPEN_AT = time(9, 30)  # D's open: the result counts the bars that start before it
+MINUTE = timedelta(minutes=1)  # the settle's bar size
 BAD_PRINT_X = 2.0  # a high more than this times both its close and the close before counts as its close
 
 
@@ -92,28 +94,30 @@ def range_by(bars: Sequence[SipBar], night: Night, met_at: datetime) -> float | 
     return (max(_guarded_highs(done)) - low) / vwap
 
 
-def _bar_at(t: datetime) -> datetime:
-    """The start of the five-minute bar in progress at `t` (New York's offset is whole hours: the grid is the same)."""
-    return t.replace(minute=t.minute - t.minute % 5, second=0, microsecond=0)
+def _first_minute(t: datetime) -> datetime:
+    """The first whole minute at or after `t`: a one-minute bar starting there holds no trade from before `t`."""
+    floor = t.replace(second=0, microsecond=0)
+    return floor if floor == t else floor + MINUTE
 
 
 def result(bars: Sequence[SipBar], night: Night, listed_at: datetime, listed_price: float) -> dict:
-    """A flag's settled result (`store.SETTLE_FIELDS`), counted from `listed_price`. The high runs over the bars from
-    the one in progress at `listed_at` through D's 9:25 AM bar (the earliest bar's end on equal highs); without one it
-    stays the flag price. `end_925` is the close of the last bar given at or before D's 9:25 AM bar, bars before the
+    """A flag's settled result (`store.SETTLE_FIELDS`) on one-minute `bars`, counted from `listed_price`. The high runs
+    over the bars from the first whole minute at or after `listed_at` (a listing at 4:26:34 PM counts from the 4:27 PM
+    bar) through the last bar before D's 9:30 AM open, `high_at` the end of its bar (the earliest on equal highs);
+    without one it stays the flag price. `end_925` is the close of the last bar given before D's open, bars before the
     listing included; the flag price without one."""
-    first = _bar_at(listed_at)
-    last = datetime.combine(night.result_day, END_BAR, tzinfo=ET)
+    first = _first_minute(listed_at)
+    stop = datetime.combine(night.result_day, OPEN_AT, tzinfo=ET)
     high, high_at, end = listed_price, None, listed_price
     best: float | None = None
     prev_close: float | None = None
     for b in sorted(bars, key=lambda b: b.start):
-        if b.start > last:
+        if b.start >= stop:
             break
         if b.start >= first:
             h = _high(b, prev_close)
             if best is None or h > best:
-                best, high_at = h, b.start + BAR
+                best, high_at = h, b.start + MINUTE
         prev_close = b.close
         end = b.close
     if best is not None:

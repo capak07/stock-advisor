@@ -9,6 +9,8 @@ import {
   FLAGS_NOTES,
   FLAGS_PARTIAL_LINE,
   FLAGS_RECORD_LINE,
+  FLAGS_STUDY_LINES,
+  FLAGS_STUDY_TITLE,
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
   PULLED_BACK_LINE,
@@ -155,6 +157,21 @@ describe('FlagsCard', () => {
     expect(html).not.toContain('ch-rk')
   })
 
+  it('shows what the test year showed in its own box above the newest night\'s list, once', () => {
+    const rows = [row({ symbol: 'ZF1' })]
+    const earlier = night({ night: '2026-12-04', resultDay: '2026-12-07' })
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }, { night: earlier, rows }], allNights: [night(), earlier] })} />)
+    expect(html.match(/data-testid="fl-study"/g)).toHaveLength(1)
+    const box = html.indexOf('data-testid="fl-study"')
+    expect(box).toBeGreaterThan(html.indexOf('data-testid="fl-line"'))
+    expect(box).toBeLessThan(html.indexOf('<table'))
+    expect(html).toMatch(new RegExp(`<h3 id="fl-study-h">${FLAGS_STUDY_TITLE}</h3>`))
+    for (const line of FLAGS_STUDY_LINES) expect(text(html)).toContain(line)
+    // with no flag yet the box is still there
+    const none = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows: [] }] })} />)
+    expect(none).toContain('data-testid="fl-study"')
+  })
+
   it('says "not checked" on a night without the dollars read', () => {
     const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night({ alpaca: false }), rows: [row()] }] })} />)
     expect(text(cellOf(rowsOf(html)[0], 'fl-traded'))).toBe('Traded by flagnot checked')
@@ -182,7 +199,7 @@ describe('FlagsCard', () => {
 
   it('shows a settled night: High and 9:25 from the flag price, "split, not counted" and "No price"', () => {
     const rows = [
-      row({ symbol: 'ZA', status: 'settled', highChange: 0.312, highAt: '2026-12-08T12:10:00Z', endChange: -0.08, dollarsByFlag: 310_000 }),
+      row({ symbol: 'ZA', status: 'settled', highChange: 0.312, highAt: '2026-12-08T12:06:00Z', endChange: -0.08, dollarsByFlag: 310_000 }),
       row({ symbol: 'ZB', status: 'settled', highChange: -0.02, endChange: 0.041, dollarsByFlag: 42_000 }),
       row({ symbol: 'ZC', status: 'void' }),
       row({ symbol: 'ZD', status: 'no_price' }),

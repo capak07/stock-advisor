@@ -167,7 +167,7 @@ def test_main_lets_any_other_error_fail_the_job(monkeypatch):
 def test_main_asks_alpaca_with_the_keys_from_the_environment(monkeypatch, capsys):
     seen = {}
     monkeypatch.setattr(job, "connect", lambda url: contextlib.nullcontext(object()))
-    monkeypatch.setattr(job.alpaca, "from_env", lambda: "the fetch")
+    monkeypatch.setattr(job.alpaca, "from_env", lambda timeframe="5Min": f"the {timeframe} fetch")
     monkeypatch.setattr(job, "run_job", lambda conn, now_utc, **kw: seen.update(kw) or {"built": None})
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
-    assert job.main() == 0 and seen == {"fetch": "the fetch"}
+    assert job.main() == 0 and seen == {"fetch": "the 5Min fetch", "minutes": "the 1Min fetch"}  # the settle: 1-minute

@@ -15,7 +15,8 @@ later start tries again); under PARTIAL_BELOW the build is stored and marked par
 Each run, in this order:
 
 1. `settle`: every open flag of a night whose D is past 9:50 AM New York (`results.settle_through`) is settled from
-   Alpaca's consolidated bars (`results.result`, one request a night from T's close to D's 9:30 AM), voided by a
+   Alpaca's consolidated one-minute bars (`results.result`: the high from the first whole minute after the listing;
+   one request a night from T's close to D's 9:30 AM), voided by a
    split dated after T and on or before D, or `no_price` once its request has failed or its split check had no
    answer until GIVE_UP sessions after D. A night is marked settled once none of its flags is open.
 2. `fill_dollars`: the dollars traded by each flag and Alpaca's price at its listing, read once the listing is at
@@ -346,12 +347,14 @@ def run_job(
     *,
     scanner: Scanner | None = None,
     fetch: SipFetch | None = None,
+    minutes: SipFetch | None = None,
     splits: Splits | None = None,
     now: Clock | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict:
     """Settle and read the dollars at `now_utc`, then build the night whose window is open; returns the summary (see
-    the module docstring) with `seconds`. `fetch` None means no Alpaca keys. `now` is the wall clock (by default the
+    the module docstring) with `seconds`. `fetch` asks the five-minute bars (the dollars, the pullback and the range),
+    `minutes` the one-minute bars the settle reads; None means no Alpaca keys. `now` is the wall clock (by default the
     real one), read after the settle and the dollars for the night due and the cutoff. The first statement reads
     afterhours_flag_nights, so missing tables raise psycopg.errors.UndefinedTable before any fetch."""
     started = clock()
@@ -360,7 +363,7 @@ def run_job(
         made = runner_splits(training_download, now_utc.astimezone(ET).date())
         assert made is not None  # runner_splits answers None only without a downloader
         splits = made
-    summary = settle(conn, now_utc, fetch, splits)
+    summary = settle(conn, now_utc, minutes, splits)
     summary.update(fill_dollars(conn, now_utc, fetch))
     due = due_build(wall())  # the settle and the dollars can take a while: the scan starts now
     if due is None:
@@ -385,7 +388,7 @@ def main() -> int:
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # it logs an ERROR line per 404
     try:
         with connect(os.environ["DATABASE_URL"]) as conn:
-            summary = run_job(conn, datetime.now(UTC), fetch=alpaca.from_env())
+            summary = run_job(conn, datetime.now(UTC), fetch=alpaca.from_env(), minutes=alpaca.from_env("1Min"))
     except psycopg.errors.UndefinedTable:  # migration 0035 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))

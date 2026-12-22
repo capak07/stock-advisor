@@ -36,8 +36,7 @@ function countAsks(page: Page): () => number {
  * Mon 2026-11-23's night, live (the Yahoo stub, e2e/yahoo-stub.mjs, trades a symbol starting AH from 4:00 to 5:00 PM
  * that day, 100 rising to 112; any other symbol only that morning; NOPE fails): AH03 flagged at 4:51 PM (+10.9% at
  * the flag) with its dollars not read yet, ZH02 at 4:41 PM (+12.5%) thin (US$42,000 traded), AH01 at 4:36 PM (the
- * default, +10.5%) and NOPE at 4:31 PM (+40.0%). Sorted by the move at the flag: NOPE, ZH02, AH03, AH01 (not their
- * time order). `name` names AH01.
+ * default, +10.5%) and NOPE at 4:31 PM (+40.0%). In the order flagged: NOPE, AH01, ZH02, AH03. `name` names AH01.
  */
 async function seedLiveMonday(name = 'Ah One Corp') {
   await seedFlagNight({ flagged: 4 })
@@ -69,30 +68,35 @@ test('with nothing stored the card says when the list starts', async ({ page }) 
   await expect(card(page).getByTestId('fl-record')).toHaveCount(0)
 })
 
-test('a live night lists the flags by the move at the flag, biggest first, with a Price now from the flag price', async ({ page }) => {
+test('a live night lists the flags in the order flagged, under the test year\'s box, with a Price now from the flag price', async ({ page }) => {
   await pinClocks(page, nyAt('2026-11-23', '17:02'))
   await seedLiveMonday()
   const asks = countAsks(page)
   await page.goto('/extended')
 
-  // biggest move at the flag first, not the time order (4:51, 4:41, 4:36, 4:31 PM)
-  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['NOPE', 'ZH02', 'AH03', 'AH01'])
-  expect(await rows(page).locator('[data-testid="fl-up"] .num').allTextContents()).toEqual(['+40.0%', '+12.5%', '+10.9%', '+10.5%'])
+  // in the order flagged, the newest last (4:31, 4:36, 4:41, 4:51 PM), whatever the move at the flag
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['NOPE', 'AH01', 'ZH02', 'AH03'])
+  expect(await rows(page).locator('[data-testid="fl-up"] .num').allTextContents()).toEqual(['+40.0%', '+10.5%', '+12.5%', '+10.9%'])
+  // what the test year showed: its own box, above the list
+  const study = card(page).getByTestId('fl-study')
+  await expect(study.getByRole('heading', { name: 'What the test year showed', level: 3 })).toBeVisible()
+  await expect(study).toContainText('By flag time: flagged 4:05 to 5 PM, 31% reached +20% above the flag price')
+  expect((await study.boundingBox())!.y).toBeLessThan((await rows(page).first().boundingBox())!.y)
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 4 flags')
-  expect(await rows(page).locator('[data-testid="fl-at"] .num').allTextContents()).toEqual(['4:31 PM', '4:41 PM', '4:51 PM', '4:36 PM'])
-  expect(await rows(page).locator('[data-testid="fl-traded"] .num').allTextContents()).toEqual(['US$310K', 'thin · US$42K', 'checking', 'US$310K'])
+  expect(await rows(page).locator('[data-testid="fl-at"] .num').allTextContents()).toEqual(['4:31 PM', '4:36 PM', '4:41 PM', '4:51 PM'])
+  expect(await rows(page).locator('[data-testid="fl-traded"] .num').allTextContents()).toEqual(['US$310K', 'US$310K', 'thin · US$42K', 'checking'])
   // the thin row alone is dimmed, never hidden
   await expect(card(page).locator('tr.fl-thin')).toHaveCount(1)
-  await expect(rows(page).nth(1)).toHaveClass('fl-thin')
+  await expect(rows(page).nth(2)).toHaveClass('fl-thin')
 
-  const ah01 = rows(page).nth(3)
+  const ah01 = rows(page).nth(1)
   await expect(ah01.getByTestId('fl-flag')).toHaveText(/US\$105\.00$/)
   await expect(ah01.getByTestId('fl-flag')).not.toContainText('vs close')
   // the latest after-hours trade (US$112) against the flag price (US$105)
   await expect(ah01.getByTestId('fl-now')).toContainText('US$112.00')
   await expect(ah01.getByTestId('fl-now')).toContainText('+6.7%')
   // ZH02 traded only that morning, before its flag; NOPE has no quote
-  await expect(rows(page).nth(1).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
+  await expect(rows(page).nth(2).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
   await expect(rows(page).nth(0).getByTestId('fl-now')).toHaveText(/No live price$/)
   const status = card(page).getByTestId('fl-now-status')
   await expect(status).toHaveText(new RegExp(`^Live prices for 3 of 4, pre- and after-hours included\\. ${STATUS_TIME} Updates every minute\\.$`))
@@ -102,7 +106,7 @@ test('a live night lists the flags by the move at the flag, biggest first, with 
   await expect.poll(asks).toBe(2)
 })
 
-test('a new flag appears without a reload, at its sorted place', async ({ page }) => {
+test('a new flag appears without a reload, at the bottom', async ({ page }) => {
   await pinClocks(page, nyAt('2026-11-23', '17:02'))
   await seedFlagNight()
   await seedFlag()
@@ -110,7 +114,7 @@ test('a new flag appears without a reload, at its sorted place', async ({ page }
   await expect(rows(page)).toHaveCount(1)
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 1 flag')
 
-  // flagged later than AH01 (+10.5% at the flag) at a smaller move: it lands below AH01, not at the top
+  // flagged later than AH01: it lands at the bottom
   await seedFlag({ symbol: 'AH02', name: 'Ah Two Corp', listedAt: '2026-11-23T22:01:20Z', listedPrice: 104, listedMove: 0.0947 })
   await page.clock.runFor(61_000)
   await expect(rows(page)).toHaveCount(2)
@@ -149,13 +153,13 @@ test('from 8 PM the cells show overnight trades, about 15 minutes late', async (
     new RegExp(`^Live prices for 3 of 4: 2 from overnight trading, about 15 minutes late; 1 not traded since 8:00 PM\\. ${STATUS_TIME} Updates every minute\\.$`),
   )
   // AH01's overnight trade (US$120 at 8:10 PM) against the flag price (US$105), its time in the tooltip
-  const ah01 = rows(page).nth(3).getByTestId('fl-now')
+  const ah01 = rows(page).nth(1).getByTestId('fl-now')
   await expect(ah01).toContainText('US$120.00')
   await expect(ah01).toContainText('+14.3%')
   await expect(ah01.locator('span.num')).toHaveAttribute('title', 'An overnight trade at 8:10 PM, about 15 minutes late')
-  await expect(rows(page).nth(2).getByTestId('fl-now')).toContainText('US$99.00')
+  await expect(rows(page).nth(3).getByTestId('fl-now')).toContainText('US$99.00')
   // ZH02's overnight trade is a week old: it keeps its last trade, from before its flag; NOPE has none
-  await expect(rows(page).nth(1).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
+  await expect(rows(page).nth(2).getByTestId('fl-now')).toHaveText(/No trade since the flag$/)
   await expect(rows(page).nth(0).getByTestId('fl-now')).toHaveText(/No live price$/)
   expect(asks()).toBe(1)
   await page.clock.runFor(61_000)
@@ -193,10 +197,11 @@ test('a settled night shows each result from the flag price, and the record', as
   await expect(card(page).getByTestId('fl-head')).toHaveText('Night of Monday, Nov 23 · last check 5:01 PM · 3 flags')
   const results = newestRows(page).getByTestId('fl-result')
   await expect(results).toHaveCount(3)
-  await expect(results.nth(0).locator('.xf-start-sub')).toHaveText('High +31.2% at 9:25 AM · 9:25 −8.0%')
-  await expect(results.nth(0).locator('div.sub')).toHaveText('from US$105.00 at 4:36 PM')
+  // in the order flagged: AH03 (4:26 PM), AH02 (4:31 PM), AH01 (4:36 PM)
+  await expect(results.nth(0)).toHaveText(/No price$/)
   await expect(results.nth(1)).toHaveText(/split, not counted$/)
-  await expect(results.nth(2)).toHaveText(/No price$/)
+  await expect(results.nth(2).locator('.xf-start-sub')).toHaveText('High +31.2% at 9:25 AM · 9:25 −8.0%')
+  await expect(results.nth(2).locator('div.sub')).toHaveText('from US$105.00 at 4:36 PM')
   await expect(card(page).getByTestId('fl-now')).toHaveCount(0)
   await expect(card(page).getByTestId('fl-now-status')).toHaveCount(0)
   await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
@@ -327,7 +332,7 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   await expect(newestRows(page).getByTestId('fl-wide-range')).toHaveCount(4)
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('fl-row').first()).toBeVisible()
-  await expect(newestRows(page).nth(3).getByTestId('fl-now')).toContainText('US$112.00')
+  await expect(newestRows(page).nth(1).getByTestId('fl-now')).toContainText('US$112.00')
 
   const overflows = () =>
     page.evaluate(() =>
@@ -343,7 +348,7 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   // on a phone each flag is a block: the stock beside how far it was up at the flag, when flagged beside the flag
   // price under them, then the dollars traded beside Price now, and the result last; the values are labelled
   await page.setViewportSize({ width: 390, height: 844 })
-  const first = newestRows(page).nth(3)
+  const first = newestRows(page).nth(1)
   const stock = (await first.locator('td.ch-stock').boundingBox())!
   const up = (await first.getByTestId('fl-up').boundingBox())!
   const flag = (await first.getByTestId('fl-flag').boundingBox())!

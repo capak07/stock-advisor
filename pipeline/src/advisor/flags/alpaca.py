@@ -33,7 +33,7 @@ LAG = timedelta(minutes=16)  # Alpaca's free plan delays consolidated bars 15 mi
 
 @dataclass(frozen=True)
 class SipBar:
-    """One consolidated five-minute bar: its start (UTC, as Alpaca gives it), high, close, volume in shares, low and
+    """One consolidated bar (five minutes; one minute for the settle): its start (UTC, as Alpaca gives it), high, close, volume in shares, low and
     volume-weighted price (`vw`). Low and vw are None when Alpaca leaves them out (or a caller does not give them)."""
 
     start: datetime
@@ -48,7 +48,8 @@ def _optional(value: Any) -> float | None:
     return None if value is None else float(value)
 
 
-# (symbols, start, end) -> each symbol's five-minute bars, oldest first; a symbol with none left out.
+# (symbols, start, end) -> each symbol's bars (five-minute, or one-minute for the settle), oldest first; a symbol with
+# none left out.
 SipFetch = Callable[[Sequence[str], datetime, datetime], Mapping[str, list[SipBar]]]
 
 
@@ -98,15 +99,16 @@ def sip_bars(
     return out
 
 
-def from_env() -> SipFetch | None:
-    """Alpaca's consolidated bars with the keys in the environment; None without both."""
+def from_env(timeframe: str = "5Min") -> SipFetch | None:
+    """Alpaca's consolidated bars of `timeframe` ("1Min" for the settle) with the keys in the environment; None without
+    both."""
     key_id, secret = os.environ.get("ALPACA_API_KEY_ID", ""), os.environ.get("ALPACA_API_SECRET_KEY", "")
     if not key_id or not secret:
         return None
 
     def fetch(symbols: Sequence[str], start: datetime, end: datetime) -> dict[str, list[SipBar]]:
         with httpx.Client(timeout=TIMEOUT_SECONDS) as client:
-            return sip_bars(client, key_id, secret, symbols, start, end)
+            return sip_bars(client, key_id, secret, symbols, start, end, timeframe)
 
     return fetch
 

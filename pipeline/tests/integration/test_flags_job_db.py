@@ -46,6 +46,8 @@ class Calls:
         self.scans: list[list[str]] = []
         self.splits: list[list[str]] = []
         self.sips: list[tuple[list[str], datetime, datetime]] = []
+        self.minute_bars: dict[str, list[SipBar]] = {}
+        self.minute_sips: list[tuple[list[str], datetime, datetime]] = []
         self.clock: datetime | None = None
 
     def wall(self) -> datetime:
@@ -67,13 +69,20 @@ class Calls:
             raise self.sip_error
         return {s: self.sip_bars[s] for s in symbols if s in self.sip_bars}
 
+    def sip_minutes(self, symbols, start, end):
+        self.minute_sips.append((list(symbols), start, end))
+        if self.sip_error is not None:
+            raise self.sip_error
+        return {s: self.minute_bars[s] for s in symbols if s in self.minute_bars}
+
 
 def run(db, now: datetime, calls: Calls, *, keys: bool = True) -> dict:
     """The job started at `now` with the fakes (Alpaca's keys set unless told otherwise); the clock reads `now` and the
     run's timer stands still."""
     calls.clock = now
     return job.run_job(db, now.astimezone(UTC), scanner=calls.scanner, fetch=calls.sip if keys else None,
-                       splits=calls.split_fetch, now=calls.wall, clock=lambda: 50.0)
+                       minutes=calls.sip_minutes if keys else None, splits=calls.split_fetch, now=calls.wall,
+                       clock=lambda: 50.0)
 
 
 def universe(db, symbols) -> None:
@@ -194,25 +203,28 @@ def test_without_alpacas_keys_flags_are_still_listed_and_the_summary_says_so(db)
     got = run(db, et(T, 17, 1), calls, keys=False)
     assert got["dollars_skipped"] == "no Alpaca keys" and nights(db)[0]["alpaca"] is False
     got = run(db, et(D, 9, 51), calls, keys=False)
-    assert (got["settle_skipped"], got["open"], got["settled"]) == ("no Alpaca keys", 2, 0) and calls.sips == []
+    assert (got["settle_skipped"], got["open"], got["settled"]) == ("no Alpaca keys", 2, 0)
+    assert calls.sips == [] and calls.minute_sips == []
 
 
 def test_the_9_51_run_settles_the_night_and_a_row_settled_first_still_gets_its_dollars(db):
     universe(db, STORED)
     calls = Calls(STORED)
-    calls.sip_bars = {"FGL": [sip(T, 16, 30, 1.29, 50_000), sip(T, 16, 35, 1.2, 100, high=1.5),
-                              sip(D, 9, 25, 1.0, 100), sip(D, 9, 30, 4.0, 100, high=5.0)]}
+    calls.sip_bars = {"FGL": [sip(T, 16, 30, 1.29, 50_000), sip(T, 16, 35, 1.2, 100, high=1.5)]}
+    calls.minute_bars = {"FGL": [sip(T, 16, 35, 1.3, 100, high=1.9),  # before the 4:36 PM listing: never counted
+                                 sip(T, 16, 36, 1.2, 100, high=1.5), sip(D, 9, 29, 1.0, 100),
+                                 sip(D, 9, 30, 4.0, 100, high=5.0)]}  # from the open: never counted
     run(db, et(T, 16, 36), calls)
     # every start between missed, and the 9:49 one without the keys: the dollars are still unread at the settle
     got = run(db, et(D, 9, 49), calls, keys=False)
     assert got["settled"] == 0 and "settle_skipped" not in got
     got = run(db, et(D, 9, 51), calls)
     assert (got["settled"], got["nights_settled"], got["dollars_filled"]) == (1, 1, 1)
-    assert calls.sips[0] == (["FGL"], et(T, 16, 0), et(D, 9, 30))
-    assert calls.sips[1] == (["FGL"], et(T, 16, 0), et(D, 9, 30))  # the dollars: never asked past D's open
+    assert calls.minute_sips == [(["FGL"], et(T, 16, 0), et(D, 9, 30))]  # the settle: one-minute bars
+    assert calls.sips == [(["FGL"], et(T, 16, 0), et(D, 9, 30))]  # the dollars: never asked past D's open
     fgl = flags(db)["FGL"]
     assert (fgl["status"], fgl["high"], fgl["high_at"], fgl["end_925"]) == (
-        "settled", Decimal("1.5"), et(T, 16, 40), Decimal("1.0"))
+        "settled", Decimal("1.5"), et(T, 16, 37), Decimal("1.0"))
     assert float(fgl["high_change"]) == pytest.approx(1.5 / 1.2901 - 1) and fgl["dollars_at"] is not None
     assert nights(db)[0]["settled_at"] is not None
 
@@ -255,4 +267,4 @@ def test_without_the_tables_the_job_raises_undefined_table_before_any_fetch(db):
     calls = Calls(STORED)
     with pytest.raises(psycopg.errors.UndefinedTable):
         run(db, et(T, 17, 1), calls)
-    assert calls.scans == [] and calls.sips == []
+    assert calls.scans == [] and calls.sips == [] and calls.minute_sips == []

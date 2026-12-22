@@ -2,11 +2,13 @@
  * After-hours flags (owner 2026-12-17): a display-only live list, first on Pre & after hours. Every five minutes from
  * 4:05 to 8:00 PM, then from 4:00 to 7:00 AM New York time, the pipeline (advisor/flags) flags the cheap US stocks
  * that held 10% or more over T's 4:00 PM close, the first five-minute bar they did, and stores each once a night at the
- * price the list first showed (the flag price). The card shows the newest night's flags sorted by the move over the
- * close at the flag, biggest first (`sortFlags`, owner 2026-12-17), with that move ("Up at flag"), the dollars traded by
- * the flag (thin under US$100,000, marked, never hidden), Price now from the flag price until the 9:30 AM open, and once
- * settled from 9:50 AM on D the highest five-minute high through the 9:25 AM bar and the 9:25 AM price, both from the
- * flag price; then the record of settled flags, the check after 20 nights, the earlier nights and the notes. A flag is a
+ * price the list first showed (the flag price). The card shows the newest night's flags in the order they were flagged,
+ * each new one at the bottom (`sortFlags`, owner 2026-12-22), under a box of what the test year showed by flag time and
+ * pill (`FLAGS_STUDY_LINES`), with the move over the close at the flag ("Up at flag"), the dollars traded by the flag
+ * (thin under US$100,000, marked, never hidden), Price now from the flag price until the 9:30 AM open, and once settled
+ * from 9:50 AM on D the highest one-minute high from the first whole minute after the flag to the open and the 9:25 AM
+ * price, both from the flag price; then the record of settled flags, the check after 20 nights, the earlier nights and
+ * the notes. A flag is a
  * rule match, not a recommendation: the order is a sort, with no rank, score or chance, and nothing places an order.
  * Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md
  */
@@ -70,9 +72,10 @@ export interface FlagRow {
   /** US$ traded from the close through the met bar (Alpaca); null until read, or without Alpaca's keys. */
   dollarsByFlag: number | null
   status: FlagStatus
-  /** The highest five-minute high through D's 9:25 AM bar over the flag price (it may be negative). */
+  /** The highest one-minute high from the first whole minute after the listing to D's 9:30 AM open, over the flag price
+   * (it may be negative). Rows settled before 2026-12-22 counted the five-minute bar in progress at the listing. */
   highChange: number | null
-  /** The end of the five-minute bar with that high (ISO); null when no bar followed the listing (the high is then the
+  /** The end of the one-minute bar with that high (ISO); null when no bar followed the listing (the high is then the
    * flag price) and while open. */
   highAt: string | null
   /** The 9:25 AM price over the flag price. */
@@ -124,13 +127,13 @@ export type RefreshFlagsNow = (symbols: string[], night: string, resultDay: stri
 
 export const FLAGS_TITLE = 'After-hours flags'
 export const FLAGS_LINE =
-  'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Sorted by how far each stock was up over the close when flagged, biggest first: a sort, not a chance.'
+  'Cheap US stocks that held 10% or more over the 4:00 PM close, flagged the first five-minute bar they did (4:05 to 8:00 PM, then 4:00 to 7:00 AM New York time). A flag is a rule match, not a recommendation. Tested on a year of nights. Results count from the flag price. Listed in the order they were flagged: each new flag is added at the bottom.'
 export const FLAGS_EMPTY_LINE = 'The first list starts at 4:05 PM New York time on a trading day.'
 export const FLAGS_NONE_LINE = 'No stock has met the rule yet.'
 export const FLAGS_PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks at the last check: a flag may be missing or late.'
 export const FLAGS_OVER_LINE = 'Price now ended at the 9:30 AM open.'
 export const FLAGS_RECORD_LINE =
-  'Settled flags only, from the flag price: the highest five-minute high through the 9:25 AM bar, and the 9:25 AM price. A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.'
+  'Settled flags only, from the flag price: the highest one-minute high from the first full minute after the flag to the 9:30 AM open, and the 9:25 AM price (the last trade before the open). A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.'
 /** The Pulled back pill's tooltip and fixed text (spec 2026-12-19-volume-and-pullback-pills-design.md). */
 export const PULLED_BACK_LINE =
   "Pulled back: the flag price was at least 8.6% under the stock's highest five-minute high since the close. In the test such flags reached +20% above the flag price on 36%, the others on 19%; on 6 later nights, 25% vs 19%. Past days, not a forecast."
@@ -139,14 +142,29 @@ export const FLAG_WIDE_RANGE_LINE =
   "Wide range: from the close to the flag, the stock's range (highest five-minute high to lowest low) was at least 31% of its average price since the close. In the test such flags reached +20% above the flag price on 40%, the others on 18%; on 6 later nights, 30% vs 17%. Past days, not a forecast."
 export const FLAGS_NOTES: readonly string[] = [
   'The rule: a five-minute close 10% or more over the 4:00 PM close, on at least 2 of the last 3 traded bars, from the 5th traded bar after the close on. A stock is flagged once a night and stays listed whatever it does next.',
-  'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close and never from an earlier bar.',
+  'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
   'Tested on 250 nights (Dec 2025 to Dec 2026). On the second half, 23.5% of flags reached +20% from the flag price and 8.9% reached +50%; the typical high was +6% and the typical 9:25 AM price 8% under the flag price. Most flags fade.',
   'Thin flags did worse in the test: 12.5% reached +20%, against 28.4% of the rest. They are marked, not hidden: a thin flag can still run. The dollars come from consolidated bars that arrive about 16 minutes late, so a new flag says "checking" first.',
   'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: there is no rank, score or chance.',
-  'The rows are sorted by "Up at flag": the flag price over the 4:00 PM close. On the second half of the test year, flags up 20% or more when flagged reached +20% from the flag price about 4 times in 10, against under 2 in 10 for flags up 10% to 15%. They also ended lower: their typical 9:25 AM price was 14% to 27% under the flag price, against 7% under. This order was not the test\'s pre-set pick, so it is a sort, not a passed test. Past days, not a forecast.',
+  'The rows are in the order the stocks were flagged, each new flag added at the bottom; flags first shown at the same check are sorted by "Up at flag", biggest first. The order is a sort, not a rank, score or chance.',
   'Unlike the movers lists removed on Dec 9, this rule was tested on a year of nights, it flags the first moment a stock qualifies, and its record counts from the flag price.',
   'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
   'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
+]
+
+/**
+ * The box above the newest night's list (owner 2026-12-22): what the test year (250 nights, the flag_order study's
+ * 7,840 flags) showed by flag time, by pill and by the move at the flag, each as the share reaching +20% above the flag
+ * price (the high after the flag); the pills' figures are their spec's (2026-12-19). Past days, not a forecast.
+ */
+export const FLAGS_STUDY_TITLE = 'What the test year showed'
+export const FLAGS_STUDY_LABEL = '250 nights, Dec 2025 to Dec 2026 · reached +20% above the flag price'
+export const FLAGS_STUDY_LINES: readonly string[] = [
+  'By flag time: flagged 4:05 to 5 PM, 31% reached +20% above the flag price; 5 to 6 PM, 27%; 6 to 8 PM, 21%; 4 to 7 AM, 16% to 18%. The early evening led in both halves of the year.',
+  'By pill: Wide range 40%, against 18% without it (30% against 17% on 6 later nights); Pulled back 36%, against 19% (25% against 19% later).',
+  'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
+  'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
+  'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
 ]
 
 /** Floating-point slack for the record's thresholds (a high of exactly +20% counts). */
@@ -175,14 +193,15 @@ export const flagPriceCell = (row: FlagRow): string => fmtPrice(row.listedPrice,
 export const flagUpCell = (row: FlagRow): string => fmtPct(row.listedMove * 100)
 
 /**
- * The card's one order (owner 2026-12-17): by the move over the close at the flag, biggest first; a tie by the newer
- * flag, then the symbol. A sort, not a rank, score or chance. Returns a new list.
+ * The card's one order (owner 2026-12-22): by flag time, oldest first, so a new flag lands at the bottom; flags first
+ * shown at the same check by the move over the close at the flag, biggest first, then the symbol. A sort, not a rank,
+ * score or chance. Returns a new list.
  */
 export const sortFlags = (rows: readonly FlagRow[]): FlagRow[] =>
   [...rows].sort(
     (a, b) =>
+      Date.parse(a.listedAt) - Date.parse(b.listedAt) ||
       b.listedMove - a.listedMove ||
-      Date.parse(b.listedAt) - Date.parse(a.listedAt) ||
       (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0),
   )
 
@@ -212,12 +231,12 @@ export type FlagResultCell =
   | { kind: 'settled'; text: string; from: string; endChange: number }
 
 /**
- * When the high came (owner 2026-12-21): " at 5:35 PM", the start of its five-minute bar (as the 9:25 AM bar and a
- * chart's candles are named), New York time, with the weekday when it is neither on the night nor the day after
- * (" at Mon 7:05 AM" for a Friday night's flag); empty without a bar after the listing.
+ * When the high came (owner 2026-12-21): " at 5:35 PM", the minute it traded in (the start of its one-minute bar, stored
+ * as the bar's end), New York time, with the weekday when it is neither on the night nor the day after (" at Mon 7:05
+ * AM" for a Friday night's flag); empty without a bar after the listing.
  */
 const highClock = (row: Pick<FlagRow, 'highAt' | 'night'>): string =>
-  row.highAt === null ? '' : ` at ${overnightClock(new Date(Date.parse(row.highAt) - BAR_MS).toISOString(), row.night)}`
+  row.highAt === null ? '' : ` at ${overnightClock(new Date(Date.parse(row.highAt) - MINUTE_MS).toISOString(), row.night)}`
 
 /**
  * Once settled, "High +31.2% at 5:35 PM · 9:25 −8.0%" from the flag price (the high may be under it; its time is
@@ -248,7 +267,7 @@ export function flagsFootLine(night: FlagNight): string {
 
 /** What a flag's Price now cell shows. */
 export type FlagNow =
-  /** blank: not asked (past the first 60 as shown, or flagged after the last answer); wait: no trading (a weekend or a
+  /** blank: not asked (older than the newest 60, or flagged after the last answer); wait: no trading (a weekend or a
    * holiday between the night and its result day), nothing asked; over: from the 9:30 AM open; none: no price for it;
    * no_trade: no trade since the flag's bar began. */
   | { kind: 'blank' | 'wait' | 'over' | 'none' | 'no_trade' }
@@ -257,6 +276,8 @@ export type FlagNow =
 
 /** Five minutes, in ms: New York is a whole number of hours from UTC, so its five-minute bars start on UTC's. */
 const BAR_MS = 5 * 60_000
+/** The settle's bar (2026-12-22): one minute, in ms. */
+const MINUTE_MS = 60_000
 
 /**
  * A flag's Price now: not asked, blank; while no session trades ('early'), wait; from the open (no updates), over; no

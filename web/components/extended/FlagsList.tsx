@@ -9,6 +9,9 @@ import {
   FLAGS_LINE,
   FLAGS_NONE_LINE,
   FLAGS_PARTIAL_LINE,
+  FLAGS_STUDY_LABEL,
+  FLAGS_STUDY_LINES,
+  FLAGS_STUDY_TITLE,
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
   PULLED_BACK_LINE,
@@ -39,7 +42,7 @@ export type FlagsAnswer = NowResult & { asked?: readonly string[] }
 
 /**
  * The page's refresh for a night: the action `refresh` for the night and its result day, its answer carrying the
- * symbols asked (the first 60 as shown, as the action asks them: lib/spikes-now askedSymbols), so they land with the
+ * symbols asked (the first 60 given, newest first, as the action asks them: lib/spikes-now askedSymbols), so they land with the
  * answer.
  */
 export const askFlags =
@@ -108,8 +111,8 @@ function Parts({ text, className }: { text: string; className: string }) {
 }
 
 /**
- * The Price now cell (lib/afterhours-flags flagNow): empty until asked (before the first answer, past the first 60 as
- * shown, or flagged after the last answer); while no session trades (a weekend or a holiday) when it starts ("From Sun
+ * The Price now cell (lib/afterhours-flags flagNow): empty until asked (before the first answer, older than the newest 60
+ * flags, or flagged after the last answer); while no session trades (a weekend or a holiday) when it starts ("From Sun
  * 8:00 PM"), nothing asked; "Ended at 9:30 AM" from the open; "No live price" for a stock nothing priced; "No trade since
  * the flag"; else the latest trade over its change from the flag price, an overnight one with its time in the tooltip.
  */
@@ -217,8 +220,8 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
 }
 
 /**
- * A night's table: every flag in the order given (the loader's: lib/afterhours-flags sortFlags, the move at the flag
- * biggest first), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden, and the
+ * A night's table: every flag in the order given (the loader's: lib/afterhours-flags sortFlags, by flag time, each new
+ * flag at the bottom), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden, and the
  * Pulled back and Wide range pills beside the symbol (thin flags too); with `now`
  * (the newest night, while a flag is open) a Price now column before the result. The forecasts' markup and styles
  * (components/extended/AfterhoursList): where it has less room than its columns need, each row becomes a stacked block,
@@ -283,11 +286,34 @@ function Foot({ night, flags }: { night: FlagNight; flags: number }) {
 }
 
 /**
+ * What the test year showed (owner 2026-12-22): its own box between the line and the list, never part of the table:
+ * the share of flags reaching +20% above the flag price by flag time, by pill, by the move at the flag and for thin
+ * flags (lib/afterhours-flags FLAGS_STUDY_LINES). Past days, not a forecast.
+ */
+function Study() {
+  return (
+    <aside className="fl-study" aria-labelledby="fl-study-h" data-testid="fl-study">
+      <div className="fl-study-head">
+        <h3 id="fl-study-h">{FLAGS_STUDY_TITLE}</h3>
+        <span className="label">{FLAGS_STUDY_LABEL}</span>
+      </div>
+      <ul className="fl-study-list">
+        {FLAGS_STUDY_LINES.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </aside>
+  )
+}
+
+/**
  * The newest night, the top of the After-hours flags card: the title, the night with its last check and how many flags,
- * the line, every flag in the order given, biggest move at the flag first (the stock; its move over the close at the
+ * the line, the box of what the test year showed (`Study`), every flag in the order given, oldest flag first and each
+ * new one at the bottom (the stock; its move over the close at the
  * flag; when the list first showed it; the flag price; the dollars traded by the flag, thin under US$100,000; the result
  * from the flag price once settled) and the foot line. While a flag is open, with `refresh` (the page passes the server
- * action `refreshFlagsNow`), a Price now column for the first 60 flags as shown: each one's latest trade and its change
+ * action `refreshFlagsNow`), a Price now column for the newest 60 flags (asked newest first, so a night of more than 60
+ * keeps the newest priced): each one's latest trade and its change
  * from the flag price, asked when the page opens, every minute in the night's windows and on Refresh
  * (components/useLiveNow; lib/afterhours-flags flagsNowSchedule), overnight trades from 8:00 PM to 4:00 AM (about 15
  * minutes late); while no session trades nothing is asked, and from the 9:30 AM open Price now ends. The card keys it by the night, so a new night starts with fresh prices.
@@ -295,7 +321,7 @@ function Foot({ night, flags }: { night: FlagNight; flags: number }) {
  */
 export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: FlagRow[]; refresh?: RefreshFlagsNow }) {
   const open = rows.some((r) => r.status === 'open')
-  const symbols = rows.map((r) => r.symbol)
+  const symbols = rows.map((r) => r.symbol).reverse() // newest first: the action asks the first 60
   const { live, result, pending, ask } = useLiveNow(open && refresh ? askFlags(refresh, night) : undefined, symbols, night.night)
   const answer: FlagsAnswer | null = result
   const over = answer !== null && flagsUpdates(answer) === null
@@ -325,6 +351,7 @@ export function FlagsNewest({ night, rows, refresh }: { night: FlagNight; rows: 
       <p className="sub ch-order" data-testid="fl-line">
         {FLAGS_LINE}
       </p>
+      <Study />
       {result && (
         <p className="sub ch-now-status" data-testid="fl-now-status" role="status">
           {result.updates === 'minute' ? nowStatus(result) : result.message}

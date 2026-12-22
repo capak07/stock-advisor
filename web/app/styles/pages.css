@@ -651,6 +651,11 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .chip.fl-pulled, .chip.fl-wide { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; border-radius: 4px; cursor: help; }
 .chip.fl-pulled { color: var(--brand); background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--brand) 45%, transparent); }
 .chip.fl-wide { --fl-wide: color-mix(in oklch, var(--risk-low) 40%, var(--hold)); color: var(--fl-wide); background: color-mix(in oklch, var(--fl-wide) 13%, transparent); }
+/* What the test year showed (2026-12-22): a quiet panel between the line and the list, apart from the table. */
+.fl-study { margin: 12px 0 14px; padding: 12px 14px; border-radius: var(--radius-md); background: color-mix(in oklch, var(--muted) 55%, transparent); box-shadow: inset 0 0 0 1px var(--border); }
+.fl-study-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.fl-study-head h3 { margin: 0; font-size: 13px; }
+.fl-study-list { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13px; line-height: 1.45; color: var(--muted-foreground); }
 .xf-rec + .fl-pill-rec { margin-top: 10px; }
 .fl-pill-rec { margin: 4px 0 0; }
 @container ch-list (max-width: 759.98px) {

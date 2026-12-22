@@ -99,3 +99,14 @@ def test_from_env_needs_both_keys(monkeypatch):
     assert callable(alpaca.from_env())
     monkeypatch.delenv("ALPACA_API_KEY_ID")
     assert alpaca.from_env() is None
+
+
+def test_from_env_asks_five_minute_bars_unless_told_another_size(monkeypatch):
+    monkeypatch.setenv("ALPACA_API_KEY_ID", KEY_ID)
+    monkeypatch.setenv("ALPACA_API_SECRET_KEY", SECRET)
+    sizes: list[str] = []
+    monkeypatch.setattr(alpaca, "sip_bars", lambda client, key_id, secret, symbols, start, end, timeframe: sizes.append(
+        timeframe) or {})
+    for fetch in (alpaca.from_env(), alpaca.from_env("1Min")):
+        assert fetch is not None and fetch(["ZAA"], NIGHT.close_at, et(D, 9, 30)) == {}
+    assert sizes == ["5Min", "1Min"]

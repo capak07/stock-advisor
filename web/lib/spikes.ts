@@ -133,7 +133,7 @@ export const PLAN15_LINE =
   '+15% plan: US$100 bought at each name’s open and sold at +15% above it, or at the close when the high never got there; the average per name, before costs (the spread at the open on these cheap stocks can be 2% or more). A paper plan: nothing is ordered.'
 
 export const SPIKES_LINE =
-  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Results count the regular session only, from the open; moves before the open belong on Pre & after hours. A watch list, not picks: nothing is ordered.'
+  'Cheap US stocks whose tradable shares just shrank (a recent reverse split, or a float under 1 million shares) and that showed heat yesterday: the 10 with the biggest pre-market moves. Results count the regular session only, from the open; moves before the open belong on Pre-market movers. A watch list, not picks: nothing is ordered.'
 
 export const RESEARCH_LINE =
   'Over the month replayed (Nov 4 to Dec 7, 2026), 10 of the 629 stocks matching the rules doubled from the open, and the typical one closed 1.5% below its open.'
@@ -156,7 +156,7 @@ export const NOTES: readonly string[] = [
   'New listings join after 25 sessions of history.',
   "Prices are daily bars adjusted for splits. Results run from the listing day's open to its high and close, and are filled in that evening, or the next morning at the latest.",
   "The ranking was tested on one month only (Nov 4 to Dec 4, 2026), with pre-market prices rebuilt from Yahoo's 5-minute bars; that month's lists are ranked the same way here.",
-  "Moves before the open don't count here; they belong on Pre & after hours. In the month the ranking was tested, 7 in 100 of the top 10 rose 50% or more from the open (3 in 100 of the rest), and the typical one closed about 2.5% below its open.",
+  "Moves before the open don't count here; they belong on Pre-market movers. In the month the ranking was tested, 7 in 100 of the top 10 rose 50% or more from the open (3 in 100 of the rest), and the typical one closed about 2.5% below its open.",
   'The research and the replay had no delisted stocks, which flatters them.',
   'The Day trade scan skips stocks under $1 and thinly traded ones, so it rarely covers these; this page does not use it.',
 ]

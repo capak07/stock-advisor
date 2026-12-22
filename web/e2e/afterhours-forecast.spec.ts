@@ -65,7 +65,7 @@ async function expectNoMoversLists(page: Page) {
   await expect(page.getByTestId('ext-error')).toHaveCount(0)
 }
 
-test('the menu opens Pre & after hours: the two forecasts only, the after-hours one first, and no movers list', async ({ page }) => {
+test('the menu opens After-hours flags: the two forecasts only, the after-hours one first, and no movers list', async ({ page }) => {
   // a movers list still in the tables (past rows stay): the page no longer shows it
   await seedExtendedDay()
   await seedExtendedRow()
@@ -77,11 +77,11 @@ test('the menu opens Pre & after hours: the two forecasts only, the after-hours 
   await page.goto('/')
   const sidebar = page.getByRole('complementary', { name: 'Main' })
   const names = await sidebar.getByRole('link').allTextContents()
-  expect(names[names.indexOf('Spike watch') + 1]).toBe('Pre & after hours')
-  await sidebar.getByRole('link', { name: 'Pre & after hours' }).click()
+  expect(names[names.indexOf('Spike watch') + 1]).toBe('After-hours flags')
+  await sidebar.getByRole('link', { name: 'After-hours flags' }).click()
   await expect(page).toHaveURL(/\/extended$/)
-  await expect(page.getByRole('heading', { name: 'Pre & after hours', level: 1 })).toBeVisible()
-  await expect(sidebar.getByRole('link', { name: 'Pre & after hours' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'After-hours flags', level: 1 })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'After-hours flags' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByText('Under $20 · moving before the open and after the close')).toBeVisible()
   await expect(page.getByText(AH_PAGE_LINE)).toBeVisible()
 

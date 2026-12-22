@@ -11,7 +11,7 @@ import { loadAfterhours } from '@/lib/data/afterhours-forecast'
 import { loadForecast } from '@/lib/data/extended-forecast'
 import { refreshAfterhoursNow, refreshFlagsNow, refreshForecastNow } from './actions'
 
-export const metadata: Metadata = { title: 'Pre & after hours' }
+export const metadata: Metadata = { title: 'After-hours flags' }
 
 /** A load's value, or its error's message (cut to 200 characters) to show instead of failing. */
 const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { value: null; error: string }> =>
@@ -21,8 +21,8 @@ const settle = <T,>(load: Promise<T>): Promise<{ value: T; error: null } | { val
   )
 
 /**
- * Pre & after hours (owner 2026-12-07): a live list of the cheap US stocks flagged after the close, and two forecasts of
- * the cheap US stocks most likely to spike outside the regular session, and nothing else. Nothing is ordered.
+ * After-hours flags (owner 2026-12-07 as Pre & after hours; renamed by the owner 2026-12-22): a live list of the
+ * cheap US stocks flagged after the close, and two forecasts of the cheap US stocks most likely to spike outside the regular session, and nothing else. Nothing is ordered.
  *
  * First, After-hours flags (owner 2026-12-17; components/extended/FlagsCard): every five minutes from 4:05 to 8:00 PM,
  * then from 4:00 to 7:00 AM New York time, the cheap US stocks that held 10% or more over the 4:00 PM close, each
@@ -71,7 +71,7 @@ export default async function ExtendedPage() {
       <div className="page-head enter">
         <div style={{ minWidth: 0 }}>
           <div className="label">Under $20 · moving before the open and after the close</div>
-          <h1 style={{ marginTop: 6 }}>Pre &amp; after hours</h1>
+          <h1 style={{ marginTop: 6 }}>After-hours flags</h1>
           <p className="sub">{AH_PAGE_LINE}</p>
         </div>
       </div>

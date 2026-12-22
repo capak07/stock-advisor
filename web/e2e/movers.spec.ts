@@ -52,11 +52,11 @@ async function seedMorning(name?: string) {
   await seedMover({ symbol: 'ZM3', name: name ?? 'Zm Three Ltd', firstSlot: '07:00', lastSlot: '07:30', lastRank: 3, slots: ['07:00', '07:30'] })
 }
 
-test('the menu opens Pre-market movers, right after Pre & after hours', async ({ page }) => {
+test('the menu opens Pre-market movers, right after After-hours flags', async ({ page }) => {
   await page.goto('/')
   const sidebar = page.getByRole('complementary', { name: 'Main' })
   const names = await sidebar.getByRole('link').allTextContents()
-  expect(names[names.indexOf('Pre & after hours') + 1]).toBe('Pre-market movers')
+  expect(names[names.indexOf('After-hours flags') + 1]).toBe('Pre-market movers')
   await sidebar.getByRole('link', { name: 'Pre-market movers' }).click()
   await expect(page).toHaveURL(/\/movers$/)
   await expect(sidebar.getByRole('link', { name: 'Pre-market movers' })).toHaveAttribute('aria-current', 'page')

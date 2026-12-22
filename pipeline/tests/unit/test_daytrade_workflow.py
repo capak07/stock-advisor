@@ -34,7 +34,7 @@ def test_timeout_and_command_line():
 
 
 def test_sql_schedules_both_dst_times_for_both_jobs():
-    assert "'daytrade-morning', '35 13,14 * * 1-5'" in SQL
+    assert "'daytrade-morning', '25 13,14 * * 1-5'" in SQL
     assert "public.dispatch_daytrade('morning')" in SQL
     assert "'daytrade-afternoon', '35 16,17 * * 1-5'" in SQL
     assert "public.dispatch_daytrade('afternoon')" in SQL

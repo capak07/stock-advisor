@@ -27,8 +27,10 @@ $$;
 revoke all on function public.dispatch_daytrade(text) from public, anon, authenticated;
 
 -- Both DST offsets for each window (pg_cron runs in UTC); the job's guard ignores the wrong one.
--- 13/14 = morning 09:35 ET, 16/17 = afternoon 12:35 ET.
-select cron.schedule('daytrade-morning', '35 13,14 * * 1-5', $$select public.dispatch_daytrade('morning')$$);
+-- 13/14 = morning 09:25 ET (Day trade waits for its 09:35 window; Breakouts checks from the 09:30 open),
+-- 16/17 = afternoon 12:35 ET. A morning already scheduled at :35 moves with (applied 2026-12-22):
+--   select cron.alter_job((select jobid from cron.job where jobname = 'daytrade-morning'), schedule := '25 13,14 * * 1-5');
+select cron.schedule('daytrade-morning', '25 13,14 * * 1-5', $$select public.dispatch_daytrade('morning')$$);
 select cron.schedule('daytrade-afternoon', '35 16,17 * * 1-5', $$select public.dispatch_daytrade('afternoon')$$);
 
 -- Check: GitHub answers 204 to a good dispatch.

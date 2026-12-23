@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   alertsOf,
+  alertsTallyLine,
   checkLine,
   endLabel,
   endPct,
@@ -143,6 +144,24 @@ describe('the record', () => {
     expect(t.medianHigh).toBeCloseTo((3.6 / 2.95 - 1 + (3.0 / 2.95 - 1)) / 2)
     expect(tallyLine(rows)).toBe('Since Dec 18, the first alert’s high reached +20% on 1 of 2 days; median high +12%.')
     expect(tallyLine([])).toBeNull()
+  })
+
+  it('keeps each earlier day’s first five alerts in the page’s order', () => {
+    const six = [6, 5, 4, 3, 2, 1].map((i) =>
+      alert({ day: '2026-12-21', symbol: `S${i}`, seenAt: `2026-12-21T14:4${i}:00+00:00` }),
+    )
+    const rows = recordRows({ days: [day({ day: '2026-12-21' })], alerts: six }, '2026-12-22')
+    expect(rows[0].alerts.map((a) => a.symbol)).toEqual(['S1', 'S2', 'S3', 'S4', 'S5'])
+    expect(rows[0].first.symbol).toBe('S1')
+    expect(recordRows(data, '2026-12-22').map((r) => r.alerts.map((a) => a.symbol))).toEqual([['MON1', 'MON2'], ['FRI']])
+  })
+
+  it('counts every record alert whose high reached +20% and their median high', () => {
+    // MON1 3.60 is +22%, MON2 3.10 is +5.1%, FRI 3.00 is +1.7%
+    expect(alertsTallyLine(recordRows(data, '2026-12-22'))).toBe(
+      'Each day’s first 5 alerts: 1 of 3 reached +20% after the alert; median high +5%.',
+    )
+    expect(alertsTallyLine([])).toBeNull()
   })
 })
 

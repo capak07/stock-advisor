@@ -889,3 +889,8 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .bo-first-sym { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; }
 .bo-first-stats { display: flex; flex-wrap: wrap; gap: 12px 32px; margin-top: 12px; }
 .bo-first-stats .num { font-size: 20px; font-weight: 600; }
+/* The record: each day's first alerts under a small day label. */
+.bo-rec tbody tr.bo-rec-day th { padding: 18px 0 6px; border-top: 0; color: var(--foreground); }
+.bo-rec tbody:first-of-type tr.bo-rec-day th { padding-top: 6px; }
+.bo-rec tbody + tbody tr.bo-rec-day th { border-top: 1px solid var(--border); }
+.bo-rec tbody tr.bo-rec-day + tr td { border-top: 0; }

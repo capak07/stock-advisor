@@ -87,10 +87,34 @@ describe('BreakoutsRecord', () => {
       alerts: [alert({ day: '2026-12-21', symbol: 'BGLC', seenAt: '2026-12-21T14:45:05+00:00', close: 2.5 })],
     }
     const html = renderToStaticMarkup(<BreakoutsRecord rows={recordRows(data, '2026-12-22')} />)
+    expect(part(html, 'bo-record-day')).toContain('Mon, Dec 21')
     const row = part(html, 'bo-record-row')
-    for (const bit of ['Mon, Dec 21', 'BGLC', 'US$2.95', '9:45 AM', '+100.0%', '−15.3%']) expect(row).toContain(bit)
+    for (const bit of ['BGLC', 'US$2.95', '9:45 AM', '+100.0%', '−15.3%']) expect(row).toContain(bit)
     expect(part(html, 'bo-tally')).toContain('reached +20% on 1 of 1 day')
     expect(part(html, 'bo-replay')).toContain(BREAKOUT_RECORD.replace("'", '&#x27;'))
+  })
+
+  it('lists each earlier day’s first five alerts under the day, ranked, with the tally of all of them', () => {
+    const data = {
+      days: [day({ day: '2026-12-21' })],
+      alerts: [1, 2, 3, 4, 5, 6].map((i) =>
+        alert({
+          day: '2026-12-21',
+          symbol: `S${i}`,
+          seenAt: `2026-12-21T14:4${i}:00+00:00`,
+          listed: i !== 2,
+          lists: i === 2 ? null : `Movers #${i}`,
+          close: 2.5,
+        }),
+      ),
+    }
+    const html = renderToStaticMarkup(<BreakoutsRecord rows={recordRows(data, '2026-12-22')} />)
+    expect(html).toContain('first 5 alerts')
+    expect(part(html, 'bo-record-day')).toContain('Mon, Dec 21')
+    expect(html.split('data-testid="bo-record-row"').length - 1).toBe(5)
+    for (const bit of ['S1', 'S5', 'Movers #1', 'Not on a morning list', '9:45 AM']) expect(html).toContain(bit)
+    expect(html).not.toContain('S6')
+    expect(part(html, 'bo-tally-all')).toContain('5 of 5 reached +20%')
   })
 
   it('says when the record starts with nothing yet', () => {

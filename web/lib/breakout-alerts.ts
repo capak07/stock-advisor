@@ -70,6 +70,10 @@ export const RECORD_EMPTY_LINE = 'The record starts once a day with a breakout h
 export const NEXT = 2
 /** The record shows this many days. */
 export const RECORD_DAYS = 30
+/** And this many alerts of each day, the first ones. */
+export const RECORD_ALERTS = 5
+/** A high after the alert of +20% or more (a float's 0.19999... counts). */
+const UP20 = 0.2 - 1e-9
 export const NOTES = [
   'Each check reads Yahoo’s last price and the day’s volume for half the list stocks (each list stock every two minutes), every stock Alpaca lists as up 25% or more, and every stock already alerted.',
   'An alert’s time and price are the check’s: what could be acted on. “First bar close” says when a one-minute bar first closed over the level, when that was earlier.',
@@ -144,19 +148,30 @@ export function isLiveNow(now: string): boolean {
 export interface RecordRow {
   day: string
   first: BreakoutAlert
+  /** The day's first RECORD_ALERTS alerts in the page's order, `first` among them. */
+  alerts: BreakoutAlert[]
 }
 
-/** The days before `today` with a breakout, newest first, each with its first alert (at most RECORD_DAYS). */
+/** The days before `today` with a breakout, newest first, each with its first alerts (at most RECORD_DAYS days). */
 export function recordRows(data: BreakoutsData, today: string): RecordRow[] {
   const rows: RecordRow[] = []
   for (const d of data.days) {
     if (d.day >= today) continue
-    const [first] = alertsOf(data, d.day)
-    if (first) rows.push({ day: d.day, first })
+    const alerts = alertsOf(data, d.day).slice(0, RECORD_ALERTS)
+    if (alerts.length > 0) rows.push({ day: d.day, first: alerts[0], alerts })
     if (rows.length === RECORD_DAYS) break
   }
   return rows
 }
+
+const median = (xs: readonly number[]): number | null => {
+  const s = [...xs].sort((a, b) => a - b)
+  if (s.length === 0) return null
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2
+}
+
+/** "+12%" or "−3%": a fraction as a whole percent with its sign. */
+const wholePct = (x: number): string => `${Math.round(x * 100) >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))}%`
 
 export interface RecordTally {
   days: number
@@ -166,9 +181,8 @@ export interface RecordTally {
 }
 
 export function recordTally(rows: readonly RecordRow[]): RecordTally {
-  const highs = rows.map((r) => highPct(r.first)).filter((h): h is number => h !== null).sort((a, b) => a - b)
-  const mid = highs.length === 0 ? null : highs.length % 2 ? highs[(highs.length - 1) / 2] : (highs[highs.length / 2 - 1] + highs[highs.length / 2]) / 2
-  return { days: rows.length, up20: highs.filter((h) => h >= 0.2 - 1e-9).length, medianHigh: mid }
+  const highs = rows.map((r) => highPct(r.first)).filter((h): h is number => h !== null)
+  return { days: rows.length, up20: highs.filter((h) => h >= UP20).length, medianHigh: median(highs) }
 }
 
 /** "Since Dec 23, the first alert's high reached +20% on 3 of 5 days; median high +18%." */
@@ -176,8 +190,17 @@ export function tallyLine(rows: readonly RecordRow[]): string | null {
   if (rows.length === 0) return null
   const t = recordTally(rows)
   const since = shortDay(rows[rows.length - 1].day)
-  const median = t.medianHigh === null ? '' : `; median high ${Math.round(t.medianHigh * 100) >= 0 ? '+' : '−'}${Math.abs(Math.round(t.medianHigh * 100))}%`
-  return `Since ${since}, the first alert’s high reached +20% on ${t.up20} of ${plural(t.days, 'day')}${median}.`
+  const mid = t.medianHigh === null ? '' : `; median high ${wholePct(t.medianHigh)}`
+  return `Since ${since}, the first alert’s high reached +20% on ${t.up20} of ${plural(t.days, 'day')}${mid}.`
+}
+
+/** "Each day’s first 5 alerts: 11 of 25 reached +20% after the alert; median high +15%." (every alert the record
+ * shows, with a high read). */
+export function alertsTallyLine(rows: readonly RecordRow[]): string | null {
+  const highs = rows.flatMap((r) => r.alerts.map(highPct)).filter((h): h is number => h !== null)
+  if (highs.length === 0) return null
+  const mid = median(highs)
+  return `Each day’s first ${RECORD_ALERTS} alerts: ${highs.filter((h) => h >= UP20).length} of ${highs.length} reached +20% after the alert${mid === null ? '' : `; median high ${wholePct(mid)}`}.`
 }
 
 /** Migration 0040 not applied yet: a "missing table" error naming the Breakouts tables. */

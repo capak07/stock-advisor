@@ -104,3 +104,45 @@ def test_ranked_is_by_move_then_symbol_and_only_the_matched():
 
     found = {"BBB": c(2.00, 2.60), "AAA": c(1.00, 1.30), "CCC": c(1.00, 1.50), "FLAT": c(2.00, 2.05)}
     assert ranked(found) == ["CCC", "AAA", "BBB"]
+
+
+# --- the high from the listing (owner 2026-12-23) ---
+
+
+def sip(hh: int, mm: int, high: float, close: float):
+    """A one-minute consolidated bar on D starting at hh:mm New York time."""
+    from advisor.flags.alpaca import SipBar
+
+    return SipBar(start=et(D, hh, mm), high=high, close=close, volume=1000.0)
+
+
+CLOSE_AT = et(D, 16, 0)
+
+
+def test_the_listed_high_runs_from_the_first_whole_minute_after_the_listing_through_the_last_bar_before_the_close():
+    bars = [sip(7, 1, 9.0, 1.0), sip(7, 2, 1.6, 1.5), sip(8, 5, 1.9, 1.7), sip(10, 0, 1.8, 1.6),
+            sip(15, 59, 1.2, 1.1), sip(16, 0, 5.0, 4.0)]
+    # listed at 7:01:30: the 7:01 bar holds trades from before the listing; the 4:00 PM bar is after the close
+    got = rule.listed_high(bars, et(D, 7, 1).replace(second=30), CLOSE_AT, 1.25)
+    assert got == {"listed_high": 1.9, "listed_high_at": et(D, 8, 6), "listed_high_change": pytest.approx(1.9 / 1.25 - 1)}
+
+
+def test_a_listing_on_a_whole_minute_counts_that_minute():
+    got = rule.listed_high([sip(7, 30, 2.0, 1.9), sip(7, 31, 1.8, 1.8)], et(D, 7, 30), CLOSE_AT, 1.6)
+    assert (got["listed_high"], got["listed_high_at"]) == (2.0, et(D, 7, 31))
+
+
+def test_equal_highs_keep_the_earliest_and_a_bad_print_counts_as_its_close():
+    bars = [sip(8, 0, 1.5, 1.4), sip(8, 1, 9.0, 1.45), sip(9, 0, 1.5, 1.3)]  # 9.0: over 2x its close and the one before
+    got = rule.listed_high(bars, et(D, 7, 59), CLOSE_AT, 1.0)
+    assert (got["listed_high"], got["listed_high_at"]) == (1.5, et(D, 8, 1))
+
+
+def test_no_trade_after_the_listing_keeps_the_listed_price_and_no_time():
+    got = rule.listed_high([sip(7, 0, 1.5, 1.4)], et(D, 7, 5), CLOSE_AT, 1.2)
+    assert got == {"listed_high": 1.2, "listed_high_at": None, "listed_high_change": 0.0}
+
+
+def test_a_high_below_the_listed_price_is_stored_as_it_traded():
+    got = rule.listed_high([sip(7, 6, 0.95, 0.9)], et(D, 7, 5), CLOSE_AT, 1.0)
+    assert got["listed_high"] == 0.95 and got["listed_high_change"] == pytest.approx(-0.05)

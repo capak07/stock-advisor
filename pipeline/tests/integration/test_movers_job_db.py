@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from advisor.extended.scan import Scan
+from advisor.flags.alpaca import SipBar
 from advisor.models import DailyBar, Market
 from advisor.movers import job
 from advisor.store import repo
@@ -23,6 +24,9 @@ class Calls:
 
     def __init__(self, answers: dict, *, events: dict | None = None, bars: list[DailyBar] | None = None,
                  split_error: Exception | None = None) -> None:
+        self.minute_bars: dict[str, list[SipBar]] = {}
+        self.minute_error: Exception | None = None
+        self.minute_asks: list[tuple] = []
         self.answers = answers
         self.events = events or {}
         self.bars = bars or []
@@ -49,6 +53,12 @@ class Calls:
             raise self.split_error
         return {s: self.events.get(s, []) for s in symbols}
 
+    def sip_minutes(self, symbols, start, end):
+        self.minute_asks.append((list(symbols), start, end))
+        if self.minute_error is not None:
+            raise self.minute_error
+        return {s: self.minute_bars[s] for s in symbols if s in self.minute_bars}
+
     def fetch_bars(self, symbols, now_utc):
         self.fetches.append(list(symbols))
         if self.settle_ends is not None:
@@ -57,12 +67,13 @@ class Calls:
 
 
 def run(db, now: datetime, calls: Calls, scan_ends: datetime | None = None,
-        settle_ends: datetime | None = None, news=None) -> dict:
+        settle_ends: datetime | None = None, news=None, minutes: bool = False) -> dict:
     """The job started at `now` with the fakes; the clock reads `now` until the settle's fetch moves it to
     `settle_ends` or the scan moves it to `scan_ends` (each only when given), and the run's timer stands still."""
     calls.clock, calls.scan_ends, calls.settle_ends = now, scan_ends, settle_ends
     return job.run_job(db, now.astimezone(UTC), scanner=calls.scanner, fetch_bars=calls.fetch_bars,
-                       splits=calls.split_fetch, now=calls.wall, clock=lambda: 50.0, news=news)
+                       splits=calls.split_fetch, now=calls.wall, clock=lambda: 50.0, news=news,
+                       minutes=calls.sip_minutes if minutes else None)
 
 
 def universe(db, symbols) -> None:
@@ -305,3 +316,64 @@ def test_a_stock_never_checked_has_no_news(db):
     run(db, et(D, 7, 1), Calls({"ZUP": ANSWERS["ZUP"]}))
     z = movers(db)["ZUP"]
     assert (z["news_title"], z["news_url"], z["news_at"], z["news_checked_at"]) == (None, None, None, None)
+
+
+# --- the high from the listing (owner 2026-12-23) ---
+
+
+def minute(hh: int, mm: int, high: float, close: float) -> SipBar:
+    return SipBar(start=et(D, hh, mm), high=high, close=close, volume=1000.0)
+
+
+def listed_morning(db, calls: Calls) -> None:
+    """Tuesday's 7:00 list (ZUP at 2.40) and 7:40 list (ZCN at 0.80 first), each shown 30 seconds after its cutoff."""
+    universe(db, ANSWERS)
+    run(db, et(D, 7, 1), calls)
+    run(db, et(D, 7, 44), calls)
+    db.execute("update premarket_mover_builds set created_at = cutoff + interval '30 seconds'")
+
+
+def test_the_settle_adds_the_high_from_the_listing_and_counts_up30_and_up50_on_it(db):
+    calls = Calls(ANSWERS)
+    listed_morning(db, calls)
+    calls.bars = [bar("ZUP", D, 2.80, 2.50), bar("ZCN", D, 1.00, 0.70)]  # regular highs: ZUP +17%, ZCN +25%
+    calls.minute_bars = {
+        # listed 7:01:30: the 7:01 bar is before the listing; the pre-market high at 8:05 counts; 4:00 PM is after
+        "ZUP": [minute(7, 1, 9.00, 2.40), minute(8, 5, 3.70, 3.50), minute(10, 0, 2.80, 2.60), minute(16, 0, 5.0, 5.0)],
+        "ZCN": [minute(7, 30, 2.00, 1.90), minute(7, 46, 1.10, 1.00), minute(9, 45, 1.00, 0.90)],  # listed 7:44:30
+    }
+    got = run(db, et(D, 16, 35), calls, minutes=True)
+    assert (got["settled"], got["open"], got.get("settle_minutes_error")) == (2, 0, None)
+    assert calls.minute_asks == [(["ZCN", "ZUP"], et(D, 7, 1, 30), et(D, 16, 0))]
+    zup, zcn = movers(db)["ZUP"], movers(db)["ZCN"]
+    assert (zup["listed_high"], zup["listed_high_at"]) == (Decimal("3.7"), et(D, 8, 6))
+    assert float(zup["listed_high_change"]) == pytest.approx(3.70 / 2.40 - 1)
+    assert (zup["up30"], zup["up50"]) == (True, True)  # 1.54x from the listing; the regular high alone is 1.17x
+    assert float(zup["high_change"]) == pytest.approx(2.80 / 2.40 - 1) and float(zup["r_high"]) == 2.80
+    assert (zcn["listed_high"], zcn["listed_high_at"]) == (Decimal("1.1"), et(D, 7, 47))
+    assert (zcn["up30"], zcn["up50"]) == (True, False)  # 1.375x
+
+
+def test_a_failed_minute_fetch_waits_and_a_stock_without_minute_bars_keeps_the_regular_high(db):
+    calls = Calls(ANSWERS)
+    listed_morning(db, calls)
+    calls.bars = [bar("ZUP", D, 3.60, 2.50), bar("ZCN", D, 1.00, 0.70)]
+    calls.minute_error = RuntimeError("alpaca down")
+    got = run(db, et(D, 16, 35), calls, minutes=True)
+    assert (got["settled"], got["open"], got["days_settled"]) == (0, 2, 0)
+    assert got["settle_minutes_error"] == "RuntimeError: alpaca down"
+    calls.minute_error = None
+    calls.minute_bars = {"ZCN": [minute(8, 0, 0.90, 0.85)]}  # nothing for ZUP
+    got = run(db, et(D, 16, 40), calls, minutes=True)
+    assert (got["settled"], got["open"], got["days_settled"]) == (2, 0, 1)
+    zup, zcn = movers(db)["ZUP"], movers(db)["ZCN"]
+    assert (zup["listed_high"], zup["listed_high_at"], zup["up50"]) == (None, None, True)  # the regular 3.60 is 1.5x
+    assert (zcn["listed_high"], zcn["up30"]) == (Decimal("0.9"), False)
+
+
+def test_without_a_minute_fetch_the_settle_is_unchanged(db):
+    calls = Calls(ANSWERS)
+    listed_morning(db, calls)
+    calls.bars = [bar("ZUP", D, 3.60, 2.50), bar("ZCN", D, 1.00, 0.70)]
+    assert run(db, et(D, 16, 35), calls)["settled"] == 2 and calls.minute_asks == []
+    assert movers(db)["ZUP"]["listed_high"] is None and movers(db)["ZUP"]["up50"] is True

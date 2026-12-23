@@ -76,8 +76,16 @@ export interface MoverRow {
   /** The regular session's high over the first-listed price, minus one. */
   highChange: number | null
   closeChange: number | null
+  /** Whether the high reached 30% / 50% over the first-listed price: the high from the listing when stored. */
   up30: boolean | null
   up50: boolean | null
+  /** The highest trade from the first full minute after the list first showed the stock to the day's close,
+   * pre-market included (one-minute bars; owner 2026-12-23), and its change over the first-listed price. Null until
+   * settled, and for a row settled without one-minute bars. */
+  listedHigh: number | null
+  listedHighChange: number | null
+  /** The end of that high's one-minute bar (ISO); null when nothing traded after the listing. */
+  listedHighAt: string | null
   status: MoverStatus
   /** The newest Yahoo Finance headline published since the previous close, as of the latest check; null without one. */
   newsTitle: string | null
@@ -110,7 +118,7 @@ export const NONE_LISTED_LINE = 'No stock matched on this list.'
 export const NO_NEWS_LINE = 'No headline since the close'
 export const PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks: this list is partial.'
 export const RECORD_LINE =
-  "Counted from each stock's price when it first made the list to that day's regular-session high and close. A stock counts once a morning."
+  "Counted from each stock's price when it first made the list: its high from then to that day's close, pre-market included, and that day's close. A stock counts once a morning."
 /** The record's dollar rows split at this many US$ traded the session before. */
 export const THIN_BELOW = 250_000
 /** The earlier mornings shown, folded, under the newest. */
@@ -122,7 +130,7 @@ export const NOTES = [
   'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
   "News: the newest Yahoo Finance headline for the stock published since the previous close, read when a list is built. It is not checked, and it may not be why the stock is moving. The list itself never reads the news.",
-  "Results run from the price when a stock first made a list to that day's regular-session high and close, with the same high and close from the day's open under them. A stock that split in between is void.",
+  "Results run from the price when a stock first made a list: the highest trade from the first full minute after the list showed it to the 4:00 PM close, pre-market included, with the minute it traded, and the day's close. Under them, the day's high and close from the 9:30 AM open. A stock that split in between is void.",
   'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
 ] as const
 
@@ -307,8 +315,7 @@ export function moverNews(row: MoverRow): MoverNews | null {
 
 export type ResultCell =
   | { kind: 'text'; text: 'Not settled yet' | 'No price' | 'Void: split' }
-  | { kind: 'up'; word: 'Up 50%' | 'Up 30%'; close: string; closeChange: number; open: string | null }
-  | { kind: 'close'; close: string; closeChange: number; high: string | null; open: string | null }
+  | { kind: 'settled'; high: string | null; highChange: number | null; close: string; closeChange: number; open: string | null }
 
 /**
  * The same day measured from the regular open instead of the first-listed price (owner 2026-12-14: a big move is
@@ -320,19 +327,39 @@ export function fromOpen(row: MoverRow): string | null {
   return `from the open: high ${pct(row.rHigh / row.rOpen - 1)}, close ${pct(row.rClose / row.rOpen - 1)}`
 }
 
+const MINUTE_MS = 60_000
+
 /**
- * The Result cell: a text until settled; then "Up 50%" or "Up 30%" over the close, or the close over the high (both
- * from the first-listed price), each with the line from the open when the day's prices are stored.
+ * "high +62.0% at 8:05 AM": the high from the listing at the minute it traded (its one-minute bar's end, less a
+ * minute), without a time when nothing traded after the listing; for a row settled without one-minute bars, the
+ * regular-session high without a time. Null without either.
+ */
+function listingHigh(row: MoverRow): { text: string; change: number } | null {
+  if (row.listedHighChange !== null) {
+    const at = row.listedHighAt === null ? '' : ` at ${etClock(new Date(Date.parse(row.listedHighAt) - MINUTE_MS).toISOString())}`
+    return { text: `high ${pct(row.listedHighChange)}${at}`, change: row.listedHighChange }
+  }
+  return row.highChange === null ? null : { text: `high ${pct(row.highChange)}`, change: row.highChange }
+}
+
+/**
+ * The Result cell: a text until settled; then the line from the listing ("from the listing: high +62.0% at 8:05 AM,
+ * close −35.5%", both from the first-listed price), with the line from the open under it when the day's prices are
+ * stored (owner 2026-12-23: the "Up 50%" word read as confusing).
  */
 export function resultCell(row: MoverRow): ResultCell {
   if (row.status === 'open') return { kind: 'text', text: 'Not settled yet' }
   if (row.status === 'void') return { kind: 'text', text: 'Void: split' }
   if (row.status === 'no_price' || row.closeChange === null) return { kind: 'text', text: 'No price' }
-  const close = `close ${pct(row.closeChange)}`
-  const open = fromOpen(row)
-  if (row.up50) return { kind: 'up', word: 'Up 50%', close, closeChange: row.closeChange, open }
-  if (row.up30) return { kind: 'up', word: 'Up 30%', close, closeChange: row.closeChange, open }
-  return { kind: 'close', close, closeChange: row.closeChange, high: row.highChange === null ? null : `high ${pct(row.highChange)}`, open }
+  const high = listingHigh(row)
+  return {
+    kind: 'settled',
+    high: high?.text ?? null,
+    highChange: high?.change ?? null,
+    close: `close ${pct(row.closeChange)}`,
+    closeChange: row.closeChange,
+    open: fromOpen(row),
+  }
 }
 
 export type MoverNow = { kind: 'blank' | 'none' | 'stale' } | { kind: 'price'; price: number; since: number }

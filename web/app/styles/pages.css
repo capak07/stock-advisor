@@ -621,6 +621,7 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
    (while live) under them, why across. */
 .ch-table td .num.xf-start-sub { white-space: normal; }
 .xf-start-sub > span { white-space: nowrap; }
+.xf-start-sub > span.mv-wrap { white-space: normal; }
 @container ch-list (max-width: 759.98px) {
   .ch-table.xf-table tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk why why"; }
   .ch-table.xf-table.ch-live tbody tr { grid-template-areas: "rk stock pre" "rk start result" "rk now ." "rk why why"; }

@@ -14,22 +14,30 @@ A stock is matched at a build when:
 The old Pre & after hours lists' ACTIVE_MIN (3 bars in the whole session) and their US$250,000 dollar floor are not
 used here: there is no dollar floor, and yesterday's dollar volume is only shown. The split guards and the top-30 cut
 are the caller's, as on the old lists. Nothing here places an order or says what a price will do.
+
+The settle's high from the listing (owner 2026-12-23, `listed_high`) runs on one-minute consolidated bars from the
+first whole minute after the list first showed the stock, so no trade from before the listing counts, through the
+last bar before the day's close, pre-market included; a high more than twice both its bar's close and the close
+before counts as that close (the After-hours flags' guard).
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from advisor.daytrade.bars import BAR_MIN
 from advisor.extended.rule import MOVE_MIN, confirmed, move
 from advisor.extended.scan import BAR, Reading, Window, traded_reading
+from advisor.flags.alpaca import SipBar
+from advisor.flags.results import BAD_PRINT_X
 from advisor.models import ET
 from advisor.spikes.rule import PRICE_MAX, PRICE_MIN, TOLERANCE
 
 RECENT_BARS = 6  # the five-minute bars most recently complete at the cutoff that the activity rule looks at
 ACTIVE_MIN = 5  # of them, how many must have a trade
 _RANK_DIGITS = 10  # moves equal to this many decimals tie (0.45 / 0.30 is 0.5000000000000002)
+MINUTE = timedelta(minutes=1)  # the settle's bar size for the high from the listing
 
 
 @dataclass(frozen=True)
@@ -73,3 +81,26 @@ def ranked(found: Mapping[str, Candidate]) -> list[str]:
     """Every matched symbol, the biggest move first, ties by symbol A-Z (the caller cuts to the top 30)."""
     moves = [(round(move(c.reading), _RANK_DIGITS), symbol) for symbol, c in found.items() if matched(c)]
     return [symbol for _, symbol in sorted(moves, key=lambda x: (-x[0], x[1]))]
+
+
+def listed_high(bars: Sequence[SipBar], listed_at: datetime, close_at: datetime, price: float) -> dict:
+    """The high from the listing over one-minute `bars`, measured from the first-listed `price`: the highest guarded
+    high of the bars from the first whole minute at or after `listed_at` (a list shown at 7:01:30 counts from the 7:02
+    bar) to the last one starting before `close_at`, `listed_high_at` the end of its bar (the earliest on equal
+    highs); without such a bar the high stays `price` and has no time. A high below `price` is kept as it traded."""
+    floor = listed_at.replace(second=0, microsecond=0)
+    first = floor if floor == listed_at else floor + MINUTE
+    best: float | None = None
+    best_at: datetime | None = None
+    prev_close: float | None = None
+    for b in sorted(bars, key=lambda b: b.start):
+        if b.start >= close_at:
+            break
+        if b.start >= first:
+            bad = b.high > BAD_PRINT_X * b.close and (prev_close is None or b.high > BAD_PRINT_X * prev_close)
+            h = b.close if bad else b.high
+            if best is None or h > best:
+                best, best_at = h, b.start + MINUTE
+        prev_close = b.close
+    high = price if best is None else best
+    return {"listed_high": high, "listed_high_at": best_at, "listed_high_change": high / price - 1}

@@ -230,6 +230,21 @@ def test_main_prints_one_json_line_and_fails_only_on_a_failed_summary(monkeypatc
     assert json.loads(out) == summary
 
 
+def test_main_gives_the_settle_alpacas_one_minute_bars_and_the_build_yahoos_headlines(monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(job, "connect", lambda url: contextlib.nullcontext(object()))
+    monkeypatch.setattr(job.alpaca, "from_env", lambda timeframe="5Min": f"the {timeframe} fetch")
+
+    def fake(conn, now_utc, **kw):
+        seen.update(kw)
+        return {"built": None, "skipped": "nothing due"}
+
+    monkeypatch.setattr(job, "run_job", fake)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    assert job.main() == 0
+    assert seen == {"news": job._yahoo_news, "minutes": "the 1Min fetch"}
+
+
 def test_main_skips_with_exit_0_while_the_tables_are_missing(monkeypatch, capsys):
     def missing(conn, now_utc, **kw):
         raise psycopg.errors.UndefinedTable('relation "premarket_mover_builds" does not exist')

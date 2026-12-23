@@ -23,7 +23,11 @@ Each run first settles every morning whose session closed at least 30 minutes ag
 hours job does: a stock with a bar on its day gets that session's open, high, low and close from Yahoo's daily bars
 and its changes from its first-listed price (`settled`); a split dated after the first build's base day voids it
 (`void`); still no bar GIVE_UP sessions after the day, or a later bar but none on it, is `no_price`. A morning's builds
-are marked settled once none of its stocks is open.
+are marked settled once none of its stocks is open. With a one-minute fetch (`main` gives it Alpaca's consolidated
+bars when its keys are set), a settled stock also gets its high from the listing (`advisor.movers.rule.listed_high`:
+from the first whole minute after its list first showed it to the close, pre-market included), and up30 and up50
+count that high; a failed fetch makes the day's stocks wait (settled without it once they give up), and a stock the
+answer leaves out keeps the regular-session high.
 
 Run as `python -m advisor.movers.job` with DATABASE_URL set. It prints one JSON summary line and exits 0 when nothing
 is due, when it built or settled, and while the tables are missing (`{"skipped": "tables missing: apply migration
@@ -60,14 +64,18 @@ from advisor.extended.rule import (
     PARTIAL_BELOW,
     TOLERANCE,
     TOP,
+    UP30_X,
+    UP50_X,
     dollar_volume,
     move,
     split_between,
 )
 from advisor.extended.scan import Scan, Window, pre_window, yahoo_scan
+from advisor.flags import alpaca
+from advisor.flags.alpaca import SipBar, SipFetch, error_line
 from advisor.models import ET, DailyBar, Market
 from advisor.movers import store
-from advisor.movers.rule import Candidate, candidate, ranked
+from advisor.movers.rule import Candidate, candidate, listed_high, ranked
 from advisor.run import runner_splits
 from advisor.runners.live import Splits
 from advisor.schedule import market_close_et, previous_sessions, sessions_after
@@ -282,7 +290,39 @@ def build(
     return summary
 
 
-def settle(conn: psycopg.Connection, now_utc: datetime, fetch_bars: BarFetch, splits: Splits) -> dict:
+def _close_of(day: date) -> datetime:
+    """The day's regular close, New York time (4:00 PM, 1:00 PM on an early close)."""
+    return datetime.combine(day, market_close_et(day) or dtime(16, 0), tzinfo=ET)
+
+
+def _minute_bars(
+    minutes: SipFetch, rows: Sequence[Mapping[str, Any]], counts: dict,
+) -> dict[date, Mapping[str, list[SipBar]] | None]:
+    """One `minutes` call per day for its stocks, from its earliest listing to its close; None for a day whose call
+    failed (its error named under `settle_minutes_error`)."""
+    by_day: dict[date, list[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_day[row["result_day"]].append(row)
+    out: dict[date, Mapping[str, list[SipBar]] | None] = {}
+    for day, its in sorted(by_day.items()):
+        try:
+            out[day] = minutes(sorted({r["symbol"] for r in its}), min(r["listed_at"] for r in its), _close_of(day))
+        except Exception as exc:  # noqa: BLE001 - display only: the day's stocks wait for a later run
+            out[day] = None
+            counts["settle_minutes_error"] = error_line(exc)[:ERROR_CHARS]
+    return out
+
+
+def _with_listed_high(fields: dict, row: Mapping[str, Any], bars: Sequence[SipBar]) -> dict:
+    """A settled row's fields with its high from the listing, and up30 and up50 counted on that high."""
+    got = listed_high(bars, row["listed_at"], _close_of(row["result_day"]), float(row["price"]))
+    x = 1 + got["listed_high_change"]
+    return {**fields, **got, "up30": x >= UP30_X - TOLERANCE, "up50": x >= UP50_X - TOLERANCE}
+
+
+def settle(
+    conn: psycopg.Connection, now_utc: datetime, fetch_bars: BarFetch, splits: Splits, minutes: SipFetch | None = None,
+) -> dict:
     """Settle every open stock of the mornings whose session closed at least 30 minutes ago, and mark each such
     morning's builds settled once none of its stocks is open (a morning that listed nothing is marked when it is due).
 
@@ -324,9 +364,20 @@ def settle(conn: psycopg.Connection, now_utc: datetime, fetch_bars: BarFetch, sp
                     missing = sum(1 for s in priced if s not in events)
                     if missing:
                         counts["settle_unchecked"] = missing
+            results = {}
             for row in rows:
                 gave_up = sessions_after(Market.US, row["result_day"], GIVE_UP) <= through
-                fields = row_result(row, bars[row["symbol"]], events.get(row["symbol"]), gave_up)
+                results[row["id"]] = (row_result(row, bars[row["symbol"]], events.get(row["symbol"]), gave_up), gave_up)
+            settled = [row for row in rows if results[row["id"]][0].get("status") == "settled"]
+            day_bars = _minute_bars(minutes, settled, counts) if minutes is not None and settled else {}
+            for row in rows:
+                fields, gave_up = results[row["id"]]
+                if fields.get("status") == "settled" and minutes is not None:
+                    got = day_bars.get(row["result_day"])
+                    if got is None and not gave_up:
+                        fields = {}  # the one-minute fetch failed: wait for a later run
+                    elif got is not None and got.get(row["symbol"]):
+                        fields = _with_listed_high(fields, row, got[row["symbol"]])
                 if not fields:
                     counts["open"] += 1
                     continue
@@ -350,16 +401,18 @@ def run_job(
     now: Clock | None = None,
     clock: Callable[[], float] = time.monotonic,
     news: NewsFetch | None = None,
+    minutes: SipFetch | None = None,
 ) -> dict:
     """Settle at `now_utc`, then build the slot open when the settle is done, if it is not stored; returns the
-    summary (see the module docstring). `news` None checks no headlines. `now` is the wall clock (by default the real one): read after the settle
+    summary (see the module docstring). `news` None checks no headlines; `minutes` None (no Alpaca keys) settles
+    without the high from the listing. `now` is the wall clock (by default the real one): read after the settle
     for the slot due and its cutoff, and again after the scan. The first statement reads premarket_mover_builds, so
     missing tables raise psycopg.errors.UndefinedTable before any fetch."""
     started = clock()
     wall = now or _wall_clock
     if splits is None:
         splits = runner_splits(training_download, now_utc.astimezone(ET).date())
-    summary = settle(conn, now_utc, fetch_bars or YFinanceBars().fetch, splits)
+    summary = settle(conn, now_utc, fetch_bars or YFinanceBars().fetch, splits, minutes)
     due = due_build(wall())  # the settle can take a while: the scan starts now, not at `now_utc`
     if due is None:
         summary.update(built=None, skipped="nothing due")
@@ -389,7 +442,7 @@ def main() -> int:
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # it logs an ERROR line per 404
     try:
         with connect(os.environ["DATABASE_URL"]) as conn:
-            summary = run_job(conn, datetime.now(UTC), news=_yahoo_news)
+            summary = run_job(conn, datetime.now(UTC), news=_yahoo_news, minutes=alpaca.from_env("1Min"))
     except psycopg.errors.UndefinedTable:  # migration 0030 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))

@@ -51,6 +51,9 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   closeChange: null,
   up30: null,
   up50: null,
+  listedHigh: null,
+  listedHighChange: null,
+  listedHighAt: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,
@@ -180,14 +183,19 @@ describe('MoversList', () => {
     expect(done).not.toContain('Refresh live prices')
   })
 
-  it('reads each result', () => {
-    const settled = { status: 'settled' as const, highChange: 0.5, closeChange: 0.045, up30: true, up50: true }
+  it('reads each result, from the listing (owner 2026-12-23)', () => {
+    const settled = {
+      status: 'settled' as const, highChange: 0.25, closeChange: 0.045, up30: true, up50: true,
+      listedHigh: 1.5, listedHighChange: 0.5, listedHighAt: '2026-12-08T13:06:00Z',
+    }
     const rows = [
       row({ symbol: 'ZA', lastRank: 1 }),
       row({ symbol: 'ZB', lastRank: 2, status: 'void' }),
       row({ symbol: 'ZC', lastRank: 3, status: 'no_price' }),
       row({ symbol: 'ZD', lastRank: 4, ...settled }),
-      row({ symbol: 'ZE', lastRank: 5, ...settled, highChange: 0.25, closeChange: -0.125, up30: false, up50: false }),
+      // settled without one-minute bars: the regular-session high, with no time
+      row({ symbol: 'ZE', lastRank: 5, ...settled, closeChange: -0.125, up30: false, up50: false, listedHigh: null, listedHighChange: null, listedHighAt: null }),
+      row({ symbol: 'ZF', lastRank: 6, ...settled, closeChange: 0, listedHigh: 1, listedHighChange: 0, listedHighAt: null }),
     ]
     const html = renderToStaticMarkup(<MoversList morning={{ ...M, rows }} now={AT_840} />)
     const cells = rowsOf(html).map((r) => cellOf(r, 'mv-result'))
@@ -195,14 +203,17 @@ describe('MoversList', () => {
       'ResultNot settled yet',
       'ResultVoid: split',
       'ResultNo price',
-      'ResultUp 50%close +4.5%',
-      'Resultclose −12.5%high +25.0%',
+      'Resultfrom the listing: high +50.0% at 8:05 AM, close +4.5%',
+      'Resultfrom the listing: high +25.0%, close −12.5%',
+      'Resultfrom the listing: high 0.0%, close 0.0%',
     ])
     expect(cells[0]).toContain('<span class="sub">Not settled yet</span>')
-    expect(cells[3]).toContain('<span class="num gain">Up 50%</span>')
-    expect(cells[3]).toContain('<div class="sub num gain">close +4.5%</div>')
-    expect(cells[4]).toContain('<span class="num loss">close −12.5%</span>')
-    expect(cells[4]).toContain('<div class="sub num">high +25.0%</div>')
+    expect(cells[3]).toContain(
+      '<div class="num xf-start-sub" data-testid="mv-listing"><span class="mv-wrap">from the listing:</span> <span class="gain">high +50.0%</span> <span class="gain">at 8:05 AM,</span> <span class="gain">close +4.5%</span></div>',
+    )
+    expect(cells[4]).toContain('<span class="gain">high +25.0%,</span> <span class="loss">close −12.5%</span>')
+    expect(cells[5]).toContain('<span>high 0.0%,</span> <span>close 0.0%</span>')
+    expect(html).not.toContain('Up 50%')
     // no open, high and close stored: no line from the open
     expect(html).not.toContain('mv-open')
   })
@@ -216,8 +227,8 @@ describe('MoversList', () => {
     const html = renderToStaticMarkup(<MoversList morning={{ ...M, rows }} now={AT_840} />)
     const cells = rowsOf(html).map((r) => cellOf(r, 'mv-result'))
     expect(cells.map(text)).toEqual([
-      'ResultUp 50%close 0.0%from the open: high +30.8%, close −13.5%',
-      'Resultclose −6.1%high +13.9%from the open: high +9.2%, close −10.0%',
+      'Resultfrom the listing: high +51.3%, close 0.0%from the open: high +30.8%, close −13.5%',
+      'Resultfrom the listing: high +13.9%, close −6.1%from the open: high +9.2%, close −10.0%',
     ])
     expect(cells[0]).toContain(
       '<div class="sub num xf-start-sub" data-testid="mv-open"><span>from the open:</span> <span>high +30.8%,</span> <span>close −13.5%</span></div>',

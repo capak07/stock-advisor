@@ -78,6 +78,9 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   closeChange: null,
   up30: null,
   up50: null,
+  listedHigh: null,
+  listedHighChange: null,
+  listedHighAt: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,
@@ -224,16 +227,21 @@ describe('a morning', () => {
     expect(resultCell(row())).toEqual({ kind: 'text', text: 'Not settled yet' })
     expect(resultCell(row({ status: 'void' }))).toEqual({ kind: 'text', text: 'Void: split' })
     expect(resultCell(row({ status: 'no_price' }))).toEqual({ kind: 'text', text: 'No price' })
-    const settled = { status: 'settled' as const, highChange: 0.5, closeChange: 0.0417, up30: true, up50: true }
-    expect(resultCell(row(settled))).toEqual({ kind: 'up', word: 'Up 50%', close: 'close +4.2%', closeChange: 0.0417, open: null })
-    expect(resultCell(row({ ...settled, highChange: 0.31, up50: false }))).toMatchObject({ kind: 'up', word: 'Up 30%' })
-    expect(resultCell(row({ ...settled, highChange: 0.25, closeChange: -0.125, up30: false, up50: false }))).toEqual({
-      kind: 'close',
-      close: 'close −12.5%',
-      closeChange: -0.125,
-      high: 'high +25.0%',
-      open: null,
+    // the high from the listing, at the minute it traded: its one-minute bar ended 8:06 AM New York time
+    const settled = {
+      status: 'settled' as const, highChange: 0.25, closeChange: -0.355, up30: true, up50: true,
+      listedHigh: 1.62, listedHighChange: 0.62, listedHighAt: '2026-12-08T13:06:00Z',
+    }
+    expect(resultCell(row(settled))).toEqual({
+      kind: 'settled', high: 'high +62.0% at 8:05 AM', highChange: 0.62, close: 'close −35.5%', closeChange: -0.355, open: null,
     })
+    // nothing traded after the listing: the high stays the listed price, with no time
+    expect(resultCell(row({ ...settled, listedHigh: 1, listedHighChange: 0, listedHighAt: null }))).toMatchObject({ high: 'high 0.0%', highChange: 0 })
+    // settled without one-minute bars: the regular-session high, with no time
+    expect(resultCell(row({ ...settled, listedHigh: null, listedHighChange: null, listedHighAt: null }))).toMatchObject({
+      high: 'high +25.0%', highChange: 0.25,
+    })
+    expect(resultCell(row({ status: 'settled', closeChange: 0.1 }))).toMatchObject({ high: null, highChange: null, close: 'close +10.0%' })
     expect(resultCell(row({ status: 'settled' }))).toEqual({ kind: 'text', text: 'No price' })
   })
 
@@ -242,9 +250,9 @@ describe('a morning', () => {
     const gnln = { status: 'settled' as const, firstPrice: 1.15, rOpen: 1.33, rHigh: 1.74, rLow: 1.02, rClose: 1.15 }
     const up = row({ ...gnln, highChange: 0.513, closeChange: 0, up30: true, up50: true })
     expect(fromOpen(up)).toBe('from the open: high +30.8%, close −13.5%')
-    expect(resultCell(up)).toMatchObject({ kind: 'up', word: 'Up 50%', open: 'from the open: high +30.8%, close −13.5%' })
+    expect(resultCell(up)).toMatchObject({ kind: 'settled', high: 'high +51.3%', open: 'from the open: high +30.8%, close −13.5%' })
     const down = row({ ...gnln, rOpen: 1.2, rHigh: 1.31, rClose: 1.08, highChange: 0.139, closeChange: -0.061, up30: false, up50: false })
-    expect(resultCell(down)).toMatchObject({ kind: 'close', open: 'from the open: high +9.2%, close −10.0%' })
+    expect(resultCell(down)).toMatchObject({ kind: 'settled', open: 'from the open: high +9.2%, close −10.0%' })
     // without a full open, high and close (or with a zero open) there is no line
     expect(fromOpen(row({ ...gnln, rOpen: null }))).toBeNull()
     expect(fromOpen(row({ ...gnln, rHigh: null }))).toBeNull()

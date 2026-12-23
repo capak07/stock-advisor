@@ -34,4 +34,7 @@ jobs:
       - name: Settle, then build the list that is due
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # the settle's high from the listing reads Alpaca's one-minute bars; without the keys it is left out
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: uv run python -m advisor.movers.job

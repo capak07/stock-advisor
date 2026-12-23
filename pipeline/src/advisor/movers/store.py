@@ -29,6 +29,7 @@ ROW_COLUMNS = (
 # The columns the settle may change.
 SETTLE_FIELDS = (
     "r_open", "r_high", "r_low", "r_close", "high_change", "close_change", "up30", "up50", "status",
+    "listed_high", "listed_high_at", "listed_high_change",
 )
 
 _UPSERT_ROW = """
@@ -110,9 +111,10 @@ def days_to_settle(conn: psycopg.Connection, through: date) -> list[date]:
 
 def open_rows(conn: psycopg.Connection, through: date) -> list[dict]:
     """The open stocks of the days on or before `through`, each measured from its first-listed price with its first
-    build's base day: by day, then first slot, then first rank."""
+    build's base day and the time that build was stored (`listed_at`, when the list first showed it): by day, then
+    first slot, then first rank."""
     return conn.execute(
-        "select m.id, m.symbol, m.day as result_day, b.base_day, m.first_price as price"
+        "select m.id, m.symbol, m.day as result_day, b.base_day, m.first_price as price, b.created_at as listed_at"
         " from premarket_movers m join premarket_mover_builds b on b.day = m.day and b.slot = m.first_slot"
         " where m.status = 'open' and m.day <= %s order by m.day, m.first_slot, m.first_rank",
         (through,),

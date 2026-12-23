@@ -84,30 +84,35 @@ function FromOpen({ line }: { line: string | null }) {
   )
 }
 
-/** A row's result from its first-listed price (lib/movers resultCell): a muted text until settled; then "Up 50%" or
- * "Up 30%" as a gain over the toned close, or the toned close over the high; then the line from the open. */
+/** A row's result (lib/movers resultCell): a muted text until settled; then the line from the listing, its high, the
+ * high's time and the close each toned and kept whole, and the label free to wrap, so a phone's narrow column breaks
+ * between them and never scrolls sideways; then the line from the open. */
 function Result({ row }: { row: MoverRow }) {
   const cell = resultCell(row)
-  switch (cell.kind) {
-    case 'text':
-      return <span className="sub">{cell.text}</span>
-    case 'up':
-      return (
-        <>
-          <span className="num gain">{cell.word}</span>
-          <div className={`sub num ${toneOf(cell.closeChange)}`.trimEnd()}>{cell.close}</div>
-          <FromOpen line={cell.open} />
-        </>
-      )
-    case 'close':
-      return (
-        <>
-          <span className={`num ${toneOf(cell.closeChange)}`.trimEnd()}>{cell.close}</span>
-          {cell.high !== null && <div className="sub num">{cell.high}</div>}
-          <FromOpen line={cell.open} />
-        </>
-      )
-  }
+  if (cell.kind === 'text') return <span className="sub">{cell.text}</span>
+  const highTone = cell.highChange === null ? undefined : toneOf(cell.highChange) || undefined
+  const [high, highAt] = cell.high === null ? [null, undefined] : cell.high.split(' at ')
+  return (
+    <>
+      <div className="num xf-start-sub" data-testid="mv-listing">
+        <span className="mv-wrap">from the listing:</span>
+        {high !== null && (
+          <>
+            {' '}
+            <span className={highTone}>{highAt === undefined ? `${high},` : high}</span>
+            {highAt !== undefined && (
+              <>
+                {' '}
+                <span className={highTone}>{`at ${highAt},`}</span>
+              </>
+            )}
+          </>
+        )}{' '}
+        <span className={toneOf(cell.closeChange) || undefined}>{cell.close}</span>
+      </div>
+      <FromOpen line={cell.open} />
+    </>
+  )
 }
 
 /**

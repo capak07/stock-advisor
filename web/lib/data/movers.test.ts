@@ -76,6 +76,9 @@ const ROW = {
   close_change: null,
   up30: null,
   up50: null,
+  listed_high: null,
+  listed_high_change: null,
+  listed_high_at: null,
   status: 'open',
   news_title: 'Zcn wins a contract',
   news_url: 'https://finance.yahoo.com/news/z.html',
@@ -161,6 +164,9 @@ describe('loadMovers', () => {
         closeChange: null,
         up30: null,
         up50: null,
+        listedHigh: null,
+        listedHighChange: null,
+        listedHighAt: null,
         status: 'open',
         newsTitle: 'Zcn wins a contract',
         newsUrl: 'https://finance.yahoo.com/news/z.html',
@@ -174,6 +180,7 @@ describe('loadMovers', () => {
     expect(selects.some((s) => s.includes('dropped_split'))).toBe(true)
     expect(selects.some((s) => s.includes('close_change'))).toBe(true)
     expect(selects.some((s) => s.includes('news_title, news_url, news_at, news_checked_at'))).toBe(true)
+    expect(selects.some((s) => s.includes('listed_high, listed_high_change, listed_high_at'))).toBe(true)
   })
 
   it('gives numbers for a settled stock', async () => {
@@ -188,6 +195,9 @@ describe('loadMovers', () => {
       close_change: '0.0321',
       up30: true,
       up50: true,
+      listed_high: '1.5',
+      listed_high_change: '0.9352',
+      listed_high_at: '2026-12-10T13:06:00+00:00',
       status: 'settled',
     }
     const { client } = fakeClient({
@@ -209,6 +219,9 @@ describe('loadMovers', () => {
       closeChange: 0.0321,
       up30: true,
       up50: true,
+      listedHigh: 1.5,
+      listedHighChange: 0.9352,
+      listedHighAt: '2026-12-10T13:06:00+00:00',
       status: 'settled',
     })
   })

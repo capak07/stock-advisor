@@ -24,9 +24,11 @@ def test_it_starts_only_by_dispatch():
     assert "schedule:" not in WORKFLOW and "cron:" not in WORKFLOW and "workflow_run" not in WORKFLOW
 
 
-def test_it_has_its_own_queue_and_only_the_database_secret():
+def test_it_has_its_own_queue_the_database_secret_and_the_alpaca_keys_for_the_settle():
     assert "group: movers" in WORKFLOW and "cancel-in-progress: false" in WORKFLOW
-    assert WORKFLOW.count("secrets.") == WORKFLOW.count("DATABASE_URL: ${{ secrets.DATABASE_URL }}") == 1
+    for name in ("DATABASE_URL", "ALPACA_API_KEY_ID", "ALPACA_API_SECRET_KEY"):
+        assert f"{name}: ${{{{ secrets.{name} }}}}" in WORKFLOW
+    assert WORKFLOW.count("secrets.") == 3
 
 
 def test_the_command_its_limits_and_no_cache():

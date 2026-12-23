@@ -31,8 +31,8 @@ def test_sip_bars_asks_alpacas_raw_consolidated_bars_with_the_keys_in_headers_an
     start, end = NIGHT.close_at, et(D, 9, 30)
     got = alpaca.sip_bars(client, KEY_ID, SECRET, ["BRK-B", "ZAA"], start, end)
     assert got == {
-        "BRK-B": [SipBar(datetime(2026, 12, 7, 21, 20, tzinfo=UTC), 2.6, 2.5, 1200.0, 2.5)],
-        "ZAA": [SipBar(datetime(2026, 12, 7, 21, 25, tzinfo=UTC), 3.0, 2.9, 500.0, 2.9)],
+        "BRK-B": [SipBar(datetime(2026, 12, 7, 21, 20, tzinfo=UTC), 2.6, 2.5, 1200.0, 2.5, None, 2.5)],
+        "ZAA": [SipBar(datetime(2026, 12, 7, 21, 25, tzinfo=UTC), 3.0, 2.9, 500.0, 2.9, None, 2.9)],
     }
     first = seen[0]
     assert first.url.host == "data.alpaca.markets" and first.url.path == "/v2/stocks/bars"
@@ -51,7 +51,7 @@ def test_sip_bars_reads_each_bars_low_and_vwap_and_a_missing_one_is_none():
     ]}, "next_page_token": None}
     client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=page)))
     [first, second] = alpaca.sip_bars(client, KEY_ID, SECRET, ["ZAA"], NIGHT.close_at, et(D, 9, 30))["ZAA"]
-    assert (first.high, first.low, first.close, first.volume, first.vw) == (2.6, 2.4, 2.5, 1200.0, 2.53)
+    assert (first.open, first.high, first.low, first.close, first.volume, first.vw) == (2.5, 2.6, 2.4, 2.5, 1200.0, 2.53)
     assert (second.low, second.vw) == (None, None)
 
 

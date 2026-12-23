@@ -33,8 +33,9 @@ LAG = timedelta(minutes=16)  # Alpaca's free plan delays consolidated bars 15 mi
 
 @dataclass(frozen=True)
 class SipBar:
-    """One consolidated bar (five minutes; one minute for the settle): its start (UTC, as Alpaca gives it), high, close, volume in shares, low and
-    volume-weighted price (`vw`). Low and vw are None when Alpaca leaves them out (or a caller does not give them)."""
+    """One consolidated bar (five minutes; one minute for the settle; one day for the morning run's fill of a blank
+    Yahoo bar): its start (UTC, as Alpaca gives it), high, close, volume in shares, low, volume-weighted price (`vw`) and
+    open. Low, vw and open are None when Alpaca leaves them out (or a caller does not give them)."""
 
     start: datetime
     high: float
@@ -42,6 +43,7 @@ class SipBar:
     volume: float
     low: float | None = None
     vw: float | None = None
+    open: float | None = None
 
 
 def _optional(value: Any) -> float | None:
@@ -88,7 +90,7 @@ def sip_bars(
                     continue
                 out.setdefault(by_alpaca.get(name, name), []).extend(
                     SipBar(datetime.fromisoformat(b["t"].replace("Z", "+00:00")), float(b["h"]), float(b["c"]),
-                           float(b["v"]), _optional(b.get("l")), _optional(b.get("vw")))
+                           float(b["v"]), _optional(b.get("l")), _optional(b.get("vw")), _optional(b.get("o")))
                     for b in bars)
             token = body.get("next_page_token")
             if not token:

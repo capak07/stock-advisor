@@ -924,6 +924,12 @@ def execute_run(
             "actions": actions_summary,
             "graded": graded_summary,
         }
+        # Yahoo's blank last-session bars given their prices by Alpaca (collectors.yfinance_bars), and a failed fill
+        prices_collector = deps.collectors.get(PRICES)
+        if getattr(prices_collector, "filled", 0):
+            summary["prices_filled"] = prices_collector.filled
+        if getattr(prices_collector, "fill_error", None):
+            summary["prices_fill_error"] = prices_collector.fill_error
         if monitor_summary is not None:
             summary["holding_monitor"] = monitor_summary
         if monitor_error is not None:

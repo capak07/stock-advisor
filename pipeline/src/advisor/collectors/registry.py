@@ -36,11 +36,12 @@ from advisor.collectors.tmx_symbols import TmxSymbols
 from advisor.collectors.yahoo import YAHOO_PER_MINUTE
 from advisor.collectors.yahoo_news import YAHOO_NEWS_PER_MINUTE, YahooNews
 from advisor.collectors.yfinance_analyst import YFinanceAnalyst
-from advisor.collectors.yfinance_bars import YFinanceBars
+from advisor.collectors.yfinance_bars import YFinanceBars, day_fill
 from advisor.collectors.yfinance_earnings import YFinanceEarnings
 from advisor.collectors.yfinance_options import YFinanceOptions
 from advisor.company_names import CompanyNames
 from advisor.config import Settings
+from advisor.flags import alpaca
 
 FINRA_PER_MINUTE = 60
 
@@ -73,7 +74,7 @@ def build_registry(
     collectors: list[Collector] = [
         NasdaqSymbols(client),
         TmxSymbols(client),
-        YFinanceBars(),
+        YFinanceBars(fill=day_fill(alpaca.from_env("1Day"))),  # Yahoo's blank last-session bar, from Alpaca
         FinraShortVolume(client, finra),
         FinraShortInterest(client, finra),
         YFinanceAnalyst(limiter=yahoo),

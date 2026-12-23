@@ -2,10 +2,19 @@
 
 Covers both markets: US symbols map to Yahoo's share-class form (BRK.B -> BRK-B), and TSX
 symbols are already stored in Yahoo's form (RCI-B.TO).
+
+Yahoo's daily bar on the last session sometimes comes back with its volume but no open, high, low or close, even the
+next morning (Dec 15 at the 2026-12-16 run, Dec 22 at the 2026-12-23 run: every stock, AAPL included), so the +5% Chance
+and Spike watch lists skipped. Given a `fill` (`day_fill` on Alpaca's consolidated daily bars, when the run has the
+Alpaca keys), such a bar on a session before today takes that session's open, high, low and close from it and keeps
+Yahoo's volume (source "alpaca"); a US stock only (Alpaca has no TSX). A bar with no volume either is no bar (a stock
+that did not trade that day), and today's bar is never filled (it is still trading). A failed fill leaves those bars
+out, as before, and is named in `fill_error`; `filled` counts the bars filled.
 """
 
-from collections.abc import Callable, Sequence
-from datetime import date, datetime, timedelta
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime, time, timedelta
 
 import pandas as pd
 
@@ -18,10 +27,14 @@ from advisor.collectors.base import (
     Scope,
     time_left,
 )
+from advisor.flags.alpaca import SipBar, SipFetch, error_line
 from advisor.markets import market_of
 from advisor.models import ET, AssetType, DailyBar, Market
 
 Downloader = Callable[[list[str], date, date], pd.DataFrame]
+# (US symbols, a past session) -> each one's daily bar on that session from another feed; a symbol with none left out.
+DayFill = Callable[[Sequence[str], date], Mapping[str, SipBar]]
+ERROR_CHARS = 200
 SYMBOLS_PER_DOWNLOAD = 100
 LOOKBACK = timedelta(days=400)  # the model's 12-month momentum and 52-week range need ~260 sessions
 # yf.download never raises: blocked or rate-limited requests come back as empty frames, so a
@@ -52,6 +65,39 @@ def _yahoo_download(tickers: list[str], start: date, end: date) -> pd.DataFrame:
 
 
 yahoo_download: Downloader = _yahoo_download  # the price-history backfill downloads the same way
+
+
+def day_fill(fetch: SipFetch | None) -> DayFill | None:
+    """A DayFill on `fetch` (advisor.flags.alpaca.from_env("1Day")): one call for the whole ET day asked, keeping each
+    symbol's bar that starts on that day. None without a fetch (no Alpaca keys)."""
+    if fetch is None:
+        return None
+
+    def fill(symbols: Sequence[str], day: date) -> dict[str, SipBar]:
+        start = datetime.combine(day, time(0), tzinfo=ET)
+        got = fetch(symbols, start, start + timedelta(days=1))
+        return {s: b for s, bars in got.items() for b in bars if b.start.astimezone(ET).date() == day}
+
+    return fill
+
+
+def blank_rows(frame: pd.DataFrame | None, yahoo_to_symbol: dict[str, str]) -> list[tuple[str, date, float]]:
+    """(symbol, day, volume) of each row with a volume but no close: Yahoo's blank bar (parse_frame leaves it out)."""
+    if frame is None or frame.empty:
+        return []
+    if not isinstance(frame.columns, pd.MultiIndex):
+        (only,) = yahoo_to_symbol
+        frame = pd.concat({only: frame}, axis=1)
+    out: list[tuple[str, date, float]] = []
+    for ticker in frame.columns.get_level_values(0).unique():
+        symbol = yahoo_to_symbol.get(ticker)
+        if symbol is None:
+            continue
+        for stamp, row in frame[ticker].iterrows():
+            volume = float(row["Volume"])
+            if pd.isna(row["Close"]) and volume > 0:  # NaN > 0 is False: no volume, no bar
+                out.append((symbol, stamp.date(), volume))
+    return out
 
 
 def parse_frame(frame: pd.DataFrame | None, yahoo_to_symbol: dict[str, str]) -> list[DailyBar]:
@@ -97,8 +143,38 @@ class YFinanceBars:
     canary_requires_records = True
     max_symbols = None
 
-    def __init__(self, download: Downloader | None = None) -> None:
+    def __init__(self, download: Downloader | None = None, fill: DayFill | None = None) -> None:
         self._download = download or _yahoo_download
+        self.fill = fill
+        self.filled = 0  # bars filled by every fetch so far (a run fetches twice)
+        self.fill_error: str | None = None
+
+    def _filled(self, blanks: Sequence[tuple[str, date, float]], as_of: datetime) -> list[DailyBar]:
+        """The blank bars of past sessions given their prices from the fill, one call per session; none on a failure
+        (named in fill_error)."""
+        today = as_of.astimezone(ET).date()
+        by_day: dict[date, dict[str, float]] = defaultdict(dict)
+        for symbol, day, volume in blanks:
+            if day < today and market_of(symbol) is Market.US:
+                by_day[day][symbol] = volume
+        out: list[DailyBar] = []
+        for day, volumes in sorted(by_day.items()):
+            try:
+                got = self.fill(sorted(volumes), day) if self.fill is not None else {}
+            except Exception as exc:  # noqa: BLE001 - the bars stay out, as before; the run names the error
+                self.fill_error = error_line(exc)[:ERROR_CHARS]
+                continue
+            for symbol, volume in volumes.items():
+                b = got.get(symbol)
+                if b is None or b.open is None or b.low is None:
+                    continue
+                try:
+                    out.append(DailyBar(symbol=symbol, day=day, open=b.open, high=b.high, low=b.low, close=b.close,
+                                        volume=volume, source="alpaca"))
+                except ValueError:  # a non-positive price fails validation
+                    continue
+        self.filled += len(out)
+        return out
 
     def fetch(self, symbols: Sequence[str], as_of: datetime) -> list[DailyBar]:
         unique = sorted(set(symbols))
@@ -108,6 +184,7 @@ class YFinanceBars:
             unique[i : i + SYMBOLS_PER_DOWNLOAD] for i in range(0, len(unique), SYMBOLS_PER_DOWNLOAD)
         ]
         bars: list[DailyBar] = []
+        blanks: list[tuple[str, date, float]] = []
         empty = streak = not_tried = 0
         stopped = ""
         for done, chunk in enumerate(chunks):
@@ -116,7 +193,10 @@ class YFinanceBars:
                 stopped, not_tried = BUDGET_EXHAUSTED, len(chunks) - done
                 break
             mapping = {to_yahoo(s): s for s in chunk}
-            got = parse_frame(self._download(list(mapping), start, end), mapping)
+            frame = self._download(list(mapping), start, end)
+            got = parse_frame(frame, mapping)
+            if self.fill is not None:
+                blanks.extend(blank_rows(frame, mapping))
             if got:
                 streak = 0
             elif len(chunk) >= MIN_SYMBOLS_FOR_EMPTY_CHECK:
@@ -127,6 +207,8 @@ class YFinanceBars:
                 stopped = f"stopped after {MAX_CONSECUTIVE_EMPTY} consecutive empty Yahoo downloads"
                 not_tried = len(chunks) - done - 1
                 break
+        if blanks:
+            bars.extend(self._filled(blanks, as_of))
         if stopped:
             message = f"{stopped}; {not_tried} of {len(chunks)} not tried"
             if bars:

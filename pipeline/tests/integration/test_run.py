@@ -2419,3 +2419,11 @@ def test_a_run_that_cannot_publish_skips_the_holding_monitor(db, tmp_path):
     assert outcome.status is RunStatus.FAILED
     assert outcome.summary["holding_monitor"] == {"skipped": "the run can't publish"}
     assert alert_hit(db, alert) == (None, None)
+
+
+def test_the_summary_counts_yahoos_blank_bars_filled_from_alpaca_and_names_a_failed_fill(db, tmp_path):
+    deps = make_deps(db, tmp_path)
+    prices = deps.collectors["yfinance_bars"]
+    prices.filled, prices.fill_error = 5400, "RuntimeError: alpaca down"  # what YFinanceBars counts as it fetches
+    outcome = execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert (outcome.summary["prices_filled"], outcome.summary["prices_fill_error"]) == (5400, "RuntimeError: alpaca down")

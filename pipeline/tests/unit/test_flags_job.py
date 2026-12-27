@@ -30,6 +30,9 @@ def test_the_windows_edges_and_the_missing_tables_message():
     assert (job.OPEN_AFTER, job.EVENING_END, job.MORNING_FROM, job.MORNING_END) == (
         timedelta(minutes=5), time(20, 10), time(4, 0), time(7, 10))
     assert job.MISSING == "tables missing: apply migration 0035" and GIVE_UP == 5
+    # on a normal morning 7.7% of the answered stocks had a morning bar at the 4:21 AM build (2026-12-23), 0 on the
+    # morning Yahoo sent none (2026-12-24)
+    assert job.NO_BARS_BELOW == 0.02
 
 
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # Tuesdays: New York on EST, then on EDT

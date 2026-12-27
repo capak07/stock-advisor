@@ -1,4 +1,4 @@
-"""Each stock's pre-market price for the morning lists (Runners, +5% Chance).
+"""Each stock's pre-market price for the morning lists (Runners, +5% Chance, Spike watch).
 
 The pre-open run (about 8:15 ET) asks Yahoo's spark endpoint for the day's 5-minute closes with
 the pre/post-market bars. A stock's pre-market price is the close of the last bar that starts
@@ -10,6 +10,9 @@ AMBR read +83.6% against it, -17.5% against the day before's close), so it is ne
 Both lists are display-only, so the fetcher never raises into a stage: every symbol asked ends
 `priced`, `no_trades` (Yahoo answered, with no pre-market bar) or `failed` (its batch errored or
 Yahoo left it out), and the stage decides what a morning with many failures means.
+
+On a morning when Yahoo sends no pre-market bars at all (2026-12-24, an early close: every stock of every list read
+`no_trades`), `with_fallback` prices the stocks from Alpaca's consolidated five-minute bars, 16 minutes behind.
 """
 
 import json
@@ -17,17 +20,21 @@ import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any, Literal
 
 from advisor.collectors.yfinance_bars import to_yahoo
 from advisor.daytrade.bars import BAR_MIN, OPEN, SPARK_MAX, YahooClient, YahooError
+from advisor.flags.alpaca import LAG, SipBar, SipFetch, error_line
 from advisor.models import ET
 
 log = logging.getLogger(__name__)
 
 QUERY = "range=1d&interval=5m&includePrePost=true"
 BAR = timedelta(minutes=BAR_MIN)
+PRE_START = time(4, 0)  # the pre-market's first bar starts here, New York time
+PROBE = ("AAPL", "AMZN", "MSFT", "NVDA", "TSLA")  # each trades in every pre-market from 4:00 AM
+PROBE_MIN = 3  # of them Yahoo must answer for, none with a pre-market bar, before its pre-market counts as missing
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,70 @@ def yahoo_premarket(client: YahooClient, now: Callable[[], datetime]) -> Premark
             return dict.fromkeys(symbols, FAILED)
 
     return fetch
+
+
+def with_fallback(primary: Premarket, bars: SipFetch | None, now: Callable[[], datetime]) -> Premarket:
+    """`primary` (Yahoo's fetcher), with Alpaca's consolidated five-minute bars for a morning when Yahoo sends no
+    pre-market bars.
+
+    Yahoo counts as sending none when it answers for at least PROBE_MIN of the PROBE stocks and none of them has a
+    pre-market bar. Only then, each stock `primary` answered `no_trades` is priced from the close of its last Alpaca
+    bar that is today's, starts from 4:00 AM, ends by 9:30 and is complete `LAG` ago (the free plan's delay): the
+    price is at least 16 minutes older than Yahoo's would be, and `at` says so. A stock without such a bar stays
+    `no_trades`, and one Yahoo did not answer for stays `failed`.
+
+    On every other morning `primary`'s answer is returned as it is, a quiet stock `no_trades`, as the lists were
+    tested. So it is without keys (`bars` None), before Alpaca's first bar can be complete, and when Alpaca's request
+    fails (logged by its status only). Never raises."""
+
+    def fetch(symbols: Sequence[str]) -> dict[str, Quote]:
+        got = primary(symbols)
+        try:
+            return _filled(got, primary, bars, now().astimezone(ET))
+        except Exception:  # a bug or an answer shape not foreseen: Yahoo's quotes stand
+            log.warning("pre-market fallback not understood: Yahoo's quotes kept", exc_info=True)
+            return got
+
+    return fetch
+
+
+def _filled(got: dict[str, Quote], primary: Premarket, bars: SipFetch | None, cutoff: datetime) -> dict[str, Quote]:
+    """`got` with its `no_trades` stocks priced from Alpaca's bars when Yahoo is sending no pre-market bars."""
+    quiet = [s for s, q in got.items() if q.status == "no_trades"]
+    if bars is None or not quiet:
+        return got
+    start = datetime.combine(cutoff.date(), PRE_START, tzinfo=ET)
+    end = min(cutoff - LAG, datetime.combine(cutoff.date(), OPEN, tzinfo=ET))
+    if end < start + BAR:
+        return got  # Alpaca's first bar is not complete yet
+    probe = [q for q in primary(PROBE).values() if q.status != "failed"]
+    if len(probe) < PROBE_MIN or any(q.status == "priced" for q in probe):
+        return got  # Yahoo is sending pre-market bars, or did not say: a quiet stock is quiet
+    try:
+        sip = bars(sorted(quiet), start, end)
+    except Exception as exc:  # noqa: BLE001 - display only; the error is named by its status, never the request
+        log.warning("Yahoo sent no pre-market bars and Alpaca's request failed (%s): %d stocks left without a price",
+                    error_line(exc), len(quiet))
+        return got
+    priced = {s: q for s in quiet if (q := _sip_quote(sip.get(s, ()), start, end)) is not None}
+    log.warning("Yahoo sent no pre-market bars (%d probe stocks answered, none with one): %d of %d stocks priced "
+                "from Alpaca's bars complete at %s", len(probe), len(priced), len(quiet), end.strftime("%H:%M"))
+    return {s: priced.get(s, q) for s, q in got.items()}
+
+
+def _sip_quote(bars: Sequence[SipBar], start: datetime, end: datetime) -> Quote | None:
+    """The quote of the last of Alpaca's `bars` that starts from `start`, is on the five-minute grid, is complete at
+    `end` and has a price, as `_quote` reads Yahoo's; None without one."""
+    last: tuple[datetime, float] | None = None
+    for b in bars:
+        begins = b.start.astimezone(ET)
+        if begins < start or begins + BAR > end or b.close <= 0:
+            continue
+        if begins.second or begins.microsecond or begins.minute % BAR_MIN:
+            continue
+        if last is None or begins > last[0]:
+            last = (begins, float(b.close))
+    return None if last is None else Quote("priced", last[1], None, last[0] + BAR)
 
 
 def quotes_for(

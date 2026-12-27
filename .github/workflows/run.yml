@@ -65,7 +65,8 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           APP_URL: ${{ vars.APP_URL }}
-          # The +5% Chance list's pre-market volume and range (advisor/plus5/volume.py). Without them those stay empty.
+          # The +5% Chance list's pre-market volume and range (advisor/plus5/volume.py), and the morning lists'
+          # pre-market prices when Yahoo sends no pre-market bars (advisor/premarket.py). Without them those stay empty.
           ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
           ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: |

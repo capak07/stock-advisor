@@ -21,6 +21,9 @@ The first bar that meets the rule is the stock's met bar (its end `met_at`, its 
 flagged once per night and stays on the night's list whatever it does next. The split guards, the listing and the
 results are the caller's. Nothing here places an order or says what a price will do.
 
+On a morning when Yahoo sends no pre-market bars (2026-12-24), D's part of the window is read from Alpaca's
+consolidated five-minute bars instead (`on_bars`), the same bars by the same rule.
+
 Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md ("The rule").
 """
 
@@ -29,6 +32,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Any
 
+from advisor.daytrade.bars import BAR_MIN
 from advisor.extended.rule import CONFIRM, CONFIRM_OF, MOVE_MIN
 from advisor.extended.scan import (
     BAR,
@@ -39,6 +43,7 @@ from advisor.extended.scan import (
     traded_bars,
     traded_reading,
 )
+from advisor.flags.alpaca import SipBar
 from advisor.models import ET
 from advisor.spikes.rule import PRICE_MAX, PRICE_MIN, TOLERANCE
 
@@ -88,6 +93,23 @@ def seen(resp: Mapping[str, Any], night: Night, cutoff: datetime) -> Seen | None
     bars = {**last_trade_bar(resp, post), **last_trade_bar(resp, pre),
             **traded_bars(resp, post), **traded_bars(resp, pre)}
     return Seen(r.base_close, r.name, tuple(sorted(bars.items())))
+
+
+def on_bars(s: Seen, bars: Sequence[SipBar], night: Night, cutoff: datetime) -> Seen:
+    """`s` with D's morning bars read from consolidated five-minute `bars` in place of Yahoo's: the bars that start in
+    D's part of the window (4:00 to 7:00 AM), on the five-minute grid, complete at `cutoff`, with a price. T's evening
+    bars, the base and the name stay `s`'s."""
+    _, pre = windows(night, cutoff)
+    morning: dict[datetime, float] = {}
+    for b in bars:
+        begins = b.start.astimezone(ET)
+        if not pre.start <= begins < pre.end or b.close <= 0:
+            continue
+        if begins.second or begins.microsecond or begins.minute % BAR_MIN or begins + BAR > pre.cutoff:
+            continue
+        morning[begins] = b.close
+    evening = tuple(bar for bar in s.bars if bar[0] < pre.start)
+    return Seen(s.base, s.name, (*evening, *sorted(morning.items())))
 
 
 def in_band(s: Seen) -> bool:

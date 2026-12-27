@@ -12,6 +12,14 @@ row. A new stock with a split dated after T and on or before D is kept off; so i
 split check did not answer for. Nothing is written when Yahoo answered for fewer than FAILED_BELOW of the universe (a
 later start tries again); under PARTIAL_BELOW the build is stored and marked partial.
 
+On a morning when Yahoo sends no pre-market bars (2026-12-24, an early close: every morning build read
+`morning_answers` 0 and added no flag), D's morning bars are read from Alpaca's consolidated five-minute bars: a
+morning build whose answers hold a morning bar for fewer than NO_BARS_BELOW of the answered stocks asks Alpaca for
+the stocks in the price band, from 4:00 AM to the cutoff less `alpaca.LAG` (the free plan's delay), from the build at
+which Alpaca's first bar is that old (4:21 AM). A flag found so is listed at the build's cutoff, at the last price
+Alpaca had by then (at least 16 minutes old). Such a build fails, and writes nothing, without Alpaca's keys, when
+its request fails, or when Alpaca too has a morning bar for fewer than NO_BARS_BELOW of the stocks asked.
+
 Each run, in this order:
 
 1. `settle`: every open flag of a night whose D is past 9:50 AM New York (`results.settle_through`) is settled from
@@ -26,7 +34,8 @@ Each run, in this order:
 Without Alpaca's keys flags are still listed and the summary says what was skipped. Run as `python -m
 advisor.flags.job` with DATABASE_URL (and ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY) set. It prints one JSON summary
 line and exits 0 when nothing is due, when it built, settled or read dollars, and while the tables are missing
-(`{"skipped": "tables missing: apply migration 0035"}`); 1 on a failed build (no stocks, or too few answered); an
+(`{"skipped": "tables missing: apply migration 0035"}`); 1 on a failed build (no stocks, too few answered, or a
+morning without bars from Yahoo and from Alpaca); an
 unexpected error is raised. Display only: nothing here places an order or sends an alert, and nothing says what a
 price will do.
 
@@ -51,10 +60,10 @@ from advisor.daytrade.bars import OPEN, YahooClient
 from advisor.daytrade.scan import Listing
 from advisor.extended.job import ERROR_CHARS, Clock, Scanner
 from advisor.extended.rule import FAILED_BELOW, MOVE_CHECK, PARTIAL_BELOW, TOLERANCE, split_between
-from advisor.extended.scan import Scan, yahoo_scan
+from advisor.extended.scan import BAR, PRE_START, Scan, yahoo_scan
 from advisor.flags import alpaca, results, store
 from advisor.flags.alpaca import LAG, SipBar, SipFetch, error_line
-from advisor.flags.rule import Flag, Night, Seen, flag, in_band, seen
+from advisor.flags.rule import Flag, Night, Seen, flag, in_band, on_bars, seen
 from advisor.models import ET, Market
 from advisor.run import runner_splits
 from advisor.runners.live import Splits
@@ -71,6 +80,9 @@ OPEN_AFTER = timedelta(minutes=5)  # T's list opens this long after its close: t
 EVENING_END = dtime(20, 10)  # no evening build from here: the 7:55 PM bar ended at 8:00; an 8:06 start still builds
 MORNING_FROM = dtime(4, 0)
 MORNING_END = dtime(7, 10)  # no morning build from here: the 6:55 AM bar ended at 7:00; a 7:06 start still builds
+# A morning build with a morning bar for fewer of the answered stocks reads Alpaca's bars instead: 7.7% had one at
+# the 4:21 AM build of 2026-12-23 and more at every later one, none on 2026-12-24.
+NO_BARS_BELOW = 0.02
 MISSING = "tables missing: apply migration 0035"
 NO_KEYS = "no Alpaca keys"
 
@@ -156,6 +168,7 @@ def build(
     scanner: Scanner,
     splits: Splits,
     alpaca: bool,
+    bars: SipFetch | None = None,
 ) -> dict:
     """Scan the universe and store the build `due` in one transaction after all reading. Returns the summary keys:
     `built` (the label, else None), `universe`, `answered`, `partial`, `evening_answers` and `morning_answers` (the
@@ -163,7 +176,12 @@ def build(
     summary only, never stored), `in_band`, `flagged` (every stock flagged at the cutoff, listed before or not),
     `dropped_split` and `listed` (new rows stored); `failed_requests`, `scan_stopped`, `split_error` and
     `split_unchecked` when they apply; `failed` on a failed build (no stocks, or too few answered): nothing is written
-    then. `alpaca` is whether Alpaca's keys are set, stored on the night."""
+    then. `alpaca` is whether Alpaca's keys are set, stored on the night.
+
+    A morning build that Yahoo gave no morning bars (`_morning_blank`) reads them with `bars`, Alpaca's five-minute
+    fetch (`_morning_on_alpaca`): `morning_source` is then "alpaca" and `alpaca_bars` the stocks asked with a morning
+    bar there (`morning_answers` stays Yahoo's count); `failed`, with `fallback_error` naming a failed request, when
+    that cannot be done."""
     names = {listing.symbol: listing.name for listing in universe}
     symbols = sorted(names)
     summary: dict = {"built": None, "universe": len(symbols)}
@@ -178,7 +196,7 @@ def build(
     partial = answered < PARTIAL_BELOW * len(symbols)
     # the window bars are in time order, T's evening before D's morning: the first and the last tell which parts traded
     evening = sum(1 for v in answered_seen.values() if v.bars and v.bars[0][0].date() == due.night.night)
-    morning = sum(1 for v in answered_seen.values() if v.bars and v.bars[-1][0].date() == due.night.result_day)
+    morning = sum(1 for v in answered_seen.values() if _has_morning(v, due.night))
     summary.update(answered=answered, partial=partial, evening_answers=evening, morning_answers=morning)
     if scan.failed:
         summary["failed_requests"] = scan.failed
@@ -187,6 +205,11 @@ def build(
     if answered < FAILED_BELOW * len(symbols):
         summary["failed"] = f"Yahoo answered for only {answered} of {len(symbols)} stocks"
         return summary
+    if _morning_blank(due, morning, answered):
+        filled = _morning_on_alpaca(due, answered_seen, morning, bars, summary)
+        if filled is None:
+            return summary
+        answered_seen = filled
 
     band = sum(1 for v in answered_seen.values() if in_band(v))
     flagged = {s: f for s, v in sorted(answered_seen.items()) if (f := flag(v)) is not None}
@@ -212,6 +235,46 @@ def build(
         stored = store.store_build(conn, made, rows)
     summary.update(built=due.label, in_band=band, flagged=len(flagged), dropped_split=dropped, listed=stored)
     return summary
+
+
+def _has_morning(v: Seen, night: Night) -> bool:
+    """Whether the stock has a window bar in D's morning (the bars are in time order, T's evening first)."""
+    return bool(v.bars) and v.bars[-1][0].astimezone(ET).date() == night.result_day
+
+
+def _morning_blank(due: Due, morning: int, answered: int) -> bool:
+    """Whether Yahoo sent no morning bars to a build that should have them: `morning` is under NO_BARS_BELOW of the
+    `answered` stocks at a cutoff by which Alpaca's first morning bar is complete and `LAG` old (4:21 AM on D; never
+    in an evening build)."""
+    first_done = datetime.combine(due.night.result_day, PRE_START, tzinfo=ET) + BAR
+    return due.cutoff - LAG >= first_done and morning < NO_BARS_BELOW * answered
+
+
+def _morning_on_alpaca(
+    due: Due, read: Mapping[str, Seen], morning: int, bars: SipFetch | None, summary: dict,
+) -> dict[str, Seen] | None:
+    """`read` with D's morning bars of the stocks in the price band taken from Alpaca's five-minute bars, from 4:00 AM
+    to the cutoff less `LAG` (`rule.on_bars`); None, with `summary["failed"]` set, when there is no fetch, when it
+    raised (named under `fallback_error`), or when it has a morning bar for fewer than NO_BARS_BELOW of the stocks
+    asked. A stock outside the band is never flagged and is not asked."""
+    blank = f"Yahoo sent a morning bar for only {morning} of {len(read)} stocks"
+    if bars is None:
+        summary["failed"] = blank
+        return None
+    asked = sorted(s for s, v in read.items() if in_band(v))
+    cutoff = due.cutoff - LAG
+    try:
+        got = bars(asked, datetime.combine(due.night.result_day, PRE_START, tzinfo=ET), cutoff)
+    except Exception as exc:  # noqa: BLE001 - the build fails with both sources named, never the request
+        summary.update(failed=blank, fallback_error=error_line(exc)[:ERROR_CHARS])
+        return None
+    filled = {s: on_bars(read[s], got.get(s) or (), due.night, cutoff) for s in asked}
+    with_bars = sum(1 for v in filled.values() if _has_morning(v, due.night))
+    summary.update(morning_source="alpaca", alpaca_bars=with_bars)
+    if with_bars < max(1.0, NO_BARS_BELOW * len(asked)):
+        summary["failed"] = f"{blank}, Alpaca for only {with_bars} of {len(asked)}"
+        return None
+    return {**read, **filled}
 
 
 def _night_of(row: Mapping[str, Any]) -> Night:
@@ -353,7 +416,8 @@ def run_job(
     clock: Callable[[], float] = time.monotonic,
 ) -> dict:
     """Settle and read the dollars at `now_utc`, then build the night whose window is open; returns the summary (see
-    the module docstring) with `seconds`. `fetch` asks the five-minute bars (the dollars, the pullback and the range),
+    the module docstring) with `seconds`. `fetch` asks the five-minute bars (the dollars, the pullback and the range,
+    and D's morning bars on a morning Yahoo sends none),
     `minutes` the one-minute bars the settle reads; None means no Alpaca keys. `now` is the wall clock (by default the
     real one), read after the settle and the dollars for the night due and the cutoff. The first statement reads
     afterhours_flag_nights, so missing tables raise psycopg.errors.UndefinedTable before any fetch."""
@@ -370,7 +434,7 @@ def run_job(
         summary.update(built=None, skipped="nothing due")
     else:
         universe = [listing for listing in repo.daytrade_listings(conn) if listing.market is Market.US]
-        summary.update(build(conn, due, universe, scanner or _yahoo_scanner, splits, fetch is not None))
+        summary.update(build(conn, due, universe, scanner or _yahoo_scanner, splits, fetch is not None, fetch))
     summary["seconds"] = round(clock() - started, 1)
     return summary
 

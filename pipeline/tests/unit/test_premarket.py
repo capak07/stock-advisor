@@ -6,8 +6,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from advisor.daytrade.bars import HttpError, YahooClient
+from advisor.flags.alpaca import SipBar
 from advisor.models import ET
-from advisor.premarket import FAILED, Quote, quotes_for, yahoo_premarket
+from advisor.premarket import FAILED, PROBE, Quote, quotes_for, with_fallback, yahoo_premarket
 
 DAY = (2026, 12, 1)
 
@@ -225,3 +226,177 @@ def test_a_close_that_is_not_a_number_gives_no_move():
     at = _at(8, 20)
     got, _ = quotes_for(lambda symbols: {"X": Quote("priced", 1.2, None, at)}, ["X"], {"X": float("nan")})
     assert got[0].price == 1.2 and got[0].move is None
+
+
+# --- a morning when Yahoo sends no pre-market bars: Alpaca's bars instead ---
+
+PROBE_BLANK = {s: _item(s, []) for s in PROBE}
+PROBE_LIVE = {s: _item(s, [(8, 5, 200.0)]) for s in PROBE}
+
+
+def _bar(hh: int, mm: int, close: float, ss: int = 0, day: tuple[int, int, int] = DAY) -> SipBar:
+    """One of Alpaca's five-minute bars, its start in UTC as Alpaca gives it."""
+    return SipBar(_at(hh, mm, ss, day=day).astimezone(UTC), close, close, 1000.0)
+
+
+class Sip:
+    """A fake Alpaca bars fetch: answers each asked symbol from `bars`; the requests it saw are kept."""
+
+    def __init__(self, bars=None, error: Exception | None = None) -> None:
+        self.bars = bars or {}
+        self.error = error
+        self.calls: list[tuple] = []
+
+    def __call__(self, symbols, start, end):
+        self.calls.append((list(symbols), start, end))
+        if self.error is not None:
+            raise self.error
+        return {s: self.bars[s] for s in symbols if s in self.bars}
+
+
+def _both(yahoo, sip, now):
+    return with_fallback(_fetch(yahoo, now), sip, lambda: now)
+
+
+def test_the_probe_is_five_stocks_that_trade_in_every_premarket():
+    assert PROBE == ("AAPL", "AMZN", "MSFT", "NVDA", "TSLA")
+
+
+def test_a_morning_without_yahoos_premarket_bars_is_priced_from_alpacas(caplog):
+    """2026-12-24, an early close: Yahoo answered for every stock with no pre-market bar, so the +5% Chance list
+    read `priced 0, no_trades 30` and Spike watch `priced 0, no_trades 43`."""
+    yahoo = Yahoo({"ABC": _item("ABC", []), "QUIET": _item("QUIET", []), **PROBE_BLANK})
+    sip = Sip({"ABC": [_bar(7, 50, 11.0), _bar(7, 55, 12.0), _bar(8, 0, 13.0)]})
+    with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
+        got = _both(yahoo, sip, _at(8, 17))(["QUIET", "ABC"])
+    # Alpaca's free bars are 15 minutes late: at 8:17 the bars are asked to 8:01, and the 7:55 bar is the last complete
+    assert got == {"QUIET": Quote("no_trades"), "ABC": Quote("priced", 12.0, None, _at(8, 0))}
+    assert list(got) == ["QUIET", "ABC"]
+    assert sip.calls == [(["ABC", "QUIET"], _at(4, 0), _at(8, 1))]
+    [rec] = caplog.records  # said once, so the morning can be traced
+    assert rec.levelno == logging.WARNING
+    assert "no pre-market bars" in rec.getMessage() and "1 of 2" in rec.getMessage() and "08:01" in rec.getMessage()
+
+
+def test_the_alpaca_price_takes_its_move_from_the_callers_close():
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    fetch = _both(yahoo, Sip({"ABC": [_bar(7, 55, 12.0)]}), _at(8, 17))
+    [quote], error = quotes_for(fetch, ["ABC"], {"ABC": 10.0})
+    assert error is None and quote.move == pytest.approx(0.20)
+
+
+def test_on_a_normal_morning_a_quiet_stock_stays_no_trades():
+    """The +5% Chance order was tested with a stock without a pre-market trade counted as no move."""
+    yahoo = Yahoo({"ABC": _item("ABC", [(8, 5, 11.0)]), "QUIET": _item("QUIET", []), **PROBE_LIVE})
+    sip = Sip({"QUIET": [_bar(7, 55, 5.0)]})
+    got = _both(yahoo, sip, _at(8, 17))(["ABC", "QUIET"])
+    assert got == {"ABC": Quote("priced", 11.0, None, _at(8, 10)), "QUIET": Quote("no_trades")}
+    assert sip.calls == []
+
+
+def test_one_probe_stock_with_a_bar_is_a_normal_morning():
+    items = {"QUIET": _item("QUIET", []), **PROBE_BLANK, "NVDA": _item("NVDA", [(8, 5, 200.0)])}
+    sip = Sip({"QUIET": [_bar(7, 55, 5.0)]})
+    assert _both(Yahoo(items), sip, _at(8, 17))(["QUIET"]) == {"QUIET": Quote("no_trades")}
+    assert sip.calls == []
+
+
+def test_fewer_than_three_probe_answers_decide_nothing():
+    items = {"QUIET": _item("QUIET", []), "AAPL": _item("AAPL", []), "TSLA": _item("TSLA", [])}
+    sip = Sip({"QUIET": [_bar(7, 55, 5.0)]})
+    assert _both(Yahoo(items), sip, _at(8, 17))(["QUIET"]) == {"QUIET": Quote("no_trades")}
+    assert sip.calls == []
+
+
+def test_three_blank_probe_answers_are_enough():
+    items = {"QUIET": _item("QUIET", []), "AAPL": _item("AAPL", []), "MSFT": _item("MSFT", []),
+             "TSLA": _item("TSLA", [])}
+    got = _both(Yahoo(items), Sip({"QUIET": [_bar(7, 55, 5.0)]}), _at(8, 17))(["QUIET"])
+    assert got["QUIET"] == Quote("priced", 5.0, None, _at(8, 0))
+
+
+def test_with_every_stock_priced_the_probe_is_not_asked():
+    yahoo = Yahoo({"ABC": _item("ABC", [(8, 5, 11.0)]), **PROBE_BLANK})
+    sip = Sip()
+    assert _both(yahoo, sip, _at(8, 17))(["ABC"])["ABC"].status == "priced"
+    assert len(yahoo.urls) == 1 and sip.calls == []
+
+
+def test_without_alpacas_keys_the_quotes_are_yahoos_alone():
+    yahoo = Yahoo({"QUIET": _item("QUIET", []), **PROBE_BLANK})
+    assert _both(yahoo, None, _at(8, 17))(["QUIET"]) == {"QUIET": Quote("no_trades")}
+    assert len(yahoo.urls) == 1  # no probe either
+
+
+def test_a_stock_yahoo_did_not_answer_for_stays_failed():
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    sip = Sip({"ABC": [_bar(7, 55, 12.0)], "GONE": [_bar(7, 55, 3.0)]})
+    got = _both(yahoo, sip, _at(8, 17))(["ABC", "GONE"])
+    assert got == {"ABC": Quote("priced", 12.0, None, _at(8, 0)), "GONE": FAILED}
+    assert sip.calls[0][0] == ["ABC"]
+
+
+def test_alpacas_bars_are_read_as_yahoos_are():
+    """Today's, before 9:30, on the five-minute grid, complete 16 minutes ago, with a price."""
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    bars = [_bar(16, 5, 9.0, day=(2026, 11, 30)), _bar(7, 40, 10.0), _bar(7, 45, 0.0), _bar(7, 47, 30.0, ss=30),
+            _bar(8, 0, 13.0)]
+    got = _both(yahoo, Sip({"ABC": bars}), _at(8, 17))(["ABC"])
+    assert got["ABC"] == Quote("priced", 10.0, None, _at(7, 45))
+
+
+def test_a_stock_with_no_usable_alpaca_bar_stays_no_trades():
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    got = _both(yahoo, Sip({"ABC": [_bar(8, 0, 13.0)]}), _at(8, 17))(["ABC"])  # still inside the 16 minutes
+    assert got == {"ABC": Quote("no_trades")}
+
+
+def test_a_late_run_reads_alpacas_bars_to_the_open_only():
+    regular = {s: _item(s, [(9, 30, 200.0)]) for s in PROBE}  # only regular-session bars: still no pre-market
+    yahoo = Yahoo({"ABC": _item("ABC", [(9, 30, 13.0)]), **regular})
+    sip = Sip({"ABC": [_bar(9, 25, 11.5), _bar(9, 30, 13.0)]})
+    got = _both(yahoo, sip, _at(10, 2))(["ABC"])
+    assert got["ABC"] == Quote("priced", 11.5, None, _at(9, 30))
+    assert sip.calls[0][1:] == (_at(4, 0), _at(9, 30))
+
+
+@pytest.mark.parametrize(("hh", "mm", "asked"), [(4, 20, False), (4, 21, True)])
+def test_nothing_is_asked_before_alpacas_first_bar_can_be_complete(hh, mm, asked):
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    sip = Sip({"ABC": [_bar(4, 0, 12.0)]})
+    got = _both(yahoo, sip, _at(hh, mm))(["ABC"])
+    assert (got["ABC"].status == "priced") is asked and bool(sip.calls) is asked
+    assert len(yahoo.urls) == (2 if asked else 1)  # too early: not even the probe
+
+
+def test_a_failed_alpaca_request_leaves_yahoos_quotes_and_is_logged(caplog):
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    sip = Sip(error=RuntimeError("Alpaca fell over"))
+    with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
+        got = _both(yahoo, sip, _at(8, 17))(["ABC"])
+    assert got == {"ABC": Quote("no_trades")}
+    [rec] = caplog.records
+    assert rec.levelno == logging.WARNING and "RuntimeError: Alpaca fell over" in rec.getMessage()
+
+
+def test_an_alpaca_answer_not_understood_leaves_yahoos_quotes_without_raising(caplog):
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    with caplog.at_level(logging.WARNING, logger="advisor.premarket"):
+        got = _both(yahoo, Sip({"ABC": ["not a bar"]}), _at(8, 17))(["ABC"])
+    assert got == {"ABC": Quote("no_trades")}
+    assert len(caplog.records) == 1 and caplog.records[0].exc_info is not None
+
+
+def test_a_share_class_is_asked_of_alpaca_as_given():
+    yahoo = Yahoo({"BRK-B": _item("BRK-B", []), **PROBE_BLANK})
+    sip = Sip({"BRK.B": [_bar(7, 55, 480.0)]})
+    got = _both(yahoo, sip, _at(8, 17))(["BRK.B"])
+    assert sip.calls[0][0] == ["BRK.B"] and got == {"BRK.B": Quote("priced", 480.0, None, _at(8, 0))}
+
+
+def test_the_fallback_reads_a_utc_clock_in_new_york_time():
+    yahoo = Yahoo({"ABC": _item("ABC", []), **PROBE_BLANK})
+    sip = Sip({"ABC": [_bar(7, 55, 12.0)]})
+    now_utc = _at(8, 17).astimezone(UTC)
+    got = with_fallback(_fetch(yahoo, now_utc), sip, lambda: now_utc)(["ABC"])
+    assert got["ABC"] == Quote("priced", 12.0, None, _at(8, 0)) and sip.calls[0][1:] == (_at(4, 0), _at(8, 1))

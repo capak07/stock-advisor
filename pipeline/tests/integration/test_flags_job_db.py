@@ -268,3 +268,85 @@ def test_without_the_tables_the_job_raises_undefined_table_before_any_fetch(db):
     with pytest.raises(psycopg.errors.UndefinedTable):
         run(db, et(T, 17, 1), calls)
     assert calls.scans == [] and calls.sips == [] and calls.minute_sips == []
+
+
+# --- a morning when Yahoo sends no pre-market bars (2026-12-24): D's morning bars from Alpaca ---
+
+QUIET_EVENING = every5(T, (19, 40), (19, 55), 2.0)  # four evening bars, none up
+
+
+def blank_morning() -> dict:
+    """Four stocks answered with their evening and no morning bar: ZHI is out of the price band, ZNO never traded."""
+    return {"ZUP": answer(2.0, QUIET_EVENING), "ZQT": answer(2.0, QUIET_EVENING), "ZHI": answer(50.0, QUIET_EVENING),
+            "ZNO": answer(2.0, [])}
+
+
+def test_a_morning_without_yahoos_bars_is_read_from_alpacas_16_minutes_behind(db):
+    answers = blank_morning()
+    universe(db, answers)
+    calls = Calls(answers)
+    calls.sip_bars = {"ZUP": [sip(D, 4, 0, 2.3, 100), sip(D, 4, 5, 2.4, 100), sip(D, 4, 10, 2.5, 100),
+                              sip(D, 4, 15, 9.0, 100)],  # ends at 4:20: not 16 minutes old at 4:31
+                      "ZQT": [sip(D, 4, 0, 2.0, 100)]}
+    got = run(db, et(D, 4, 31), calls)
+    assert {k: got[k] for k in ("built", "answered", "morning_answers", "morning_source", "alpaca_bars", "in_band",
+                                "flagged", "listed")} == {
+        "built": "2026-12-07 04:31", "answered": 4, "morning_answers": 0, "morning_source": "alpaca", "alpaca_bars": 2,
+        "in_band": 3, "flagged": 1, "listed": 1}
+    assert calls.sips == [(["ZNO", "ZQT", "ZUP"], et(D, 4, 0), et(D, 4, 15))]  # the stocks in the band, to 4:15
+    [zup] = flags(db).values()
+    # listed when the build ran, at the last price Alpaca had by then: the 4:10 bar's close
+    assert (zup["symbol"], zup["met_at"], zup["met_price"], zup["met_bars"], zup["listed_at"], zup["listed_price"]) == (
+        "ZUP", et(D, 4, 10), Decimal("2.4"), 6, et(D, 4, 31), Decimal("2.5"))
+    assert nights(db)[0]["last_cutoff"] == et(D, 4, 31)
+    assert run(db, et(D, 4, 36), calls)["listed"] == 0 and flags(db)["ZUP"]["listed_price"] == Decimal("2.5")
+
+
+def test_a_morning_with_yahoos_bars_never_asks_alpaca(db):
+    answers = {**blank_morning(), "ZQT": answer(2.0, [*QUIET_EVENING, (D, 4, 0, 2.0)])}
+    universe(db, answers)
+    calls = Calls(answers)
+    calls.sip_bars = {"ZUP": [sip(D, 4, 0, 2.3, 100), sip(D, 4, 5, 2.4, 100), sip(D, 4, 10, 2.5, 100)]}
+    got = run(db, et(D, 4, 31), calls)
+    assert (got["morning_answers"], got["listed"]) == (1, 0) and "morning_source" not in got and calls.sips == []
+
+
+@pytest.mark.parametrize(("mm", "asked"), [(20, False), (21, True)])
+def test_alpaca_is_asked_from_the_build_its_first_morning_bar_is_16_minutes_old(db, mm, asked):
+    answers = blank_morning()
+    universe(db, answers)
+    calls = Calls(answers)
+    calls.sip_bars = {"ZQT": [sip(D, 4, 0, 2.0, 100)]}
+    got = run(db, et(D, 4, mm), calls)
+    assert got["built"] == f"2026-12-07 04:{mm}" and (got.get("morning_source") == "alpaca") is asked
+    assert calls.sips == ([(["ZNO", "ZQT", "ZUP"], et(D, 4, 0), et(D, 4, 5))] if asked else [])
+
+
+def test_a_blank_morning_without_alpacas_keys_fails_and_writes_nothing(db):
+    answers = blank_morning()
+    universe(db, answers)
+    got = run(db, et(D, 4, 31), Calls(answers), keys=False)
+    assert got["failed"] == "Yahoo sent a morning bar for only 0 of 4 stocks" and got["built"] is None
+    assert nights(db) == []
+
+
+def test_a_blank_morning_with_a_failed_alpaca_request_fails_by_its_status_only(db):
+    answers = blank_morning()
+    universe(db, answers)
+    calls = Calls(answers)
+    calls.sip_error = httpx.HTTPStatusError("x", request=httpx.Request("GET", "https://example.test"),
+                                            response=httpx.Response(403))
+    got = run(db, et(D, 4, 31), calls)
+    assert (got["failed"], got["fallback_error"]) == ("Yahoo sent a morning bar for only 0 of 4 stocks", "HTTP 403")
+    assert nights(db) == []
+
+
+def test_a_morning_blank_at_alpaca_too_fails(db):
+    answers = blank_morning()
+    universe(db, answers)
+    calls = Calls(answers)
+    calls.sip_bars = {"ZUP": [sip(D, 4, 15, 2.5, 100)]}  # not 16 minutes old yet
+    got = run(db, et(D, 4, 31), calls)
+    assert got["failed"] == "Yahoo sent a morning bar for only 0 of 4 stocks, Alpaca for only 0 of 3"
+    assert got["alpaca_bars"] == 0 and nights(db) == []
+

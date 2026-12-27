@@ -40,6 +40,7 @@ from advisor.config import Settings
 from advisor.crypto_prices import BARS, CHECK, CRYPTO_STAGE, QUOTES, crypto_feature_rows
 from advisor.daytrade.bars import YahooClient
 from advisor.enrich import EnrichTargets, interleave, ranked_shortlist, run_enrichment
+from advisor.flags import alpaca
 from advisor.grade import grade_stage
 from advisor.history import record as record_price_history
 from advisor.markets import BENCHMARKS, MARKETS, market_of
@@ -66,7 +67,7 @@ from advisor.news.stage import RECENT, WINDOW, process_news
 from advisor.plus5.live import plus5_stage
 from advisor.policy import DEFAULT_POLICY, policy_of
 from advisor.portfolio.stage import advise_stage
-from advisor.premarket import Premarket, yahoo_premarket
+from advisor.premarket import Premarket, with_fallback, yahoo_premarket
 from advisor.prices import PriceFetch, fetch_daily_bars, group_bars
 from advisor.recommend.stage import recommend_stage
 from advisor.runners.live import Splits, runners_stage
@@ -1007,6 +1008,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def live_premarket(clock: Callable[[], datetime]) -> Premarket:
+    """The morning lists' one pre-market fetcher: Yahoo's, with Alpaca's five-minute bars (the keys in the
+    environment; without them Yahoo's alone) for a morning when Yahoo sends no pre-market bars."""
+    return with_fallback(yahoo_premarket(YahooClient(), clock), alpaca.from_env(), clock)
+
+
 def _check_overdue(now: datetime) -> int:
     """A trigger outside every window: fail (exit 1 emails the owner) if a slot whose window
     closed today has no published run, else exit quietly."""
@@ -1053,7 +1060,7 @@ def main(argv: list[str] | None = None) -> int:
                 http=client,
                 split_download=training_download,
                 sec=sec,
-                premarket=yahoo_premarket(YahooClient(), lambda: datetime.now(UTC)),
+                premarket=live_premarket(lambda: datetime.now(UTC)),
                 floats=yahoo_floats(),
                 mail=alerts.mailer_from_env(os.environ),
                 app_url=alerts.app_url_from_env(os.environ),

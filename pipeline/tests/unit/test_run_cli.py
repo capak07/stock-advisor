@@ -1,3 +1,11 @@
+from datetime import UTC, datetime
+
+import pytest
+
+import advisor.run as run
+from advisor.flags.alpaca import SipBar
+from advisor.models import ET
+from advisor.premarket import Quote
 from advisor.run import main
 
 
@@ -28,8 +36,6 @@ class _Conn:
 
 def stub_db(monkeypatch, published):
     """`published`: the (kind, et_date) pairs with a published run."""
-    import advisor.run as run
-
     monkeypatch.setattr(run.Settings, "from_env", classmethod(lambda cls: type("S", (), {"database_url": "x"})()))
     monkeypatch.setattr(run, "connect", lambda url: _Conn())
     monkeypatch.setattr(run.repo, "has_published_run", lambda conn, kind, day: (kind.value, str(day)) in published)
@@ -52,3 +58,24 @@ def test_an_in_window_trigger_runs_each_kind_once_per_et_date(monkeypatch, capsy
     stub_db(monkeypatch, published={("pre_open", "2026-11-09")})
     assert main(["--now", "2026-11-09T13:15:00+00:00"]) == 0  # 08:15 EST, already published today
     assert "pre_open already published today" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("keys", [True, False])
+def test_the_runs_premarket_fetcher_falls_back_to_alpaca_when_its_keys_are_set(monkeypatch, keys):
+    """2026-12-24: Yahoo sent no pre-market bars, and Runners, +5% Chance and Spike watch (one fetcher for the three)
+    read no pre-market price at all."""
+    now = datetime(2026, 12, 24, 8, 17, tzinfo=ET)
+    bar = SipBar(datetime(2026, 12, 24, 7, 55, tzinfo=ET).astimezone(UTC), 12.0, 12.0, 1000.0)
+    asked: list[str] = []
+
+    def from_env(timeframe: str = "5Min"):
+        asked.append(timeframe)
+        return (lambda symbols, start, end: {"ABC": [bar]}) if keys else None
+
+    monkeypatch.setattr(run, "yahoo_premarket",
+                        lambda client, clock: lambda symbols: dict.fromkeys(symbols, Quote("no_trades")))
+    monkeypatch.setattr(run.alpaca, "from_env", from_env)
+    got = run.live_premarket(lambda: now)(["ABC"])
+    want = Quote("priced", 12.0, None, datetime(2026, 12, 24, 8, 0, tzinfo=ET)) if keys else Quote("no_trades")
+    assert asked == ["5Min"] and got == {"ABC": want}
+

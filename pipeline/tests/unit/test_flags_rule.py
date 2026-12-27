@@ -2,13 +2,14 @@
 Yahoo answers and on the stored real answer of 2026-12-07 after hours."""
 
 import json
-from datetime import date, time
+from datetime import UTC, date, time
 
 import pytest
 
 from advisor.extended.rule import CONFIRM, CONFIRM_OF, MOVE_MIN
 from advisor.flags import rule
-from advisor.flags.rule import Flag, Night, Seen, flag, in_band, met_index, seen
+from advisor.flags.alpaca import SipBar
+from advisor.flags.rule import Flag, Night, Seen, flag, in_band, met_index, on_bars, seen
 from advisor.spikes.rule import PRICE_MAX, PRICE_MIN
 from flags_data import NIGHT, D, T, answer, et, every5, with_last_trade
 
@@ -122,3 +123,39 @@ def test_the_stored_night_of_dec_7_replays_to_the_flags_the_rule_says(fixtures_d
     assert at(17, 1) == {"FGL": (et(T, 16, 35), 1.2901, 7, 1.2297), "TWG": (et(T, 16, 40), 2.4802, 8, 2.4806)}
     assert at(20, 1) == {"FGL": (et(T, 16, 35), 1.2901, 7, 1.12), "TWG": (et(T, 16, 40), 2.4802, 8, 2.91),
                          "LICN": (et(T, 18, 10), 1.95, 20, 1.85)}
+
+
+# --- a morning when Yahoo sends no pre-market bars: Alpaca's bars for D's part of the window ---
+
+
+def sip(day: date, hh: int, mm: int, close: float, ss: int = 0) -> SipBar:
+    """One of Alpaca's five-minute bars, its start in UTC as Alpaca gives it."""
+    return SipBar(et(day, hh, mm, ss).astimezone(UTC), close, close, 1000.0)
+
+
+def test_alpacas_bars_take_the_place_of_yahoos_morning_bars_and_the_evening_stays():
+    """2026-12-24: Yahoo's answers held no pre-market bar, and the night's morning builds added no flag."""
+    s = Seen(2.0, "Zed", ((et(T, 19, 50), 2.3), (et(T, 19, 55), 2.4), (et(D, 4, 0), 9.9)))  # a stray morning bar
+    bars = [sip(T, 19, 0, 8.0),        # T's evening: Yahoo's own stays
+            sip(D, 3, 55, 8.0),        # before 4:00 AM
+            sip(D, 4, 0, 2.5), sip(D, 4, 5, 2.6),
+            sip(D, 4, 7, 8.0, ss=30),  # off the five-minute grid
+            sip(D, 4, 10, 0.0),        # no price
+            sip(D, 4, 15, 8.0)]        # still forming at 4:17
+    got = on_bars(s, bars, NIGHT, et(D, 4, 17))
+    assert got == Seen(2.0, "Zed", ((et(T, 19, 50), 2.3), (et(T, 19, 55), 2.4), (et(D, 4, 0), 2.5), (et(D, 4, 5), 2.6)))
+
+
+def test_alpacas_morning_bars_stop_at_the_6_55_bar_and_none_leaves_the_evening():
+    s = Seen(2.0, None, ((et(T, 19, 55), 2.4),))
+    assert on_bars(s, [sip(D, 6, 55, 2.5), sip(D, 7, 0, 8.0)], NIGHT, et(D, 7, 6)).bars == (
+        (et(T, 19, 55), 2.4), (et(D, 6, 55), 2.5))
+    assert on_bars(s, [], NIGHT, et(D, 7, 6)) == s
+
+
+def test_a_stock_is_flagged_on_alpacas_morning_bars_as_on_yahoos():
+    s = Seen(2.0, "Zed", tuple((et(T, 19, 40 + 5 * k), 2.0) for k in range(4)))  # four evening bars, none up
+    bars = [sip(D, 4, 0, 2.3), sip(D, 4, 5, 2.4), sip(D, 4, 10, 2.5)]
+    assert flag(on_bars(s, bars, NIGHT, et(D, 4, 17))) == Flag(
+        2.0, "Zed", et(D, 4, 10), 2.4, 6, 2.5, pytest.approx(0.25))  # met on the 6th bar: 2 of the last 3 up
+

@@ -34,6 +34,13 @@ universe, the daily fetch failed, its bars held T-1 for fewer than FAILED_BELOW 
 past 4:45 PM. Fewer than PARTIAL_BELOW of either: stored and marked partial. One stock's answer of a shape not
 foreseen, or a score that raises, is logged and counted under `dropped["error"]`, never fatal.
 
+Yahoo can leave T-1's daily bar without a close through T's afternoon (2026-12-23: 12 of 3,079 stocks held it at
+4:11 PM, and the night was missed). When its bars hold T-1 for fewer than PARTIAL_BELOW of the stocks asked and the
+run has a fill (`main` gives it Alpaca's consolidated daily bars when its keys are set, as the morning run's), each
+stock with daily bars but none on T-1 gets T-1's close and volume from it (raw prices: a split on T drops the stock
+anyway), counted under `daily_filled`; the two limits then count Yahoo's bars and the filled ones together. A fill
+that fails is named under `daily_fill_error` and changes nothing.
+
 Settle, once T's after hours is over and SETTLE_FROM has come (8:30 PM ET on T; in practice the 9:10 PM dispatch, else
 the next runs): one spark pass over the open rows' stocks gives each row T's traded bars from the 4:10 PM bar through
 the 7:55 PM bar: afterhours_rule.evening_result (spiked, end, high; no trade from 4:10 on is `no_trade`, not a
@@ -73,6 +80,7 @@ from typing import Any
 
 import psycopg
 
+from advisor.collectors.yfinance_bars import DayFill, day_fill
 from advisor.daytrade.bars import CLOSE, YahooClient
 from advisor.daytrade.scan import Listing
 from advisor.extended import afterhours_high, afterhours_model
@@ -102,6 +110,8 @@ from advisor.extended.forecast import (
 from advisor.extended.forecast_rule import DailyRow
 from advisor.extended.rule import DOLLAR_MIN, FAILED_BELOW, PARTIAL_BELOW
 from advisor.extended.scan import Reading, Scan, post_window, reading, yahoo_scan
+from advisor.flags import alpaca
+from advisor.flags.alpaca import error_line
 from advisor.models import ET, Market
 from advisor.schedule import market_close_et, previous_sessions, sessions_after, sessions_between
 from advisor.spikes.live import GIVE_UP
@@ -176,6 +186,23 @@ def _held(rows: Sequence[DailyRow], day: date) -> bool:
     return any(row.day == day and row.close > 0 for row in rows)
 
 
+def _fill_prev(rows: dict[str, Sequence[DailyRow]], asked: Sequence[str], prev: date, fill: DayFill) -> int:
+    """Give each asked stock that has daily bars but none held on `prev` that day's close and volume from `fill`
+    (in day order, in place of a row on `prev` without a close); returns how many it gave. A stock with no daily
+    bars is not asked: one day is no history. Raises what `fill` raises."""
+    missing = [s for s in asked if rows.get(s) and not _held(rows[s], prev)]
+    got = fill(missing, prev) if missing else {}
+    filled = 0
+    for symbol in missing:
+        bar = got.get(symbol)
+        if bar is None or not bar.close > 0:
+            continue
+        kept = [row for row in rows[symbol] if row.day != prev]
+        rows[symbol] = sorted([*kept, DailyRow(prev, bar.close, bar.volume)], key=lambda row: row.day)
+        filled += 1
+    return filled
+
+
 def _likely_high(symbol: str, features: Mapping[str, float | None]) -> float | None:
     """The stock's likely high (afterhours_high), None when it cannot be computed. An error is logged and the row is
     stored without an estimate: the night's list is still built."""
@@ -224,12 +251,14 @@ def build(
     scanner: Scanner,
     daily: DailyFetch,
     now: Clock,
+    fill: DayFill | None = None,
 ) -> dict:
     """Scan, fetch the daily bars, score and store night T's forecast (one transaction, after all reading).
 
-    Returns the summary keys: `built` (T, when stored), `universe`, `answered`, `asked_daily`, `daily_on_prev`,
-    `in_band`, `dropped` (by reason), `scored`, `sameday`, `no_day_volume`, `partial`, `listed`; `failed` on a failed
-    build (nothing is written then); `already_stored` when another run stored the night first."""
+    Returns the summary keys: `built` (T, when stored), `universe`, `answered`, `asked_daily`, `daily_on_prev`
+    (Yahoo's bars on T-1), `in_band`, `dropped` (by reason), `scored`, `sameday`, `no_day_volume`, `partial`,
+    `listed`; `daily_filled` (T-1 bars given by `fill`) or `daily_fill_error` when the fill was asked; `failed` on a
+    failed build (nothing is written then); `already_stored` when another run stored the night first."""
     names = {listing.symbol: listing.name for listing in universe}
     symbols = sorted(names)
     summary: dict = {"universe": len(symbols)}
@@ -288,10 +317,18 @@ def build(
         return summary
     on_prev = sum(1 for s in asked if _held(rows.get(s, ()), prev))
     summary["daily_on_prev"] = on_prev
-    if asked and on_prev < FAILED_BELOW * len(asked):
+    held = on_prev
+    if fill is not None and on_prev < PARTIAL_BELOW * len(asked):  # Yahoo's blank T-1 bar
+        try:
+            summary["daily_filled"] = _fill_prev(rows, asked, prev, fill)
+        except Exception as exc:  # noqa: BLE001 - named in the summary: the build goes on with Yahoo's bars alone
+            summary["daily_fill_error"] = error_line(exc)[:ERROR_CHARS]
+        else:
+            held += summary["daily_filled"]
+    if asked and held < FAILED_BELOW * len(asked):
         summary["failed"] = f"Yahoo's daily bars held T-1 for only {on_prev} of {len(asked)} stocks"
         return summary
-    partial = answered < PARTIAL_BELOW * len(symbols) or (bool(asked) and on_prev < PARTIAL_BELOW * len(asked))
+    partial = answered < PARTIAL_BELOW * len(symbols) or (bool(asked) and held < PARTIAL_BELOW * len(asked))
 
     sessions = sessions_between(start, t)
     scored: dict[str, Scored410] = {}
@@ -459,10 +496,12 @@ def run_job(
     now: Clock | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    fill: DayFill | None = None,
 ) -> dict:
     """Build the night due if not stored (waiting for SCAN_FROM first), else name a missed night once; then settle.
     Returns the summary (see the module docstring). `now` is the wall clock (read before the wait, after the scan and
-    just before the write). The first statement reads afterhours_forecast_days, so missing tables raise
+    just before the write). `fill` None (no Alpaca keys) leaves Yahoo's blank T-1 bars blank. The first statement
+    reads afterhours_forecast_days, so missing tables raise
     psycopg.errors.UndefinedTable before any fetch. Any other error from the settle is named under `settle_failed`
     (main then exits 1)."""
     started = clock()
@@ -475,7 +514,7 @@ def run_job(
         if wait > 0:
             sleep(wait)
         universe = [listing for listing in repo.daytrade_listings(conn) if listing.market is Market.US]
-        summary.update(build(conn, night, universe, scanner or _yahoo_scanner, daily, now))
+        summary.update(build(conn, night, universe, scanner or _yahoo_scanner, daily, now, fill))
     else:
         missed = missed_night(now_utc)
         if (missed is not None and not store.night_stored(conn, missed)
@@ -513,7 +552,7 @@ def main() -> int:
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # it logs an ERROR line per 404
     try:
         with connect(os.environ["DATABASE_URL"]) as conn:
-            summary = run_job(conn, datetime.now(UTC))
+            summary = run_job(conn, datetime.now(UTC), fill=day_fill(alpaca.from_env("1Day")))
     except psycopg.errors.UndefinedTable:  # migration 0028 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))

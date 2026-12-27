@@ -273,7 +273,8 @@ def run(db, now: datetime, calls: Calls) -> dict:
 def run_main(db, now: datetime, calls: Calls, monkeypatch, capsys) -> tuple[int, dict]:
     """main at `now` on the test database with the fakes: its exit code and its one JSON line."""
     monkeypatch.setattr(afterhours, "connect", lambda url: contextlib.nullcontext(db))
-    monkeypatch.setattr(afterhours, "run_job", lambda conn, now_utc: run(conn, now, calls))
+    # main also gives the run its fill (Alpaca's daily bars, None here without keys): the fakes' Yahoo has every bar
+    monkeypatch.setattr(afterhours, "run_job", lambda conn, now_utc, **more: run(conn, now, calls))
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     code = afterhours.main()
     out = capsys.readouterr().out

@@ -1324,7 +1324,8 @@ const slotPlus = (slot: MoverSlot, minutes: number): string => {
 
 /** One `premarket_mover_builds` row (a Pre-market movers list). Defaults: Mon 2026-11-23's 7:00 list (the Yahoo stub's
  * bars are that day's; the base day Friday 2026-11-20), cutoff one minute after the slot in New York time, 5,412 of
- * 5,588 stocks answered, 1 matched and listed, 1 first listed on it, nothing dropped, not partial, not settled. */
+ * 5,588 stocks answered, 1 matched and listed, 1 first listed on it, nothing dropped, not partial, built on Yahoo's
+ * bars, not settled. */
 export async function seedMoverBuild(over: Partial<MoverBuild> = {}) {
   const day = over.day ?? '2026-11-23'
   const slot = over.slot ?? '07:00'
@@ -1340,6 +1341,7 @@ export async function seedMoverBuild(over: Partial<MoverBuild> = {}) {
     listed: 1,
     firstTime: 1,
     partial: false,
+    source: 'yahoo',
     settledAt: null,
     ...over,
   }
@@ -1355,6 +1357,7 @@ export async function seedMoverBuild(over: Partial<MoverBuild> = {}) {
     listed: b.listed,
     first_time: b.firstTime,
     partial: b.partial,
+    source: b.source,
     settled_at: b.settledAt,
   })}`
 }

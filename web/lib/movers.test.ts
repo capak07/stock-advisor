@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ALPACA_LINE,
+  REPLAY_LINE,
+  sourceLine,
   EVERY_FIVE_FROM,
   FIVE_MINUTE_FROM,
   NOTES,
@@ -48,6 +51,7 @@ const build = (over: Partial<MoverBuild> = {}): MoverBuild => ({
   listed: 6,
   firstTime: 6,
   partial: false,
+  source: 'yahoo',
   settledAt: null,
   ...over,
 })
@@ -311,6 +315,36 @@ describe('the record and earlier mornings', () => {
     expect(sinceLabel(RECORD)).toBe('since Dec 7')
     expect(recordOf([], 'all')).toEqual({ mornings: 0, stocks: 0, up30: 0, up50: 0, medianClose: null, closedUp: 0 })
     expect(sinceLabel([])).toBeNull()
+  })
+
+  it('leaves a replayed morning out of the record: its lists were never shown live', () => {
+    const replayed = morningsOf(
+      [
+        build({ day: '2026-12-07', settledAt: done.settledAt }),
+        build({ day: '2026-12-08', source: 'replay', settledAt: done.settledAt }),
+        build({ day: '2026-12-08', slot: '07:05', source: 'replay', settledAt: done.settledAt }),
+      ],
+      [
+        s('ZA', { day: '2026-12-07', firstSlot: '07:00', up30: true, closeChange: 0.2 }),
+        s('ZR', { day: '2026-12-08', firstSlot: '07:00', up30: true, up50: true, closeChange: 0.9 }),
+      ],
+    )
+    expect(recordOf(replayed, 'all')).toMatchObject({ mornings: 1, stocks: 1, up30: 1, up50: 0 })
+    expect(recordOf(replayed, 'top')).toMatchObject({ mornings: 1, stocks: 1 })
+    expect(morningSummary(replayed[0])).toMatchObject({ stocks: 1, settled: true, up30: 1, up50: 1 }) // still shown
+  })
+
+  it('says where a list came from when it was not Yahoo live', () => {
+    const live = morningsOf([build(), build({ slot: '07:05' })], [])[0]
+    expect(sourceLine(live)).toBeNull()
+    const late = morningsOf([build(), build({ slot: '07:05', source: 'alpaca' })], [])[0]
+    expect(sourceLine(late)).toBe(ALPACA_LINE)
+    // the newest list decides: an earlier Alpaca list under a Yahoo one says nothing
+    expect(sourceLine(morningsOf([build({ source: 'alpaca' }), build({ slot: '07:05' })], [])[0])).toBeNull()
+    const replayed = morningsOf([build({ source: 'replay' }), build({ slot: '07:05', source: 'replay' })], [])[0]
+    expect(sourceLine(replayed)).toBe(REPLAY_LINE)
+    expect(ALPACA_LINE).toContain('15 minutes')
+    expect(REPLAY_LINE).toContain('not shown live')
   })
 
   it('sums up an earlier morning, and one with no stock', () => {

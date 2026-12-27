@@ -20,6 +20,11 @@ export const SLOTS = [
 ] as const
 export type MoverSlot = (typeof SLOTS)[number]
 export type MoverStatus = 'open' | 'settled' | 'void' | 'no_price'
+/**
+ * Where a build's pre-market bars came from: Yahoo live; Alpaca's consolidated bars, about 15 minutes late, on a
+ * morning when Yahoo sent none; or a replay written afterwards from the bars Yahoo held later (never shown live).
+ */
+export type MoverSource = 'yahoo' | 'alpaca' | 'replay'
 
 /** One build (`premarket_mover_builds`): a slot's list and the counts behind it. */
 export interface MoverBuild {
@@ -39,6 +44,7 @@ export interface MoverBuild {
   /** Of those listed, how many were first listed on this build. */
   firstTime: number
   partial: boolean
+  source: MoverSource
   /** Set on every build of the day once none of its stocks is open. */
   settledAt: string | null
 }
@@ -117,6 +123,10 @@ export const NOT_SET_UP_LINE = 'The lists are not set up yet.'
 export const NONE_LISTED_LINE = 'No stock matched on this list.'
 export const NO_NEWS_LINE = 'No headline since the close'
 export const PARTIAL_LINE = 'Yahoo answered for fewer than 80% of the stocks: this list is partial.'
+export const ALPACA_LINE =
+  "Yahoo sent no pre-market prices for this list, so it was built on Alpaca's, which run about 15 minutes late: its prices are as of the time shown, not the list's own time."
+export const REPLAY_LINE =
+  'Yahoo sent no pre-market prices that morning, so these lists were not shown live. They were replayed afterwards from the prices Yahoo holds now, and are left out of the record.'
 export const RECORD_LINE =
   "Counted from each stock's price when it first made the list: its high from then to that day's close, pre-market included, and that day's close. A stock counts once a morning."
 /** The record's dollar rows split at this many US$ traded the session before. */
@@ -255,6 +265,12 @@ export function buildsLine(m: MoverMorning, now: string): string {
     }
   }
   return parts.join(', ')
+}
+
+/** What to say under a list not built on Yahoo's live bars (its newest build decides); null for a Yahoo list. */
+export const sourceLine = (m: MoverMorning): string | null => {
+  const { source } = newestBuild(m)
+  return source === 'alpaca' ? ALPACA_LINE : source === 'replay' ? REPLAY_LINE : null
 }
 
 /** "7:00", "7:00 and 8:00", "7:00, 8:00 and 9:00" */
@@ -433,9 +449,12 @@ const inGroup = (m: MoverMorning, group: RecordGroup): MoverRow[] => {
   }
 }
 
-/** One record row: the settled stocks of the settled mornings in the group. */
+/** A morning whose lists were replayed afterwards: never shown live, so never in the record. */
+const isReplay = (m: MoverMorning): boolean => m.builds.some((b) => b.source === 'replay')
+
+/** One record row: the settled stocks of the settled mornings in the group (a replayed morning is left out). */
 export function recordOf(mornings: readonly MoverMorning[], group: RecordGroup): MoverTally {
-  const settled = mornings.filter(isSettled)
+  const settled = mornings.filter((m) => isSettled(m) && !isReplay(m))
   const rows = settled.flatMap((m) => counted(inGroup(m, group)))
   return {
     mornings: settled.length,

@@ -27,6 +27,8 @@ class Calls:
         self.minute_bars: dict[str, list[SipBar]] = {}
         self.minute_error: Exception | None = None
         self.minute_asks: list[tuple] = []
+        self.five_bars: dict[str, list[SipBar]] = {}
+        self.five_asks: list[tuple] = []
         self.answers = answers
         self.events = events or {}
         self.bars = bars or []
@@ -59,6 +61,10 @@ class Calls:
             raise self.minute_error
         return {s: self.minute_bars[s] for s in symbols if s in self.minute_bars}
 
+    def sip_five(self, symbols, start, end):
+        self.five_asks.append((list(symbols), start, end))
+        return {s: self.five_bars[s] for s in symbols if s in self.five_bars}
+
     def fetch_bars(self, symbols, now_utc):
         self.fetches.append(list(symbols))
         if self.settle_ends is not None:
@@ -67,13 +73,13 @@ class Calls:
 
 
 def run(db, now: datetime, calls: Calls, scan_ends: datetime | None = None,
-        settle_ends: datetime | None = None, news=None, minutes: bool = False) -> dict:
+        settle_ends: datetime | None = None, news=None, minutes: bool = False, five: bool = False) -> dict:
     """The job started at `now` with the fakes; the clock reads `now` until the settle's fetch moves it to
     `settle_ends` or the scan moves it to `scan_ends` (each only when given), and the run's timer stands still."""
     calls.clock, calls.scan_ends, calls.settle_ends = now, scan_ends, settle_ends
     return job.run_job(db, now.astimezone(UTC), scanner=calls.scanner, fetch_bars=calls.fetch_bars,
                        splits=calls.split_fetch, now=calls.wall, clock=lambda: 50.0, news=news,
-                       minutes=calls.sip_minutes if minutes else None)
+                       minutes=calls.sip_minutes if minutes else None, bars=calls.sip_five if five else None)
 
 
 def universe(db, symbols) -> None:
@@ -377,3 +383,32 @@ def test_without_a_minute_fetch_the_settle_is_unchanged(db):
     calls.bars = [bar("ZUP", D, 3.60, 2.50), bar("ZCN", D, 1.00, 0.70)]
     assert run(db, et(D, 16, 35), calls)["settled"] == 2 and calls.minute_asks == []
     assert movers(db)["ZUP"]["listed_high"] is None and movers(db)["ZUP"]["up50"] is True
+
+
+# --- a morning when Yahoo sends no pre-market bars (2026-12-24) ---
+
+
+def test_a_morning_without_yahoos_pre_market_bars_is_built_on_alpacas_bars_or_not_at_all(db):
+    blank = {"ZUP": answer(2.00, []), "ZFLAT": answer(3.00, []), "ZBIG": answer(30.00, [])}
+    universe(db, blank)
+    calls = Calls(blank)
+    got = run(db, et(D, 7, 31), calls)  # no five-minute fetch: not an empty list, a build that failed
+    assert (got["built"], got["failed"]) == (None, "Yahoo sent a pre-market bar for only 0 of 3 stocks")
+    assert builds(db) == [] and movers(db) == {}
+    calls.five_bars = {s: [SipBar(et(D, hh, mm), close, close, 1000.0) for hh, mm, close in every5((6, 30), (7, 25), c)]
+                       for s, c in (("ZUP", 2.40), ("ZFLAT", 3.00))}
+    got = run(db, et(D, 7, 32), calls, five=True)  # a later start in the slot, with Alpaca's bars
+    assert (got["built"], got["source"], got["yahoo_bars"], got["alpaca_bars"], got["listed"]) == (
+        "2026-12-08 07:30", "alpaca", 0, 2, 1)
+    assert calls.five_asks == [(["ZFLAT", "ZUP"], et(D, 4, 0), et(D, 7, 16))]  # in the band, to 16 minutes before
+    [b] = builds(db)
+    assert (b["source"], b["cutoff"], b["answered"], b["matched"], b["listed"]) == ("alpaca", et(D, 7, 16), 3, 1, 1)
+    zup = movers(db)["ZUP"]
+    assert (zup["first_price"], zup["first_price_at"], zup["last_active"]) == (Decimal("2.4"), et(D, 7, 15), 6)
+
+
+def test_a_build_on_yahoos_bars_says_so(db):
+    universe(db, ANSWERS)
+    calls = Calls(ANSWERS)
+    got = run(db, et(D, 7, 1), calls, five=True)
+    assert "source" not in got and calls.five_asks == [] and builds(db)[0]["source"] == "yahoo"

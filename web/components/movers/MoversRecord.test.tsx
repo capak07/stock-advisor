@@ -16,6 +16,7 @@ const build = (over: Partial<MoverBuild> = {}): MoverBuild => ({
   listed: 6,
   firstTime: 6,
   partial: false,
+  source: 'yahoo',
   settledAt: null,
   ...over,
 })

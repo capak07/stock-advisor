@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { MoversFold, MoversList } from './MoversList'
-import { NONE_LISTED_LINE, PARTIAL_LINE, morningsOf, type MoverBuild, type MoverRow, type MoversNowResult } from '@/lib/movers'
+import { ALPACA_LINE, NONE_LISTED_LINE, PARTIAL_LINE, REPLAY_LINE, morningsOf, type MoverBuild, type MoverRow, type MoversNowResult } from '@/lib/movers'
 
 // The card re-renders the page through the router when a newer list is stored (lib/movers watchNewest); rendering it
 // never does.
@@ -20,6 +20,7 @@ const build = (over: Partial<MoverBuild> = {}): MoverBuild => ({
   listed: 6,
   firstTime: 6,
   partial: false,
+  source: 'yahoo',
   settledAt: null,
   ...over,
 })
@@ -252,6 +253,13 @@ describe('MoversList', () => {
     // an earlier partial list does not mark the newest
     const early = { ...M, builds: M.builds.map((b) => (b.slot === '07:00' ? { ...b, partial: true } : b)) }
     expect(renderToStaticMarkup(<MoversList morning={early} now={AT_840} />)).not.toContain('mv-partial')
+  })
+
+  it('says when the newest list was built on Alpaca bars or replayed afterwards, and nothing for a Yahoo list', () => {
+    const from = (source: MoverBuild['source']) => ({ ...M, builds: M.builds.map((b) => ({ ...b, source })) })
+    expect(text(byId(renderToStaticMarkup(<MoversList morning={from('alpaca')} now={AT_840} />), 'mv-source'))).toBe(ALPACA_LINE)
+    expect(text(byId(renderToStaticMarkup(<MoversList morning={from('replay')} now={AT_840} />), 'mv-source'))).toBe(REPLAY_LINE)
+    expect(renderToStaticMarkup(<MoversList morning={M} now={AT_840} />)).not.toContain('mv-source')
   })
 })
 

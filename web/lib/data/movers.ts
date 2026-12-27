@@ -6,6 +6,7 @@ import {
   type MoverListKey,
   type MoverRow,
   type MoverSlot,
+  type MoverSource,
   type MoverStatus,
   type MoversData,
 } from '../movers'
@@ -32,6 +33,7 @@ type BuildDb = {
   listed: number
   first_time: number
   partial: boolean
+  source: unknown
   settled_at: string | null
 }
 
@@ -71,7 +73,10 @@ type RowDb = {
   news_checked_at: string | null
 }
 
-const BUILD_COLUMNS = 'day, slot, base_day, cutoff, universe, answered, matched, dropped_split, listed, first_time, partial, settled_at'
+const BUILD_COLUMNS = 'day, slot, base_day, cutoff, universe, answered, matched, dropped_split, listed, first_time, partial, source, settled_at'
+
+/** The build's source (migration 0042); anything else is read as Yahoo, the only source before it. */
+const toSource = (value: unknown): MoverSource => (value === 'alpaca' || value === 'replay' ? value : 'yahoo')
 
 const ROW_COLUMNS =
   'day, symbol, name, base_close, base_dollar, first_slot, first_rank, first_price, first_price_at, first_move, last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots, r_open, r_high, r_low, r_close, high_change, close_change, up30, up50, listed_high, listed_high_change, listed_high_at, status, news_title, news_url, news_at, news_checked_at'
@@ -88,6 +93,7 @@ const toBuild = (b: BuildDb): MoverBuild => ({
   listed: int(b.listed),
   firstTime: int(b.first_time),
   partial: b.partial,
+  source: toSource(b.source),
   settledAt: b.settled_at ?? null,
 })
 

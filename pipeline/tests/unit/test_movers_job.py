@@ -10,6 +10,7 @@ import pytest
 
 from advisor.daytrade.scan import Listing
 from advisor.extended.scan import Reading, Scan
+from advisor.flags.alpaca import SipBar
 from advisor.models import Market
 from advisor.movers import job
 from advisor.movers.job import Due, build, due_build, list_rows
@@ -135,6 +136,100 @@ def test_an_empty_universe_fails_before_any_scan():
     assert got == {"built": None, "universe": 0, "failed": "no active US stocks in symbols"}
 
 
+# --- a morning when Yahoo sends no pre-market bars (2026-12-24: every stock answered, none with a bar) ---
+
+
+class Stored:
+    """A connection whose only use is a transaction, and store.insert_build recorded instead of written."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.made: dict | None = None
+        self.rows: list[dict] = []
+        monkeypatch.setattr(job.store, "insert_build", self.insert)
+
+    def transaction(self):
+        return contextlib.nullcontext()
+
+    def insert(self, conn, made, rows):
+        self.made, self.rows = made, rows
+        return len(rows)
+
+
+def sip(day: date, start: tuple[int, int], end: tuple[int, int], close: float) -> list[SipBar]:
+    """Alpaca's five-minute bars from `start` to `end` (both included), each closing at `close`, starts in UTC."""
+    return [SipBar(et(day, hh, mm).astimezone(UTC), close, close, 1_000.0) for hh, mm, close in every5(start, end, close)]
+
+
+BLANK = {"AAA": answer(2.00, []), "BBB": answer(1.00, []), "BIG": answer(30.00, [])}  # a base, no pre-market bar
+BLANK_UNIVERSE = [Listing(s, Market.US, f"{s} Inc.") for s in BLANK]
+
+
+def no_splits(symbols):
+    return {}
+
+
+def test_yahoo_answers_without_pre_market_bars_fail_the_build_when_there_is_no_fallback():
+    got = build(None, DUE, BLANK_UNIVERSE, lambda symbols: Scan(BLANK), no_splits, lambda: et(D, 7, 33))
+    assert got == {"built": None, "universe": 3, "answered": 3, "partial": False, "yahoo_bars": 0,
+                   "failed": "Yahoo sent a pre-market bar for only 0 of 3 stocks"}  # conn None: nothing is written
+
+
+def test_a_morning_with_bars_for_2_percent_of_the_stocks_is_a_normal_build(monkeypatch):
+    answers = {f"S{k:02d}": answer(2.00, []) for k in range(49)}
+    answers["FLAT"] = answer(3.00, every5((7, 0), (7, 25), 3.00))  # 1 of 50 has a bar: 2%, not under it
+    stored = Stored(monkeypatch)
+    got = build(stored, DUE, [Listing(s, Market.US, s) for s in answers], lambda symbols: Scan(answers), no_splits,
+                lambda: et(D, 7, 33))
+    assert (got["built"], got["listed"]) == ("2026-12-08 07:30", 0) and "yahoo_bars" not in got
+    assert (stored.made["source"], stored.made["cutoff"]) == ("yahoo", DUE.cutoff)
+
+
+def test_without_yahoos_bars_the_list_is_built_on_alpacas_as_of_16_minutes_before(monkeypatch):
+    asked = []
+
+    def bars(symbols, start, end):
+        asked.append((list(symbols), start, end))
+        return {
+            # every bar from 6:30 to 7:25, up 20%: the bars from 7:15 on are not complete 16 minutes before 7:31
+            "AAA": [*sip(D, (6, 30), (7, 10), 2.40), *sip(D, (7, 15), (7, 25), 9.99)],
+            "BBB": sip(D, (7, 0), (7, 10), 1.50),  # up 50%, a trade in only 3 of the last 6 bars: not matched
+        }
+
+    stored = Stored(monkeypatch)
+    got = build(stored, DUE, BLANK_UNIVERSE, lambda symbols: Scan(BLANK), no_splits, lambda: et(D, 7, 33), bars=bars)
+    assert asked == [(["AAA", "BBB"], et(D, 4, 0), et(D, 7, 15))]  # BIG closed above the band: not asked
+    assert (got["built"], got["source"], got["yahoo_bars"], got["alpaca_bars"]) == ("2026-12-08 07:30", "alpaca", 0, 2)
+    assert (got["matched"], got["listed"]) == (1, 1)
+    assert (stored.made["source"], stored.made["cutoff"], stored.made["answered"]) == ("alpaca", et(D, 7, 15), 3)
+    assert stored.rows == [{"day": D, "symbol": "AAA", "name": "Synthetic", "base_close": 2.00,
+                            "base_dollar": 400_000.0, "rank": 1, "price": 2.40, "price_at": et(D, 7, 15),
+                            "move": pytest.approx(0.2), "active": 6}]
+
+
+def test_a_fallback_that_fails_or_has_too_few_bars_fails_the_build(monkeypatch):
+    def down(symbols, start, end):
+        raise RuntimeError("Alpaca down")
+
+    stored = Stored(monkeypatch)
+    got = build(stored, DUE, BLANK_UNIVERSE, lambda symbols: Scan(BLANK), no_splits, lambda: et(D, 7, 33), bars=down)
+    assert (got["failed"], got["fallback_error"]) == (
+        "Yahoo sent a pre-market bar for only 0 of 3 stocks", "RuntimeError: Alpaca down")
+    many = {f"S{k:02d}": answer(2.00, []) for k in range(60)}
+    got = build(stored, DUE, [Listing(s, Market.US, s) for s in many], lambda symbols: Scan(many), no_splits,
+                lambda: et(D, 7, 33), bars=lambda symbols, start, end: {"S00": sip(D, (6, 30), (7, 10), 2.40)})
+    assert got["failed"] == "Yahoo sent a pre-market bar for only 0 of 60 stocks, Alpaca for only 1 of 60"
+    assert stored.made is None and got["built"] is None
+
+
+def test_a_fallback_build_that_ends_at_the_open_writes_nothing(monkeypatch):
+    clock = iter([et(D, 9, 16), et(D, 9, 30)])  # after the scan, then after Alpaca's bars
+    stored = Stored(monkeypatch)
+    got = build(stored, Due(D, "09:00", J, et(D, 9, 14)), BLANK_UNIVERSE, lambda symbols: Scan(BLANK), no_splits,
+                lambda: next(clock), bars=lambda symbols, start, end: {"AAA": sip(D, (8, 20), (8, 55), 2.40),
+                                                                       "BBB": sip(D, (8, 20), (8, 55), 1.50)})
+    assert got["failed"] == "the scan ran past the 9:30 open" and stored.made is None
+
+
 # --- the headline check ---
 
 SINCE, UNTIL = et(J, 16, 0), et(D, 8, 37)
@@ -230,7 +325,7 @@ def test_main_prints_one_json_line_and_fails_only_on_a_failed_summary(monkeypatc
     assert json.loads(out) == summary
 
 
-def test_main_gives_the_settle_alpacas_one_minute_bars_and_the_build_yahoos_headlines(monkeypatch, capsys):
+def test_main_gives_the_settle_alpacas_minute_bars_and_the_build_headlines_and_the_fallback_bars(monkeypatch, capsys):
     seen = {}
     monkeypatch.setattr(job, "connect", lambda url: contextlib.nullcontext(object()))
     monkeypatch.setattr(job.alpaca, "from_env", lambda timeframe="5Min": f"the {timeframe} fetch")
@@ -242,7 +337,7 @@ def test_main_gives_the_settle_alpacas_one_minute_bars_and_the_build_yahoos_head
     monkeypatch.setattr(job, "run_job", fake)
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
     assert job.main() == 0
-    assert seen == {"news": job._yahoo_news, "minutes": "the 1Min fetch"}
+    assert seen == {"news": job._yahoo_news, "minutes": "the 1Min fetch", "bars": "the 5Min fetch"}
 
 
 def test_main_skips_with_exit_0_while_the_tables_are_missing(monkeypatch, capsys):

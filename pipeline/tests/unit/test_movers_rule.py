@@ -1,14 +1,15 @@
 """Pre-market movers: the reading's traded bars and the 5-of-6 activity rule, on made-up Yahoo answers."""
 
-from datetime import date
+from datetime import UTC, date
 
 import pytest
 
 from advisor.extended import rule as old
 from advisor.extended.rule import dollar_volume, move
 from advisor.extended.scan import pre_window, reading, traded_reading
+from advisor.flags.alpaca import SipBar
 from advisor.movers import rule
-from advisor.movers.rule import Candidate, bar_starts, candidate, matched, ranked
+from advisor.movers.rule import Candidate, bar_starts, candidate, matched, on_bars, ranked
 from advisor.spikes.rule import PRICE_MAX, PRICE_MIN
 from movers_data import D, J, answer, et, every5
 
@@ -146,3 +147,23 @@ def test_no_trade_after_the_listing_keeps_the_listed_price_and_no_time():
 def test_a_high_below_the_listed_price_is_stored_as_it_traded():
     got = rule.listed_high([sip(7, 6, 0.95, 0.9)], et(D, 7, 5), CLOSE_AT, 1.0)
     assert got["listed_high"] == 0.95 and got["listed_high_change"] == pytest.approx(-0.05)
+
+
+# --- a morning read on Alpaca's bars (Yahoo sent no pre-market bars) ---
+
+
+def five(hh: int, mm: int, close: float, ss: int = 0, day: date = D) -> SipBar:
+    return SipBar(et(day, hh, mm, ss).astimezone(UTC), close, close, 500.0)
+
+
+def test_alpacas_bars_are_read_as_yahoos_are_with_yahoos_base():
+    base = candidate(answer(2.00, [], volume=150_000.0), J, W)
+    bars = [five(3, 55, 9.0), five(16, 0, 9.0, day=J),  # before the pre-market; the session before
+            five(6, 55, 2.10), *(five(7, m, 2.40) for m in (0, 5, 10, 20, 25)),
+            five(7, 27, 9.0, 30), five(7, 30, 9.0), five(7, 15, 0.0)]  # off the grid; still forming at 7:31; no price
+    got = on_bars(base, bars, W)
+    assert got == candidate(answer(2.00, [(6, 55, 2.10), *((7, m, 2.40) for m in (0, 5, 10, 20, 25))],
+                                   volume=150_000.0), J, W)
+    assert (got.reading.price, got.reading.price_at, got.reading.active, got.last_active) == (2.40, et(D, 7, 30), 6, 5)
+    assert matched(got)
+    assert on_bars(base, [], W) == base and on_bars(got, [], W) == base  # no bar: no price, whatever it had

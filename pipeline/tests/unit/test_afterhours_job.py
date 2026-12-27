@@ -36,10 +36,11 @@ from advisor.extended.afterhours_rule import Scored410
 from advisor.extended.forecast import DAILY_REACH
 from advisor.extended.forecast_rule import DailyRow
 from advisor.extended.scan import Reading, Scan
+from advisor.flags.alpaca import SipBar
 from advisor.models import ET, Market
 from advisor.schedule import sessions_between
 
-FRI, T, T1 = date(2026, 12, 4), date(2026, 12, 7), date(2026, 12, 8)
+THU, FRI, T, T1 = date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 7), date(2026, 12, 8)
 WED, THANKS, BLACK_FRI, MON = date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27), date(2026, 11, 30)
 
 
@@ -284,6 +285,66 @@ def test_too_few_daily_bars_on_t_minus_1_fails():
     assert got["failed"] == "Yahoo's daily bars held T-1 for only 1 of 6 stocks" and got["daily_on_prev"] == 1
 
 
+# Yahoo's blank T-1 bar (2026-12-23: at 4:11 PM its daily bars held Tuesday's close for 12 of 3,079 stocks)
+
+
+class Fill:
+    """Alpaca's day fill: T-1's bar at 2.0 on 3,000,000 shares for every stock asked but those in `without`."""
+
+    def __init__(self, without: tuple[str, ...] = (), error: Exception | None = None) -> None:
+        self.without, self.error = without, error
+        self.asked: list[tuple[list[str], date]] = []
+
+    def __call__(self, symbols, day):
+        self.asked.append((list(symbols), day))
+        if self.error is not None:
+            raise self.error
+        return {s: SipBar(et(day, 0, 0).astimezone(UTC), 2.1, 2.0, 3e6) for s in symbols if s not in self.without}
+
+
+def blank_friday() -> tuple[dict, dict]:
+    """Six stocks: S0 with Friday's bar, S1 to S4 with bars through Thursday and T's, S5 with no daily bars."""
+    answers = {f"S{k}": answer(2.0, regular(2.0)) for k in range(6)}
+    rows = {s: [*daily_rows(2.0, through=THU), DailyRow(T, math.nan, 1e6)] for s in answers}
+    rows["S0"] = daily_rows(2.0)
+    del rows["S5"]
+    return answers, rows
+
+
+def test_yahoos_blank_t_minus_1_bars_are_filled_from_alpaca_and_the_night_is_built(monkeypatch):
+    answers, rows = blank_friday()
+    fetches, conn, fill = Fetches(answers, rows), Stored(monkeypatch), Fill(without=("S4",))
+    got = build(conn, NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: NOW, fill)
+    assert fill.asked == [(["S1", "S2", "S3", "S4"], FRI)]  # with daily bars, without Friday's; S5 has none to add to
+    assert (got["built"], got["daily_on_prev"], got["daily_filled"], got["scored"], got["partial"]) == (
+        "2026-12-07", 1, 3, 4, True)  # 4 of 6 hold Friday now: over 20%, under 80%
+    stored = {row["symbol"]: row for row in conn.nights[0][1]}
+    assert set(stored) == {"S0", "S1", "S2", "S3"}
+    assert (stored["S0"]["dollar_volume"], stored["S1"]["dollar_volume"]) == (2e6, 6e6)  # Friday's: Yahoo's, Alpaca's
+    assert stored["S1"]["day_change"] == stored["S0"]["day_change"] == pytest.approx(0.0)  # from Friday's close, 2.0
+
+
+def test_the_fill_is_not_asked_while_yahoo_holds_t_minus_1_for_80_percent(monkeypatch):
+    answers = {f"S{k}": answer(2.0, regular(2.0)) for k in range(5)}
+    rows = {s: daily_rows(2.0) for s in answers}
+    rows["S4"] = daily_rows(2.0, through=THU)  # 4 of 5: one stock without Friday's bar is its own affair
+    fetches, fill = Fetches(answers, rows), Fill()
+    got = build(Stored(monkeypatch), NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: NOW, fill)
+    assert fill.asked == [] and "daily_filled" not in got and (got["daily_on_prev"], got["partial"]) == (4, False)
+
+
+def test_a_fill_that_fails_or_gives_too_little_leaves_the_build_failed():
+    answers, rows = blank_friday()
+    fetches = Fetches(answers, rows)
+    down = Fill(error=RuntimeError("Alpaca down"))
+    got = build(None, NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: NOW, down)
+    assert got["failed"] == "Yahoo's daily bars held T-1 for only 1 of 6 stocks"
+    assert got["daily_fill_error"] == "RuntimeError: Alpaca down" and "daily_filled" not in got
+    none = Fill(without=("S1", "S2", "S3", "S4"))
+    got = build(None, NIGHT, listings(*answers), fetches.scanner, fetches.fetch, lambda: NOW, none)
+    assert (got["failed"], got["daily_filled"]) == ("Yahoo's daily bars held T-1 for only 1 of 6 stocks", 0)
+
+
 def test_a_daily_fetch_error_fails_with_its_name():
     fetches = Fetches({"AAA": answer(2.0, regular(2.0))}, error=RuntimeError("Yahoo down"))
     got = build(None, NIGHT, listings("AAA"), fetches.scanner, fetches.fetch, lambda: NOW)
@@ -493,8 +554,9 @@ class Job:
         monkeypatch.setattr(afterhours, "build", self.build)
         monkeypatch.setattr(afterhours, "settle", settle or self.settle)
 
-    def build(self, conn, night, universe, scanner, daily, now):
+    def build(self, conn, night, universe, scanner, daily, now, fill=None):
         self.events.append(("build", night.day))
+        self.fill = fill
         return {"built": night.day.isoformat(), "listed": 1}
 
     def settle(self, conn, now_utc, spark, daily):
@@ -504,10 +566,10 @@ class Job:
     def sleep(self, seconds):
         self.events.append(("sleep", seconds))
 
-    def run(self, now: datetime) -> dict:
+    def run(self, now: datetime, **more) -> dict:
         return afterhours.run_job(object(), now.astimezone(UTC), scanner=lambda s: Scan({}),
                                   spark=lambda s, r: Scan({}), daily=lambda s, a, b: {},
-                                  now=lambda: now.astimezone(UTC), sleep=self.sleep, clock=lambda: 0.0)
+                                  now=lambda: now.astimezone(UTC), sleep=self.sleep, clock=lambda: 0.0, **more)
 
 
 def test_it_waits_until_4_11_before_the_scan(monkeypatch):
@@ -520,6 +582,14 @@ def test_started_after_4_11_it_does_not_wait(monkeypatch):
     job = Job(monkeypatch)
     assert job.run(et(T, 16, 11, 30)) == {"built": "2026-12-07", "listed": 1, "settled": 0, "seconds": 0.0}
     assert job.events == [("build", T), ("settle",)]
+
+
+def test_the_run_gives_the_build_its_fill_and_none_without_one(monkeypatch):
+    job = Job(monkeypatch)
+    job.run(et(T, 16, 12))
+    assert job.fill is None
+    job.run(et(T, 16, 12), fill="the fill")
+    assert job.fill == "the fill"
 
 
 def test_a_failed_settle_is_named_and_the_night_is_still_built(monkeypatch):
@@ -542,8 +612,21 @@ def run_main(monkeypatch, capsys, run_job) -> tuple[int, dict]:
     return code, json.loads(out)
 
 
+def test_main_gives_the_run_alpacas_daily_bars_as_the_fill(monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(afterhours.alpaca, "from_env", lambda timeframe: f"the {timeframe} fetch")
+    monkeypatch.setattr(afterhours, "day_fill", lambda fetch: ("a fill on", fetch))
+
+    def run_job(conn, now_utc, **more):
+        seen.update(more)
+        return {"skipped": "nothing due"}
+
+    assert run_main(monkeypatch, capsys, run_job) == (0, {"skipped": "nothing due"})
+    assert seen == {"fill": ("a fill on", "the 1Day fetch")}
+
+
 def test_main_exits_0_and_says_so_while_the_tables_are_missing(monkeypatch, capsys):
-    def missing(conn, now_utc):
+    def missing(conn, now_utc, **more):
         raise psycopg.errors.UndefinedTable('relation "afterhours_forecast_days" does not exist')
 
     assert run_main(monkeypatch, capsys, missing) == (0, {"skipped": "tables missing: apply migration 0028"})
@@ -551,12 +634,12 @@ def test_main_exits_0_and_says_so_while_the_tables_are_missing(monkeypatch, caps
 
 def test_main_exits_1_on_a_failed_build(monkeypatch, capsys):
     summary = {"universe": 6, "failed": "the build ran past 4:45 PM", "settled": 0}
-    assert run_main(monkeypatch, capsys, lambda conn, now_utc: summary) == (1, summary)
+    assert run_main(monkeypatch, capsys, lambda conn, now_utc, **more: summary) == (1, summary)
 
 
 def test_main_exits_1_on_a_failed_settle(monkeypatch, capsys):
     summary = {"built": "2026-12-07", "listed": 34, "settle_failed": "RuntimeError: boom"}
-    assert run_main(monkeypatch, capsys, lambda conn, now_utc: summary) == (1, summary)
+    assert run_main(monkeypatch, capsys, lambda conn, now_utc, **more: summary) == (1, summary)
 
 
 @pytest.mark.parametrize("summary", [
@@ -565,4 +648,4 @@ def test_main_exits_1_on_a_failed_settle(monkeypatch, capsys):
     {"skipped": "nothing due", "settle_error": "HTTPError: 429", "open": 3},  # Yahoo: the rows wait
 ])
 def test_main_exits_0_when_nothing_is_due(monkeypatch, capsys, summary):
-    assert run_main(monkeypatch, capsys, lambda conn, now_utc: summary) == (0, summary)
+    assert run_main(monkeypatch, capsys, lambda conn, now_utc, **more: summary) == (0, summary)

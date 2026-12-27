@@ -1,5 +1,5 @@
-"""Every SQL statement of the Pre-market movers job (tables premarket_mover_builds and premarket_movers, migration
-0030).
+"""Every SQL statement of the Pre-market movers job (tables premarket_mover_builds and premarket_movers, migrations
+0030 and 0042).
 
 Functions take an open autocommit connection; the caller holds the transaction. SQL names come only from the
 column tuples here, never from a caller's keys.
@@ -15,8 +15,11 @@ import psycopg
 from advisor.extended.store import _checked
 
 # Every column the job sets when it stores a build's premarket_mover_builds row (first_time is set by insert_build).
+# `source` (migration 0042) is where the build's pre-market bars came from: 'yahoo', or 'alpaca' on a morning when
+# Yahoo sent none; a build stored without it is 'yahoo'.
 BUILD_COLUMNS = (
     "day", "slot", "base_day", "cutoff", "universe", "answered", "matched", "dropped_split", "listed", "partial",
+    "source",
 )
 # One listed stock as a build read it. A new premarket_movers row takes rank, price, price_at and move as both its
 # first_* and its last_* columns, active as last_active, and the build's slot as first_slot, last_slot and slots.

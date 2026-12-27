@@ -46,6 +46,7 @@ const BUILD = {
   listed: 8,
   first_time: 8,
   partial: false,
+  source: 'yahoo',
   settled_at: null,
 }
 
@@ -109,6 +110,24 @@ describe('loadMovers', () => {
     await expect(loadMovers(client)).resolves.toEqual({ mornings: [] })
   })
 
+  it("reads where a build's bars came from, and takes anything else as Yahoo", async () => {
+    const sources = async (source: unknown) => {
+      const { client } = fakeClient({
+        premarket_mover_builds: [
+          { data: [{ day: '2026-12-10' }], error: null },
+          { data: [{ ...BUILD, source }], error: null },
+        ],
+        premarket_movers: [{ data: [], error: null }],
+      })
+      return (await loadMovers(client))!.mornings[0].builds[0].source
+    }
+    expect(await sources('alpaca')).toBe('alpaca')
+    expect(await sources('replay')).toBe('replay')
+    expect(await sources('yahoo')).toBe('yahoo')
+    expect(await sources(undefined)).toBe('yahoo')
+    expect(await sources('guess')).toBe('yahoo')
+  })
+
   it('reads every build and every stock, with numbers for numerics, into mornings', async () => {
     const { client, calls } = fakeClient({
       premarket_mover_builds: [
@@ -134,6 +153,7 @@ describe('loadMovers', () => {
         listed: 8,
         firstTime: 8,
         partial: false,
+        source: 'yahoo',
         settledAt: null,
       },
     ])
@@ -178,6 +198,7 @@ describe('loadMovers', () => {
     const selects = calls.filter((c) => c.method === 'select').map((c) => String(c.args[0]))
     expect(selects.every((s) => !s.includes('*'))).toBe(true)
     expect(selects.some((s) => s.includes('dropped_split'))).toBe(true)
+    expect(selects.some((s) => s.includes('partial, source, settled_at'))).toBe(true)
     expect(selects.some((s) => s.includes('close_change'))).toBe(true)
     expect(selects.some((s) => s.includes('news_title, news_url, news_at, news_checked_at'))).toBe(true)
     expect(selects.some((s) => s.includes('listed_high, listed_high_change, listed_high_at'))).toBe(true)

@@ -26,6 +26,7 @@ import {
   moverNews,
   moverNow,
   newestBuild,
+  sourceLine,
   resultCell,
   stockSub,
   watchNewest,
@@ -257,10 +258,11 @@ function MoversTable({ shown, listed, labelledBy, now, testId }: { shown: MoverR
 }
 
 /** A morning's lists line, its two tables (or that nothing matched on its newest list), its foot line and, when its
- * newest list is partial, the partial line. */
+ * newest list is partial, the partial line; when that list was not built on Yahoo's live bars, the line that says so. */
 function Body({ morning, now, live, labelledBy }: { morning: MoverMorning; now: string; live: Now | null; labelledBy: string }) {
   const listed = listedRows(morning)
   const gone = goneRows(morning)
+  const source = sourceLine(morning)
   const goneId = `mv-${morning.day}-gone-h`
   return (
     <>
@@ -288,6 +290,11 @@ function Body({ morning, now, live, labelledBy }: { morning: MoverMorning; now: 
       {newestBuild(morning).partial && (
         <p className="sw-partial" data-testid="mv-partial">
           {PARTIAL_LINE}
+        </p>
+      )}
+      {source !== null && (
+        <p className="sw-partial" data-testid="mv-source">
+          {source}
         </p>
       )}
     </>

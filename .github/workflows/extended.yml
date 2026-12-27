@@ -53,6 +53,10 @@ jobs:
       - name: Settle and build the after-hours forecast
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Alpaca's free market data, for the session before's close when Yahoo's daily bar is still blank; without
+          # them the bar stays blank
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
         run: uv run python -m advisor.extended.afterhours
       - name: Settle and build the pre-market forecast
         if: ${{ !cancelled() }}  # the forecast does not depend on the after-hours forecast

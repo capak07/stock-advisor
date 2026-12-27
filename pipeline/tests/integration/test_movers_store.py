@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+import psycopg
 import pytest
 
 from advisor.models import ET
@@ -105,3 +106,15 @@ def test_a_day_whose_builds_listed_nothing_closes_without_rows(db):
     with db.transaction():
         assert store.insert_build(db, build("07:00", matched=0, listed=0), []) == 0
     assert store.open_rows(db, D) == [] and store.close_day(db, D) is True
+
+
+def test_a_builds_source_is_stored_and_is_yahoo_when_the_build_does_not_say(db):
+    with db.transaction():
+        assert store.insert_build(db, build("07:00", matched=0, listed=0), []) == 0
+        late = build("07:05", matched=0, listed=0, cutoff=et(D, 6, 50), source="alpaca")
+        assert store.insert_build(db, late, []) == 0
+    assert [(b["slot"], b["source"], b["cutoff"]) for b in builds(db)] == [
+        ("07:00", "yahoo", et(D, 7, 1)), ("07:05", "alpaca", et(D, 6, 50))]
+    db.execute("update premarket_mover_builds set source = 'replay' where slot = '07:00'")  # a seeded morning
+    with pytest.raises(psycopg.errors.CheckViolation), db.transaction():
+        store.insert_build(db, build("07:10", source="guess"), [])

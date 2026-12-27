@@ -19,6 +19,9 @@ The settle's high from the listing (owner 2026-12-23, `listed_high`) runs on one
 first whole minute after the list first showed the stock, so no trade from before the listing counts, through the
 last bar before the day's close, pre-market included; a high more than twice both its bar's close and the close
 before counts as that close (the After-hours flags' guard).
+
+On a morning when Yahoo's answers hold no pre-market bars (2026-12-24, an early close), a build reads each stock's
+bars from Alpaca's consolidated five-minute bars instead (`on_bars`): the base stays Yahoo's.
 """
 
 from collections.abc import Collection, Mapping, Sequence
@@ -28,7 +31,7 @@ from typing import Any
 
 from advisor.daytrade.bars import BAR_MIN
 from advisor.extended.rule import MOVE_MIN, confirmed, move
-from advisor.extended.scan import BAR, Reading, Window, traded_reading
+from advisor.extended.scan import BAR, RECENT, Reading, Window, traded_reading
 from advisor.flags.alpaca import SipBar
 from advisor.flags.results import BAD_PRINT_X
 from advisor.models import ET
@@ -68,6 +71,27 @@ def candidate(resp: Mapping[str, Any], base_day: date, window: Window) -> Candid
         return None
     found, starts = got
     return Candidate(found, last_active(frozenset(starts), window.cutoff))
+
+
+def on_bars(c: Candidate, bars: Sequence[SipBar], window: Window) -> Candidate:
+    """`c` with its price, its activity and its confirmation read from consolidated five-minute `bars` in place of
+    Yahoo's: the same bars as `candidate` reads (in the window, on the five-minute grid, complete at the cutoff, with
+    a price). The base, the volume and the name stay `c`'s. Without such a bar it has no price."""
+    traded: dict[datetime, float] = {}
+    for b in bars:
+        begins = b.start.astimezone(ET)
+        if not window.start <= begins < window.end or b.close <= 0:
+            continue
+        if begins.second or begins.microsecond or begins.minute % BAR_MIN or begins + BAR > window.cutoff:
+            continue
+        traded[begins] = b.close
+    r = c.reading
+    if not traded:
+        return Candidate(Reading(r.base_close, r.base_at, r.prev_close, r.volume, r.name), 0)
+    starts = sorted(traded)
+    priced = Reading(r.base_close, r.base_at, r.prev_close, r.volume, r.name, traded[starts[-1]], starts[-1] + BAR,
+                     len(starts), tuple(traded[s] for s in starts[-RECENT:]))
+    return Candidate(priced, last_active(frozenset(starts), window.cutoff))
 
 
 def matched(c: Candidate) -> bool:

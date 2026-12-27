@@ -99,7 +99,7 @@ test('the newest list shows when each stock first appeared, the lists that ran a
     'https://finance.yahoo.com/news/zm1.html',
   )
   await expect(rows(page).nth(1).getByTestId('mv-news')).toHaveText('No headline since the close')
-  await expect(goneRows(page).nth(0).getByTestId('mv-news')).toHaveCount(0)
+  await expect(goneRows(page).nth(1).getByTestId('mv-news')).toHaveCount(0)
   // the stub prices every stock at US$112 after a close of 100
   await expect(zm1.getByTestId('mv-now')).toContainText('US$112.00')
   await expect(zm1.getByTestId('mv-now-close')).toHaveText('+12.0% today')
@@ -108,12 +108,12 @@ test('the newest list shows when each stock first appeared, the lists that ran a
   await expect(zm1.getByTestId('mv-now-since')).toHaveClass(/\bgain\b/)
   await expect(zm1.getByTestId('mv-result')).toContainText('Not settled yet')
 
-  // the stocks no longer on the 8:30 list, the latest-dropped first, then by rank
+  // the stocks no longer on the 8:30 list, in the order they were first listed (ZM3 at 7:00, NOPE at 7:30)
   await expect(list(page).getByRole('heading', { name: 'No longer listed', level: 3 })).toBeVisible()
-  expect(await goneRows(page).locator('a.sym').allTextContents()).toEqual(['NOPE', 'ZM3'])
+  expect(await goneRows(page).locator('a.sym').allTextContents()).toEqual(['ZM3', 'NOPE'])
   await expect(goneRows(page).nth(0).getByTestId('mv-move')).toContainText('last on the 7:30 list')
   await expect(goneRows(page).nth(1).getByTestId('mv-move')).toContainText('last on the 7:30 list')
-  await expect(goneRows(page).nth(0).getByTestId('mv-now')).toHaveText(/No live price/)
+  await expect(goneRows(page).nth(1).getByTestId('mv-now')).toHaveText(/No live price/)
 
   await expect(list(page).getByTestId('mv-foot')).toHaveText('Yahoo answered for 5,412 of 5,588 stocks · the 8:00 list was not built.')
   await expect(list(page).getByTestId('mv-partial')).toHaveCount(0)
@@ -201,7 +201,7 @@ test('a settled morning shows its results, the record counts from the first-list
   // the notes, folded
   const notes = page.getByTestId('mv-notes')
   await expect(notes.locator('summary')).toHaveText(`Notes${NOTES.length} notes`)
-  await expect(notes.locator('summary')).toContainText('7 notes')
+  await expect(notes.locator('summary')).toContainText('8 notes')
   await expect(notes.getByText(NOTES[0])).toBeHidden()
   await notes.locator('summary').click()
   for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()

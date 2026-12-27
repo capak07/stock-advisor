@@ -138,7 +138,21 @@ describe('MoversList', () => {
     expect(zqt).not.toContain('mv-news') // never checked: no line
   })
 
-  it('shows the listed stocks in rank order: each one’s line, when it was first listed and its move', () => {
+  it('lists the stocks in the order they were first listed, numbered in that order (owner 2026-12-27)', () => {
+    const m = morningsOf(
+      [build({ slot: '07:30', cutoff: '2026-12-10T12:31:00Z' }), build()],
+      [
+        // the newer stock has the bigger move on the 7:30 list
+        row({ symbol: 'ZNEW', firstSlot: '07:30', firstRank: 1, lastSlot: '07:30', lastRank: 1, slots: ['07:30'] }),
+        row({ symbol: 'ZOLD', firstSlot: '07:00', firstRank: 1, lastSlot: '07:30', lastRank: 2, slots: ['07:00', '07:30'] }),
+      ],
+    )[0]
+    const html = renderToStaticMarkup(<MoversList morning={m} now={AT_840} />)
+    expect(symbols(html)).toEqual(['ZOLD', 'ZNEW'])
+    expect(rowsOf(html).map((r) => text(cellOf(r, 'mv-rank')))).toEqual(['1', '2'])
+  })
+
+  it('shows the listed stocks: each one’s line, when it was first listed and its move', () => {
     const html = renderToStaticMarkup(<MoversList morning={M} now={AT_840} />)
     const listed = html.split('No longer listed')[0]
     expect(symbols(listed)).toEqual(['ZCN', 'ZNW'])

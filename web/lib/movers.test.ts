@@ -6,6 +6,7 @@ import {
   EVERY_FIVE_FROM,
   FIVE_MINUTE_FROM,
   NOTES,
+  PAGE_LINE,
   SLOTS,
   buildsLine,
   cardTitle,
@@ -120,6 +121,26 @@ describe('a morning', () => {
       ['2026-12-10', 1],
       ['2026-12-09', 0],
     ])
+  })
+
+  it('orders both tables by when each stock was first listed, a new one at the bottom (owner 2026-12-27)', () => {
+    const m = morningsOf(
+      [build({ slot: '08:30' }), build(), build({ slot: '07:30' })],
+      [
+        // on the 8:30 list the newest stock has the biggest move, and the two 7:00 stocks have swapped places
+        row({ symbol: 'ZNEW', firstSlot: '08:30', firstRank: 1, lastRank: 1 }),
+        row({ symbol: 'ZMID', firstSlot: '07:30', firstRank: 3, lastRank: 2 }),
+        row({ symbol: 'ZB', firstSlot: '07:00', firstRank: 2, lastRank: 3 }),
+        row({ symbol: 'ZA', firstSlot: '07:00', firstRank: 1, lastRank: 4 }),
+        // no longer listed: ZG1 dropped last, ZG2 was listed first
+        row({ symbol: 'ZG1', firstSlot: '07:30', firstRank: 1, lastSlot: '07:30', lastRank: 1 }),
+        row({ symbol: 'ZG2', firstSlot: '07:00', firstRank: 3, lastSlot: '07:00', lastRank: 3 }),
+      ],
+    )[0]
+    // stocks first listed on the same list keep the order of their moves on it, biggest first
+    expect(listedRows(m).map((r) => r.symbol)).toEqual(['ZA', 'ZB', 'ZMID', 'ZNEW'])
+    expect(goneRows(m).map((r) => r.symbol)).toEqual(['ZG2', 'ZG1'])
+    expect(PAGE_LINE).toContain('In the order the stocks were first listed: each new one is added at the bottom.')
   })
 
   it('says which lists ran', () => {
@@ -361,17 +382,18 @@ describe('the record and earlier mornings', () => {
     expect(listedRows(none[0])).toEqual([])
   })
 
-  it('knows a missing table from any other error, and has seven notes', () => {
+  it('knows a missing table from any other error, and has eight notes', () => {
     expect(isMissingMovers({ code: 'PGRST205', message: "Could not find the table 'public.premarket_mover_builds' in the schema cache" })).toBe(
       true,
     )
     expect(isMissingMovers({ code: '42P01', message: 'relation "premarket_movers" does not exist' })).toBe(true)
     expect(isMissingMovers({ code: '42501', message: 'permission denied for table premarket_mover_builds' })).toBe(false)
     expect(isMissingMovers(null)).toBe(false)
-    expect(NOTES).toHaveLength(7)
+    expect(NOTES).toHaveLength(8)
     // one phrase from each note, in its place: a dropped or swapped note fails
     const phrases = [
       'Each list keeps the 30 biggest moves.',
+      'The order is a sort, not a rank, score or chance.',
       'Yahoo can be a little late.',
       'Yahoo gives no pre-market volume',
       'There is no dollar floor',

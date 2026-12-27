@@ -117,7 +117,7 @@ export interface MoversData {
 export const HEAD_LABEL = 'Under $20 · up 10% or more before the open'
 export const TITLE = 'Pre-market movers'
 export const PAGE_LINE =
-  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed every five minutes from 7:00 to 9:00 AM New York time. Rule matches, not picks; nothing is ordered."
+  "US stocks trading 10% or more above yesterday's close before the open, whatever they traded yesterday. Listed every five minutes from 7:00 to 9:00 AM New York time. In the order the stocks were first listed: each new one is added at the bottom. Rule matches, not picks; nothing is ordered."
 export const EMPTY_LINE = 'The first list comes at 7:00 AM New York time on the next trading day.'
 export const NOT_SET_UP_LINE = 'The lists are not set up yet.'
 export const NONE_LISTED_LINE = 'No stock matched on this list.'
@@ -136,6 +136,7 @@ export const EARLIER = 6
 
 export const NOTES = [
   "Listed: US stocks that closed between US$0.20 and US$20 the session before and now trade 10% or more above that close, with a trade in at least 5 of the last 6 five-minute bars and 2 of the last 3 traded bars 10% or more above it. Each list keeps the 30 biggest moves. Lists are built every five minutes from 7:00 to 9:00 AM New York time, and arrive a few minutes later; a list not built before the next list's time is never built afterwards.",
+  'The rows are in the order the stocks were first listed, each new one added at the bottom; stocks first listed on the same list are in the order of their moves on it, biggest first. # counts the rows. The order is a sort, not a rank, score or chance.',
   "The price is Yahoo's last trade in a finished five-minute bar when the list was built. Yahoo can be a little late.",
   'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
@@ -191,18 +192,24 @@ export function morningsOf(builds: readonly MoverBuild[], rows: readonly MoverRo
 
 export const newestBuild = (m: MoverMorning): MoverBuild => m.builds[m.builds.length - 1]
 
-/** The stocks on the newest list, by their rank on it. */
+/**
+ * The page's one order (owner 2026-12-27): by the list that first listed the stock, the earliest first, so a new stock
+ * lands at the bottom; stocks first listed on the same list by their rank on it (their moves then, biggest first),
+ * then the symbol. A sort, not a rank, score or chance.
+ */
+const byFirstListed = (a: MoverRow, b: MoverRow): number =>
+  slotIndex(a.firstSlot) - slotIndex(b.firstSlot) || a.firstRank - b.firstRank || (a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0)
+
+/** The stocks on the newest list, in the order they were first listed. */
 export const listedRows = (m: MoverMorning): MoverRow[] => {
   const slot = newestBuild(m).slot
-  return m.rows.filter((r) => r.lastSlot === slot).sort((a, b) => a.lastRank - b.lastRank)
+  return m.rows.filter((r) => r.lastSlot === slot).sort(byFirstListed)
 }
 
-/** The stocks no longer on the newest list: the latest-dropped first, then by their rank on their last list. */
+/** The stocks no longer on the newest list, in the order they were first listed. */
 export const goneRows = (m: MoverMorning): MoverRow[] => {
   const slot = newestBuild(m).slot
-  return m.rows
-    .filter((r) => r.lastSlot !== slot)
-    .sort((a, b) => slotIndex(b.lastSlot) - slotIndex(a.lastSlot) || a.lastRank - b.lastRank || (a.symbol < b.symbol ? -1 : 1))
+  return m.rows.filter((r) => r.lastSlot !== slot).sort(byFirstListed)
 }
 
 /** "7:30" */

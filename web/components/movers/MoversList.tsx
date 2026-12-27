@@ -164,13 +164,14 @@ function SubLine({ line, wordsLast = false }: { line: string; wordsLast?: boolea
   )
 }
 
-function Row({ row, listed, now }: { row: MoverRow; listed: boolean; now: Now | null }) {
+/** One stock's row; `place` is its place in the table, from 1 (the order is lib/movers listedRows: by first listing). */
+function Row({ row, place, listed, now }: { row: MoverRow; place: number; listed: boolean; now: Now | null }) {
   const first = firstListed(row)
   return (
     <tr role="row" data-testid={listed ? 'mv-row' : 'mv-gone-row'}>
       <td role="cell" className="ch-rk num" data-testid="mv-rank">
         {listed ? (
-          row.lastRank
+          place
         ) : (
           <span className="num sub">
             <span aria-hidden="true">—</span>
@@ -213,7 +214,8 @@ function Row({ row, listed, now }: { row: MoverRow; listed: boolean; now: Now | 
 }
 
 /**
- * A table of a morning's stocks: the newest list's (`listed`) by their rank on it, or those no longer on it. With
+ * A table of a morning's stocks, in the order given (the order they were first listed, each new one at the bottom):
+ * the newest list's (`listed`), numbered in that order, or those no longer on it. With
  * `now` (the newest morning, while a stock is open), a Price now column before the result. The lists' markup and
  * styles (styles/pages.css `.ch-table.sw-table`, `.xf-table` for the First listed column): where it has less room than
  * its columns need, each row becomes a stacked block, each value under its label (K).
@@ -248,8 +250,8 @@ function MoversTable({ shown, listed, labelledBy, now, testId }: { shown: MoverR
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {shown.map((row) => (
-            <Row key={row.symbol} row={row} listed={listed} now={now} />
+          {shown.map((row, i) => (
+            <Row key={row.symbol} row={row} place={i + 1} listed={listed} now={now} />
           ))}
         </tbody>
       </table>
@@ -308,7 +310,8 @@ const NEWEST_EVERY = 60_000
 
 /**
  * The newest morning, a card: its day and newest list, how many that list holds, its time and how many lists ran (at
- * `now`, the server's time, ISO); the lists line; the stocks on the newest list in rank order, each with its line
+ * `now`, the server's time, ISO); the lists line; the stocks on the newest list in the order they were first listed
+ * (owner 2026-12-27: each new one at the bottom), each with its line
  * (the close, US$ traded and bars traded), when it was first listed (that list, its price and move), its move on the
  * newest list and its result from the first-listed price; then the stocks no longer listed; then the foot line. While
  * any stock of the morning is open, with `refresh` (the page passes the server action `refreshMoversNow`), a Price now

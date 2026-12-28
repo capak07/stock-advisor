@@ -154,6 +154,7 @@ test('a settled morning shows its results, the record counts from the first-list
   await seedMover({
     symbol: 'ZS1', ...settled, highChange: 0.2, closeChange: 0.045, up30: true, up50: true,
     listedHigh: 150, listedHighChange: 0.5, listedHighAt: nyAt('2026-11-23', '08:06').toISOString(),
+    preHigh: 150, preHighChange: 0.5, preHighAt: nyAt('2026-11-23', '08:06').toISOString(),
   })
   await seedMover({ symbol: 'ZS2', firstRank: 2, baseDollar: 900_000, ...settled, highChange: 0.25, closeChange: -0.125, rOpen: 110, rHigh: 125, rLow: 85, rClose: 87.5 })
   await seedMover({ symbol: 'ZS3', firstRank: 3, status: 'void' })
@@ -172,6 +173,9 @@ test('a settled morning shows its results, the record counts from the first-list
   await expect(page.getByText('Up 50%', { exact: true })).toHaveCount(0)
   await expect(results.nth(1).getByTestId('mv-open')).toHaveText('from the open: high +13.6%, close −20.5%')
   await expect(results.nth(0).getByTestId('mv-open')).toHaveCount(0)
+  // the high from the listing to the 9:30 AM open; none for a stock settled without one-minute bars
+  await expect(results.nth(0).getByTestId('mv-pre')).toHaveText('listing to the open: high +50.0% at 8:05 AM')
+  await expect(results.nth(1).getByTestId('mv-pre')).toHaveCount(0)
   await expect(results.nth(2)).toContainText('Void: split')
   await expect(results.nth(3)).toContainText('No price')
   // every stock settled: no Price now and no Refresh
@@ -228,11 +232,13 @@ test('a settled morning with its results from the open never scrolls sideways', 
   await seedMover({
     symbol: 'ZS1', name: 'A Rather Long Company Name Holdings Inc', ...settled, highChange: 1.234, closeChange: -0.456, up30: true, up50: true,
     rOpen: 101.25, rHigh: 223.4, rClose: 54.4, listedHigh: 230, listedHighChange: 1.3, listedHighAt: nyAt('2026-11-23', '10:46').toISOString(),
+    preHigh: 212.5, preHighChange: 1.125, preHighAt: nyAt('2026-11-23', '09:13').toISOString(),
   })
   await seedMover({ symbol: 'ZS2', firstRank: 2, ...settled, highChange: 0.25, closeChange: -0.125, up30: false, up50: false, rOpen: 110, rHigh: 125, rClose: 87.5 })
   await page.goto('/movers')
   await expect(rows(page).first().getByTestId('mv-open')).toHaveText('from the open: high +120.6%, close −46.3%')
   await expect(rows(page).first().getByTestId('mv-listing')).toHaveText('from the listing: high +130.0% at 10:45 AM, close −45.6%')
+  await expect(rows(page).first().getByTestId('mv-pre')).toHaveText('listing to the open: high +112.5% at 9:12 AM')
 
   for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390, 360]) {
     await page.setViewportSize({ width, height: 900 })

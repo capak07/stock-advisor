@@ -85,9 +85,27 @@ function FromOpen({ line }: { line: string | null }) {
   )
 }
 
+/** The high between the listing and the 9:30 AM open (lib/movers preOpen), a muted line under the result: its label
+ * free to wrap, the high and its time (or "no trade") each kept whole, so a narrow column never scrolls sideways. */
+function PreOpen({ line }: { line: string | null }) {
+  if (line === null) return null
+  const [label, ...parts] = line.split(/(?<=:) | (?=at )/)
+  return (
+    <div className="sub num xf-start-sub" data-testid="mv-pre">
+      <span className="mv-wrap">{label}</span>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {' '}
+          <span>{part}</span>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
 /** A row's result (lib/movers resultCell): a muted text until settled; then the line from the listing, its high, the
  * high's time and the close each toned and kept whole, and the label free to wrap, so a phone's narrow column breaks
- * between them and never scrolls sideways; then the line from the open. */
+ * between them and never scrolls sideways; then the line from the listing to the open, then the line from the open. */
 function Result({ row }: { row: MoverRow }) {
   const cell = resultCell(row)
   if (cell.kind === 'text') return <span className="sub">{cell.text}</span>
@@ -111,6 +129,7 @@ function Result({ row }: { row: MoverRow }) {
         )}{' '}
         <span className={toneOf(cell.closeChange) || undefined}>{cell.close}</span>
       </div>
+      <PreOpen line={cell.pre} />
       <FromOpen line={cell.open} />
     </>
   )

@@ -92,6 +92,14 @@ export interface MoverRow {
   listedHighChange: number | null
   /** The end of that high's one-minute bar (ISO); null when nothing traded after the listing. */
   listedHighAt: string | null
+  /** The highest trade from that same first minute to the last minute before the 9:30 AM open (owner 2026-12-28),
+   * and its change over the first-listed price; the first-listed price itself, and 0, when nothing traded in
+   * between. Null until settled, and for a row settled without one-minute bars. Shown only: up30 and up50 do not
+   * read it. */
+  preHigh: number | null
+  preHighChange: number | null
+  /** The end of that high's one-minute bar (ISO); null when nothing traded between the listing and the open. */
+  preHighAt: string | null
   status: MoverStatus
   /** The newest Yahoo Finance headline published since the previous close, as of the latest check; null without one. */
   newsTitle: string | null
@@ -141,7 +149,7 @@ export const NOTES = [
   'Yahoo gives no pre-market volume, so the five-minute bars with a trade stand in for it.',
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
   "News: the newest Yahoo Finance headline for the stock published since the previous close, read when a list is built. It is not checked, and it may not be why the stock is moving. The list itself never reads the news.",
-  "Results run from the price when a stock first made a list: the highest trade from the first full minute after the list showed it to the 4:00 PM close, pre-market included, with the minute it traded, and the day's close. Under them, the day's high and close from the 9:30 AM open. A stock that split in between is void.",
+  "Results run from the price when a stock first made a list: the highest trade from the first full minute after the list showed it to the 4:00 PM close, pre-market included, with the minute it traded, and the day's close. Under them, the highest trade from the listing to the 9:30 AM open, then the day's high and close from the 9:30 AM open. A stock that split in between is void.",
   'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
 ] as const
 
@@ -338,7 +346,15 @@ export function moverNews(row: MoverRow): MoverNews | null {
 
 export type ResultCell =
   | { kind: 'text'; text: 'Not settled yet' | 'No price' | 'Void: split' }
-  | { kind: 'settled'; high: string | null; highChange: number | null; close: string; closeChange: number; open: string | null }
+  | {
+      kind: 'settled'
+      high: string | null
+      highChange: number | null
+      close: string
+      closeChange: number
+      pre: string | null
+      open: string | null
+    }
 
 /**
  * The same day measured from the regular open instead of the first-listed price (owner 2026-12-14: a big move is
@@ -352,6 +368,9 @@ export function fromOpen(row: MoverRow): string | null {
 
 const MINUTE_MS = 60_000
 
+/** "8:05 AM": the minute a high traded, from its one-minute bar's end (ISO) less a minute. */
+const tradedAt = (barEnd: string): string => etClock(new Date(Date.parse(barEnd) - MINUTE_MS).toISOString())
+
 /**
  * "high +62.0% at 8:05 AM": the high from the listing at the minute it traded (its one-minute bar's end, less a
  * minute), without a time when nothing traded after the listing; for a row settled without one-minute bars, the
@@ -359,16 +378,28 @@ const MINUTE_MS = 60_000
  */
 function listingHigh(row: MoverRow): { text: string; change: number } | null {
   if (row.listedHighChange !== null) {
-    const at = row.listedHighAt === null ? '' : ` at ${etClock(new Date(Date.parse(row.listedHighAt) - MINUTE_MS).toISOString())}`
+    const at = row.listedHighAt === null ? '' : ` at ${tradedAt(row.listedHighAt)}`
     return { text: `high ${pct(row.listedHighChange)}${at}`, change: row.listedHighChange }
   }
   return row.highChange === null ? null : { text: `high ${pct(row.highChange)}`, change: row.highChange }
 }
 
 /**
+ * The high between the listing and the 9:30 AM open, from the first-listed price (owner 2026-12-28): "listing to the
+ * open: high +18.0% at 8:42 AM", at the minute it traded; "listing to the open: no trade" when nothing traded in
+ * between. Null until settled, and for a row settled without one-minute bars.
+ */
+export function preOpen(row: MoverRow): string | null {
+  if (row.status !== 'settled' || row.preHighChange === null) return null
+  if (row.preHighAt === null) return 'listing to the open: no trade'
+  return `listing to the open: high ${pct(row.preHighChange)} at ${tradedAt(row.preHighAt)}`
+}
+
+/**
  * The Result cell: a text until settled; then the line from the listing ("from the listing: high +62.0% at 8:05 AM,
- * close −35.5%", both from the first-listed price), with the line from the open under it when the day's prices are
- * stored (owner 2026-12-23: the "Up 50%" word read as confusing).
+ * close −35.5%", both from the first-listed price), with the line from the listing to the open under it when that
+ * high is stored, then the line from the open when the day's prices are stored (owner 2026-12-23: the "Up 50%" word
+ * read as confusing).
  */
 export function resultCell(row: MoverRow): ResultCell {
   if (row.status === 'open') return { kind: 'text', text: 'Not settled yet' }
@@ -381,6 +412,7 @@ export function resultCell(row: MoverRow): ResultCell {
     highChange: high?.change ?? null,
     close: `close ${pct(row.closeChange)}`,
     closeChange: row.closeChange,
+    pre: preOpen(row),
     open: fromOpen(row),
   }
 }

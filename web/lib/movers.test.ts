@@ -30,6 +30,7 @@ import {
   recordOf,
   resultCell,
   fromOpen,
+  preOpen,
   sinceLabel,
   slotsOf,
   stockSub,
@@ -86,6 +87,9 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   listedHigh: null,
   listedHighChange: null,
   listedHighAt: null,
+  preHigh: null,
+  preHighChange: null,
+  preHighAt: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,
@@ -258,7 +262,7 @@ describe('a morning', () => {
       listedHigh: 1.62, listedHighChange: 0.62, listedHighAt: '2026-12-08T13:06:00Z',
     }
     expect(resultCell(row(settled))).toEqual({
-      kind: 'settled', high: 'high +62.0% at 8:05 AM', highChange: 0.62, close: 'close −35.5%', closeChange: -0.355, open: null,
+      kind: 'settled', high: 'high +62.0% at 8:05 AM', highChange: 0.62, close: 'close −35.5%', closeChange: -0.355, pre: null, open: null,
     })
     // nothing traded after the listing: the high stays the listed price, with no time
     expect(resultCell(row({ ...settled, listedHigh: 1, listedHighChange: 0, listedHighAt: null }))).toMatchObject({ high: 'high 0.0%', highChange: 0 })
@@ -287,6 +291,32 @@ describe('a morning', () => {
     expect(fromOpen(row({ ...gnln, status: 'open' }))).toBeNull()
     expect(fromOpen(row({ ...gnln, status: 'void' }))).toBeNull()
     expect(resultCell(row({ ...gnln, status: 'void' }))).toEqual({ kind: 'text', text: 'Void: split' })
+  })
+
+  it('adds the high from the listing to the open (owner 2026-12-28)', () => {
+    const settled = {
+      status: 'settled' as const, highChange: 0.25, closeChange: -0.355, up30: true, up50: true,
+      listedHigh: 1.62, listedHighChange: 0.62, listedHighAt: '2026-12-08T15:06:00Z',
+    }
+    // the highest trade before the 9:30 AM open, at the minute it traded: its one-minute bar ended 8:43 AM New York time
+    const before = row({ ...settled, preHigh: 0.9146, preHighChange: 0.18, preHighAt: '2026-12-08T13:43:00Z' })
+    expect(preOpen(before)).toBe('listing to the open: high +18.0% at 8:42 AM')
+    expect(resultCell(before)).toMatchObject({
+      kind: 'settled', high: 'high +62.0% at 10:05 AM', pre: 'listing to the open: high +18.0% at 8:42 AM',
+    })
+    // a high under the first-listed price is shown as it traded
+    expect(preOpen(row({ ...settled, preHigh: 0.7, preHighChange: -0.097, preHighAt: '2026-12-08T13:43:00Z' }))).toBe(
+      'listing to the open: high −9.7% at 8:42 AM',
+    )
+    // nothing traded between the listing and the open
+    expect(preOpen(row({ ...settled, preHigh: 0.7751, preHighChange: 0, preHighAt: null }))).toBe('listing to the open: no trade')
+    // settled without one-minute bars: no line
+    expect(preOpen(row(settled))).toBeNull()
+    expect(resultCell(row(settled))).toMatchObject({ pre: null })
+    // never for a stock not settled, or void
+    const stored = { preHigh: 0.9146, preHighChange: 0.18, preHighAt: '2026-12-08T13:43:00Z' }
+    expect(preOpen(row(stored))).toBeNull()
+    expect(preOpen(row({ ...stored, status: 'void' }))).toBeNull()
   })
 
   it('prices a stock now from its first-listed price, and not from a quote older than its listing', () => {
@@ -402,6 +432,7 @@ describe('the record and earlier mornings', () => {
       'Display only. A list of moves already happening, not a forecast.',
     ]
     phrases.forEach((phrase, i) => expect(NOTES[i]).toContain(phrase))
+    expect(NOTES[6]).toContain('the highest trade from the listing to the 9:30 AM open')
   })
 })
 

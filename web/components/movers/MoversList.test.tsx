@@ -55,6 +55,9 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   listedHigh: null,
   listedHighChange: null,
   listedHighAt: null,
+  preHigh: null,
+  preHighChange: null,
+  preHighAt: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,
@@ -231,6 +234,8 @@ describe('MoversList', () => {
     expect(html).not.toContain('Up 50%')
     // no open, high and close stored: no line from the open
     expect(html).not.toContain('mv-open')
+    // no high from the listing to the open stored: no line for it
+    expect(html).not.toContain('mv-pre')
   })
 
   it('adds the result from the open under the result (owner 2026-12-14)', () => {
@@ -248,6 +253,33 @@ describe('MoversList', () => {
     expect(cells[0]).toContain(
       '<div class="sub num xf-start-sub" data-testid="mv-open"><span>from the open:</span> <span>high +30.8%,</span> <span>close −13.5%</span></div>',
     )
+  })
+
+  it('adds the high from the listing to the open between the two lines (owner 2026-12-28)', () => {
+    const settled = {
+      status: 'settled' as const, firstPrice: 1.15, rOpen: 1.33, rHigh: 1.74, rLow: 1.02, rClose: 1.15, highChange: 0.513, closeChange: 0,
+      up30: true, up50: true, listedHigh: 1.74, listedHighChange: 0.513, listedHighAt: '2026-12-10T15:06:00Z',
+    }
+    const rows = [
+      row({ symbol: 'ZA', lastRank: 1, ...settled, preHigh: 1.357, preHighChange: 0.18, preHighAt: '2026-12-10T13:43:00Z' }),
+      // nothing traded between the listing and the open
+      row({ symbol: 'ZB', lastRank: 2, ...settled, preHigh: 1.15, preHighChange: 0, preHighAt: null }),
+      // settled without one-minute bars: no line
+      row({ symbol: 'ZC', lastRank: 3, ...settled, listedHigh: null, listedHighChange: null, listedHighAt: null }),
+    ]
+    const html = renderToStaticMarkup(<MoversList morning={{ ...M, rows }} now={AT_840} />)
+    const cells = rowsOf(html).map((r) => cellOf(r, 'mv-result'))
+    expect(cells.map(text)).toEqual([
+      'Resultfrom the listing: high +51.3% at 10:05 AM, close 0.0%listing to the open: high +18.0% at 8:42 AMfrom the open: high +30.8%, close −13.5%',
+      'Resultfrom the listing: high +51.3% at 10:05 AM, close 0.0%listing to the open: no tradefrom the open: high +30.8%, close −13.5%',
+      'Resultfrom the listing: high +51.3%, close 0.0%from the open: high +30.8%, close −13.5%',
+    ])
+    // muted, its label free to wrap, the high and its time each kept whole: a narrow column never scrolls sideways
+    expect(cells[0]).toContain(
+      '<div class="sub num xf-start-sub" data-testid="mv-pre"><span class="mv-wrap">listing to the open:</span> <span>high +18.0%</span> <span>at 8:42 AM</span></div>',
+    )
+    expect(cells[1]).toContain('<span class="mv-wrap">listing to the open:</span> <span>no trade</span></div>')
+    expect(cells[2]).not.toContain('mv-pre')
   })
 
   it('says when the newest list has no stock, with its lists line and no table', () => {

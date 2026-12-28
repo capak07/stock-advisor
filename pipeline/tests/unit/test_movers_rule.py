@@ -149,6 +149,32 @@ def test_a_high_below_the_listed_price_is_stored_as_it_traded():
     assert got["listed_high"] == 0.95 and got["listed_high_change"] == pytest.approx(-0.05)
 
 
+# --- the high from the listing to the open (owner 2026-12-28) ---
+
+OPEN_AT = et(D, 9, 30)
+
+
+def test_the_pre_high_runs_from_the_first_whole_minute_after_the_listing_through_the_last_bar_before_the_open():
+    bars = [sip(7, 1, 9.0, 1.0), sip(7, 2, 1.6, 1.5), sip(8, 5, 1.9, 1.7), sip(9, 29, 1.8, 1.6), sip(9, 30, 5.0, 4.0),
+            sip(10, 0, 6.0, 5.0)]
+    # listed at 7:01:30: the 7:01 bar holds trades from before the listing; the 9:30 bar is the regular session's
+    got = rule.pre_high(bars, et(D, 7, 1).replace(second=30), OPEN_AT, 1.25)
+    assert got == {"pre_high": 1.9, "pre_high_at": et(D, 8, 6), "pre_high_change": pytest.approx(1.9 / 1.25 - 1)}
+
+
+def test_no_trade_between_the_listing_and_the_open_keeps_the_listed_price_and_no_time():
+    got = rule.pre_high([sip(9, 0, 1.5, 1.4), sip(9, 30, 2.0, 1.9)], et(D, 9, 3), OPEN_AT, 1.2)
+    assert got == {"pre_high": 1.2, "pre_high_at": None, "pre_high_change": 0.0}
+
+
+def test_the_pre_high_keeps_the_bad_print_guard_and_a_high_below_the_listed_price():
+    bars = [sip(8, 0, 1.5, 1.4), sip(8, 1, 9.0, 1.45)]  # 9.0: over 2x its close and the one before
+    got = rule.pre_high(bars, et(D, 7, 59), OPEN_AT, 1.0)
+    assert (got["pre_high"], got["pre_high_at"]) == (1.5, et(D, 8, 1))
+    below = rule.pre_high([sip(7, 6, 0.95, 0.9)], et(D, 7, 5), OPEN_AT, 1.0)
+    assert below["pre_high"] == 0.95 and below["pre_high_change"] == pytest.approx(-0.05)
+
+
 # --- a morning read on Alpaca's bars (Yahoo sent no pre-market bars) ---
 
 

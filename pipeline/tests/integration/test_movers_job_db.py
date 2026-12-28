@@ -374,7 +374,26 @@ def test_a_failed_minute_fetch_waits_and_a_stock_without_minute_bars_keeps_the_r
     assert (got["settled"], got["open"], got["days_settled"]) == (2, 0, 1)
     zup, zcn = movers(db)["ZUP"], movers(db)["ZCN"]
     assert (zup["listed_high"], zup["listed_high_at"], zup["up50"]) == (None, None, True)  # the regular 3.60 is 1.5x
+    assert (zup["pre_high"], zup["pre_high_at"], zup["pre_high_change"]) == (None, None, None)
     assert (zcn["listed_high"], zcn["up30"]) == (Decimal("0.9"), False)
+
+
+def test_the_settle_adds_the_high_from_the_listing_to_the_open(db):
+    calls = Calls(ANSWERS)
+    listed_morning(db, calls)
+    calls.bars = [bar("ZUP", D, 3.70, 2.50), bar("ZCN", D, 1.00, 0.70)]
+    calls.minute_bars = {
+        # listed 7:01:30: 3.10 at 8:05 is the high before the open; the 9:30 bar and the day's 3.70 at 10:00 are after
+        "ZUP": [minute(7, 1, 9.00, 2.40), minute(8, 5, 3.10, 3.00), minute(9, 30, 3.40, 3.30), minute(10, 0, 3.70, 3.50)],
+        "ZCN": [minute(9, 45, 1.00, 0.90)],  # listed 7:44:30 at 0.80: no trade before the open
+    }
+    assert run(db, et(D, 16, 35), calls, minutes=True)["settled"] == 2
+    zup, zcn = movers(db)["ZUP"], movers(db)["ZCN"]
+    assert (zup["pre_high"], zup["pre_high_at"]) == (Decimal("3.1"), et(D, 8, 6))
+    assert float(zup["pre_high_change"]) == pytest.approx(3.10 / 2.40 - 1)
+    assert (zup["listed_high"], zup["listed_high_at"]) == (Decimal("3.7"), et(D, 10, 1))
+    assert (zup["up30"], zup["up50"]) == (True, True)  # still counted on the high from the listing to the close
+    assert (zcn["pre_high"], zcn["pre_high_at"], float(zcn["pre_high_change"])) == (Decimal("0.8"), None, 0.0)
 
 
 def test_without_a_minute_fetch_the_settle_is_unchanged(db):

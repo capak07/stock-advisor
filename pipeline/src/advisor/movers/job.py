@@ -35,7 +35,8 @@ are marked settled once none of its stocks is open. With a one-minute fetch (`ma
 bars when its keys are set), a settled stock also gets its high from the listing (`advisor.movers.rule.listed_high`:
 from the first whole minute after its list first showed it to the close, pre-market included), and up30 and up50
 count that high; a failed fetch makes the day's stocks wait (settled without it once they give up), and a stock the
-answer leaves out keeps the regular-session high.
+answer leaves out keeps the regular-session high. The same bars give its high from the listing to the 9:30 AM open
+(`advisor.movers.rule.pre_high`, owner 2026-12-28, migration 0043), which is only shown.
 
 Run as `python -m advisor.movers.job` with DATABASE_URL set. It prints one JSON summary line and exits 0 when nothing
 is due, when it built or settled, and while the tables are missing (`{"skipped": "tables missing: apply migration
@@ -83,7 +84,7 @@ from advisor.flags import alpaca
 from advisor.flags.alpaca import SipBar, SipFetch, error_line
 from advisor.models import ET, DailyBar, Market
 from advisor.movers import store
-from advisor.movers.rule import Candidate, candidate, listed_high, on_bars, ranked
+from advisor.movers.rule import Candidate, candidate, listed_high, on_bars, pre_high, ranked
 from advisor.run import runner_splits
 from advisor.runners.live import Splits
 from advisor.schedule import market_close_et, previous_sessions, sessions_after
@@ -367,10 +368,13 @@ def _minute_bars(
 
 
 def _with_listed_high(fields: dict, row: Mapping[str, Any], bars: Sequence[SipBar]) -> dict:
-    """A settled row's fields with its high from the listing, and up30 and up50 counted on that high."""
-    got = listed_high(bars, row["listed_at"], _close_of(row["result_day"]), float(row["price"]))
+    """A settled row's fields with its high from the listing, up30 and up50 counted on that high, and its high from
+    the listing to the 9:30 AM open (shown only: nothing is counted on it)."""
+    price = float(row["price"])
+    got = listed_high(bars, row["listed_at"], _close_of(row["result_day"]), price)
+    before = pre_high(bars, row["listed_at"], datetime.combine(row["result_day"], OPEN, tzinfo=ET), price)
     x = 1 + got["listed_high_change"]
-    return {**fields, **got, "up30": x >= UP30_X - TOLERANCE, "up50": x >= UP50_X - TOLERANCE}
+    return {**fields, **got, **before, "up30": x >= UP30_X - TOLERANCE, "up50": x >= UP50_X - TOLERANCE}
 
 
 def settle(

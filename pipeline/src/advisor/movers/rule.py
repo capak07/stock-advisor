@@ -18,7 +18,8 @@ are the caller's, as on the old lists. Nothing here places an order or says what
 The settle's high from the listing (owner 2026-12-23, `listed_high`) runs on one-minute consolidated bars from the
 first whole minute after the list first showed the stock, so no trade from before the listing counts, through the
 last bar before the day's close, pre-market included; a high more than twice both its bar's close and the close
-before counts as that close (the After-hours flags' guard).
+before counts as that close (the After-hours flags' guard). The high from the listing to the open (owner 2026-12-28,
+`pre_high`) is the same read ended at the last bar before the 9:30 AM open.
 
 On a morning when Yahoo's answers hold no pre-market bars (2026-12-24, an early close), a build reads each stock's
 bars from Alpaca's consolidated five-minute bars instead (`on_bars`): the base stays Yahoo's.
@@ -107,18 +108,17 @@ def ranked(found: Mapping[str, Candidate]) -> list[str]:
     return [symbol for _, symbol in sorted(moves, key=lambda x: (-x[0], x[1]))]
 
 
-def listed_high(bars: Sequence[SipBar], listed_at: datetime, close_at: datetime, price: float) -> dict:
-    """The high from the listing over one-minute `bars`, measured from the first-listed `price`: the highest guarded
-    high of the bars from the first whole minute at or after `listed_at` (a list shown at 7:01:30 counts from the 7:02
-    bar) to the last one starting before `close_at`, `listed_high_at` the end of its bar (the earliest on equal
-    highs); without such a bar the high stays `price` and has no time. A high below `price` is kept as it traded."""
+def _high_from(bars: Sequence[SipBar], listed_at: datetime, end: datetime) -> tuple[float | None, datetime | None]:
+    """The highest guarded high of the one-minute `bars` from the first whole minute at or after `listed_at` (a list
+    shown at 7:01:30 counts from the 7:02 bar) to the last one starting before `end`, and the end of its bar (the
+    earliest on equal highs); (None, None) without such a bar."""
     floor = listed_at.replace(second=0, microsecond=0)
     first = floor if floor == listed_at else floor + MINUTE
     best: float | None = None
     best_at: datetime | None = None
     prev_close: float | None = None
     for b in sorted(bars, key=lambda b: b.start):
-        if b.start >= close_at:
+        if b.start >= end:
             break
         if b.start >= first:
             bad = b.high > BAD_PRINT_X * b.close and (prev_close is None or b.high > BAD_PRINT_X * prev_close)
@@ -126,5 +126,23 @@ def listed_high(bars: Sequence[SipBar], listed_at: datetime, close_at: datetime,
             if best is None or h > best:
                 best, best_at = h, b.start + MINUTE
         prev_close = b.close
+    return best, best_at
+
+
+def listed_high(bars: Sequence[SipBar], listed_at: datetime, close_at: datetime, price: float) -> dict:
+    """The high from the listing over one-minute `bars`, measured from the first-listed `price`: the highest guarded
+    high of the bars from the first whole minute at or after `listed_at` (a list shown at 7:01:30 counts from the 7:02
+    bar) to the last one starting before `close_at`, `listed_high_at` the end of its bar (the earliest on equal
+    highs); without such a bar the high stays `price` and has no time. A high below `price` is kept as it traded."""
+    best, best_at = _high_from(bars, listed_at, close_at)
     high = price if best is None else best
     return {"listed_high": high, "listed_high_at": best_at, "listed_high_change": high / price - 1}
+
+
+def pre_high(bars: Sequence[SipBar], listed_at: datetime, open_at: datetime, price: float) -> dict:
+    """The high from the listing to the open (owner 2026-12-28): `listed_high` over the same bars, ended at the last
+    one starting before `open_at` (the 9:30 AM open), so no regular-session trade counts. Without a bar between the
+    listing and the open the high stays `price` and has no time."""
+    best, best_at = _high_from(bars, listed_at, open_at)
+    high = price if best is None else best
+    return {"pre_high": high, "pre_high_at": best_at, "pre_high_change": high / price - 1}

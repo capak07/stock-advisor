@@ -63,6 +63,9 @@ type RowDb = {
   listed_high: unknown
   listed_high_change: unknown
   listed_high_at: string | null
+  pre_high: unknown
+  pre_high_change: unknown
+  pre_high_at: string | null
   close_change: unknown
   up30: boolean | null
   up50: boolean | null
@@ -79,7 +82,7 @@ const BUILD_COLUMNS = 'day, slot, base_day, cutoff, universe, answered, matched,
 const toSource = (value: unknown): MoverSource => (value === 'alpaca' || value === 'replay' ? value : 'yahoo')
 
 const ROW_COLUMNS =
-  'day, symbol, name, base_close, base_dollar, first_slot, first_rank, first_price, first_price_at, first_move, last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots, r_open, r_high, r_low, r_close, high_change, close_change, up30, up50, listed_high, listed_high_change, listed_high_at, status, news_title, news_url, news_at, news_checked_at'
+  'day, symbol, name, base_close, base_dollar, first_slot, first_rank, first_price, first_price_at, first_move, last_slot, last_rank, last_price, last_price_at, last_move, last_active, slots, r_open, r_high, r_low, r_close, high_change, close_change, up30, up50, listed_high, listed_high_change, listed_high_at, pre_high, pre_high_change, pre_high_at, status, news_title, news_url, news_at, news_checked_at'
 
 const toBuild = (b: BuildDb): MoverBuild => ({
   day: b.day,
@@ -126,6 +129,9 @@ const toRow = (r: RowDb): MoverRow => ({
   listedHigh: num(r.listed_high),
   listedHighChange: num(r.listed_high_change),
   listedHighAt: r.listed_high_at ?? null,
+  preHigh: num(r.pre_high),
+  preHighChange: num(r.pre_high_change),
+  preHighAt: r.pre_high_at ?? null,
   status: r.status,
   newsTitle: r.news_title ?? null,
   newsUrl: r.news_url ?? null,

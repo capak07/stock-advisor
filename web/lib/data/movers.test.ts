@@ -80,6 +80,9 @@ const ROW = {
   listed_high: null,
   listed_high_change: null,
   listed_high_at: null,
+  pre_high: null,
+  pre_high_change: null,
+  pre_high_at: null,
   status: 'open',
   news_title: 'Zcn wins a contract',
   news_url: 'https://finance.yahoo.com/news/z.html',
@@ -187,6 +190,9 @@ describe('loadMovers', () => {
         listedHigh: null,
         listedHighChange: null,
         listedHighAt: null,
+        preHigh: null,
+        preHighChange: null,
+        preHighAt: null,
         status: 'open',
         newsTitle: 'Zcn wins a contract',
         newsUrl: 'https://finance.yahoo.com/news/z.html',
@@ -202,6 +208,7 @@ describe('loadMovers', () => {
     expect(selects.some((s) => s.includes('close_change'))).toBe(true)
     expect(selects.some((s) => s.includes('news_title, news_url, news_at, news_checked_at'))).toBe(true)
     expect(selects.some((s) => s.includes('listed_high, listed_high_change, listed_high_at'))).toBe(true)
+    expect(selects.some((s) => s.includes('pre_high, pre_high_change, pre_high_at'))).toBe(true)
   })
 
   it('gives numbers for a settled stock', async () => {
@@ -219,6 +226,9 @@ describe('loadMovers', () => {
       listed_high: '1.5',
       listed_high_change: '0.9352',
       listed_high_at: '2026-12-10T13:06:00+00:00',
+      pre_high: '0.9146',
+      pre_high_change: '0.18',
+      pre_high_at: '2026-12-10T13:43:00+00:00',
       status: 'settled',
     }
     const { client } = fakeClient({
@@ -243,6 +253,9 @@ describe('loadMovers', () => {
       listedHigh: 1.5,
       listedHighChange: 0.9352,
       listedHighAt: '2026-12-10T13:06:00+00:00',
+      preHigh: 0.9146,
+      preHighChange: 0.18,
+      preHighAt: '2026-12-10T13:43:00+00:00',
       status: 'settled',
     })
   })

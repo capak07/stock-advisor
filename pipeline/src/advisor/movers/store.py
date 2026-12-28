@@ -33,6 +33,7 @@ ROW_COLUMNS = (
 SETTLE_FIELDS = (
     "r_open", "r_high", "r_low", "r_close", "high_change", "close_change", "up30", "up50", "status",
     "listed_high", "listed_high_at", "listed_high_change",
+    "pre_high", "pre_high_at", "pre_high_change",  # the high from the listing to the open (migration 0043)
 )
 
 _UPSERT_ROW = """

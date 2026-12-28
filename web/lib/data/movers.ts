@@ -1,9 +1,14 @@
 import 'server-only'
+import type { PremarketStatus } from '../premarket'
 import {
+  EARLIER,
   isMissingMovers,
   morningsOf,
+  pillsOf,
   type MoverBuild,
   type MoverListKey,
+  type MoverPick,
+  type MoverPill,
   type MoverRow,
   type MoverSlot,
   type MoverSource,
@@ -11,7 +16,7 @@ import {
   type MoversData,
 } from '../movers'
 import type { Supabase } from '../supabase/server'
-import { fetchAll } from './fetch'
+import { fetchAll, must } from './fetch'
 
 const num = (value: unknown): number | null => {
   if (value === null || value === undefined) return null
@@ -100,7 +105,38 @@ const toBuild = (b: BuildDb): MoverBuild => ({
   settledAt: b.settled_at ?? null,
 })
 
-const toRow = (r: RowDb): MoverRow => ({
+/** One `plus5_picks` row, as the pills read it (lib/movers pillsOf). */
+type PickDb = {
+  day: string
+  rank: number
+  symbol: string
+  model_rank: number | null
+  premarket_status: PremarketStatus | null
+  premarket_move: unknown
+}
+
+const PICK_COLUMNS = 'day, rank, symbol, model_rank, premarket_status, premarket_move'
+
+const toPick = (p: PickDb): MoverPick => ({
+  day: p.day,
+  symbol: p.symbol,
+  rank: p.rank,
+  modelRank: p.model_rank ?? null,
+  premarketStatus: p.premarket_status ?? null,
+  premarketMove: num(p.premarket_move),
+})
+
+/**
+ * The +5% Chance picks of the mornings the page shows (the newest and the EARLIER before it), for their pills: 30 a
+ * morning at most, so one page of rows. Nothing is asked with no morning.
+ */
+async function loadPicks(supabase: Supabase, builds: readonly MoverBuild[]): Promise<MoverPick[]> {
+  const days = [...new Set(builds.map((b) => b.day))].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).slice(0, 1 + EARLIER)
+  if (days.length === 0) return []
+  return (must(await supabase.from('plus5_picks').select(PICK_COLUMNS).in('day', days)) as PickDb[]).map(toPick)
+}
+
+const toRow = (r: RowDb, pill: MoverPill | null): MoverRow => ({
   day: r.day,
   symbol: r.symbol,
   name: r.name ?? null,
@@ -132,6 +168,7 @@ const toRow = (r: RowDb): MoverRow => ({
   preHigh: num(r.pre_high),
   preHighChange: num(r.pre_high_change),
   preHighAt: r.pre_high_at ?? null,
+  pill,
   status: r.status,
   newsTitle: r.news_title ?? null,
   newsUrl: r.news_url ?? null,
@@ -141,8 +178,10 @@ const toRow = (r: RowDb): MoverRow => ({
 
 /**
  * The Pre-market movers page: every morning stored, newest first, with its builds and stocks (the record counts every
- * settled morning). Null when the tables are missing (migration 0030 not applied yet): the page then says the lists
- * are not set up yet. Any other error throws, and the page says so.
+ * settled morning), each stock of a shown morning with its pill on that morning's +5% Chance list (owner 2026-12-28;
+ * those picks are read once the builds name the mornings, while the stocks are still loading). Null when the tables
+ * are missing (migration 0030 not applied yet): the page then says the lists are not set up yet. Any other error
+ * throws, and the page says so.
  */
 export async function loadMovers(supabase: Supabase): Promise<MoversData | null> {
   const first = await supabase.from('premarket_mover_builds').select('day').limit(1)
@@ -151,15 +190,21 @@ export async function loadMovers(supabase: Supabase): Promise<MoversData | null>
     throw new Error(first.error.message)
   }
   if ((first.data ?? []).length === 0) return { mornings: [] }
-  const [builds, rows] = await Promise.all([
-    fetchAll((from, to) =>
-      supabase
-        .from('premarket_mover_builds')
-        .select(BUILD_COLUMNS)
-        .order('day', { ascending: false })
-        .order('slot')
-        .range(from, to),
-    ),
+  const listed = async () => {
+    const builds = (
+      (await fetchAll((from, to) =>
+        supabase
+          .from('premarket_mover_builds')
+          .select(BUILD_COLUMNS)
+          .order('day', { ascending: false })
+          .order('slot')
+          .range(from, to),
+      )) as BuildDb[]
+    ).map(toBuild)
+    return { builds, pills: pillsOf(await loadPicks(supabase, builds)) }
+  }
+  const [{ builds, pills }, rows] = await Promise.all([
+    listed(),
     fetchAll((from, to) =>
       supabase
         .from('premarket_movers')
@@ -169,7 +214,7 @@ export async function loadMovers(supabase: Supabase): Promise<MoversData | null>
         .range(from, to),
     ),
   ])
-  return { mornings: morningsOf((builds as BuildDb[]).map(toBuild), (rows as RowDb[]).map(toRow)) }
+  return { mornings: morningsOf(builds, (rows as RowDb[]).map((r) => toRow(r, pills[r.day]?.[r.symbol] ?? null))) }
 }
 
 /**

@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
+import { BEST_HISTORY, STRONG_HISTORY } from './chance'
 import {
   ALPACA_LINE,
   REPLAY_LINE,
   sourceLine,
   EVERY_FIVE_FROM,
   FIVE_MINUTE_FROM,
+  MOVER_BEST_LINE,
+  MOVER_STRONG_LINE,
   NOTES,
   PAGE_LINE,
+  PILL_LABEL,
+  PILL_LINE,
   SLOTS,
   buildsLine,
   cardTitle,
@@ -27,6 +32,7 @@ import {
   moverNews,
   moverNow,
   newestBuild,
+  pillsOf,
   recordOf,
   resultCell,
   fromOpen,
@@ -37,6 +43,7 @@ import {
   watchNewest,
   type MoverBuild,
   type MoverListKey,
+  type MoverPick,
   type MoverRow,
   type MoversNowResult,
 } from './movers'
@@ -90,6 +97,7 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   preHigh: null,
   preHighChange: null,
   preHighAt: null,
+  pill: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,
@@ -412,14 +420,14 @@ describe('the record and earlier mornings', () => {
     expect(listedRows(none[0])).toEqual([])
   })
 
-  it('knows a missing table from any other error, and has eight notes', () => {
+  it('knows a missing table from any other error, and has nine notes', () => {
     expect(isMissingMovers({ code: 'PGRST205', message: "Could not find the table 'public.premarket_mover_builds' in the schema cache" })).toBe(
       true,
     )
     expect(isMissingMovers({ code: '42P01', message: 'relation "premarket_movers" does not exist' })).toBe(true)
     expect(isMissingMovers({ code: '42501', message: 'permission denied for table premarket_mover_builds' })).toBe(false)
     expect(isMissingMovers(null)).toBe(false)
-    expect(NOTES).toHaveLength(8)
+    expect(NOTES).toHaveLength(9)
     // one phrase from each note, in its place: a dropped or swapped note fails
     const phrases = [
       'Each list keeps the 30 biggest moves.',
@@ -429,10 +437,66 @@ describe('the record and earlier mornings', () => {
       'There is no dollar floor',
       'The list itself never reads the news.',
       'A stock that split in between is void.',
+      "Best and Strong beside a stock are its pills on the morning's +5% Chance list",
       'Display only. A list of moves already happening, not a forecast.',
     ]
     phrases.forEach((phrase, i) => expect(NOTES[i]).toContain(phrase))
     expect(NOTES[6]).toContain('the highest trade from the listing to the 9:30 AM open')
+  })
+})
+
+describe('pillsOf (owner 2026-12-28)', () => {
+  /** A +5% Chance pick as the pills read it. Default: ZA, #1 on Dec 10, the model's #2, up 90% before the open. */
+  const pick = (over: Partial<MoverPick> = {}): MoverPick => ({
+    day: '2026-12-10',
+    symbol: 'ZA',
+    rank: 1,
+    modelRank: 2,
+    premarketStatus: 'priced',
+    premarketMove: 0.9,
+    ...over,
+  })
+  /** A morning ranked by the pre-market move: ZA (Best), ZB (Strong), ZC outside the model's top 10, ZD up 19.98%. */
+  const morning = (day = '2026-12-10'): MoverPick[] => [
+    pick({ day }),
+    pick({ day, symbol: 'ZB', rank: 2, modelRank: 8, premarketMove: 0.3 }),
+    pick({ day, symbol: 'ZC', rank: 3, modelRank: 20, premarketMove: 0.25 }),
+    pick({ day, symbol: 'ZD', rank: 4, modelRank: 4, premarketMove: 0.1998 }),
+  ]
+
+  it("marks a morning's Best pick and its other Strong stocks, by day and symbol", () => {
+    expect(pillsOf(morning())).toEqual({ '2026-12-10': { ZA: 'best', ZB: 'strong' } })
+  })
+
+  it('keeps each morning apart', () => {
+    // Dec 11: the #1 is outside the model's top 5, so it is Strong, not Best
+    const next = morning('2026-12-11').map((p) => (p.symbol === 'ZA' ? { ...p, modelRank: 6 } : p))
+    expect(pillsOf([...next, ...morning()])).toEqual({
+      '2026-12-10': { ZA: 'best', ZB: 'strong' },
+      '2026-12-11': { ZA: 'strong', ZB: 'strong' },
+    })
+  })
+
+  it('has no Best on a morning not ranked by the pre-market move, and no pill without readings', () => {
+    // fewer than 80% answered: that list fell back to the model's order
+    const fallback = morning().map((p, i) => (i > 0 ? { ...p, premarketStatus: 'failed' as const, premarketMove: null } : p))
+    expect(pillsOf(fallback)).toEqual({ '2026-12-10': { ZA: 'strong' } })
+    const before = morning().map((p) => ({ ...p, modelRank: null, premarketStatus: null, premarketMove: null }))
+    expect(pillsOf(before)).toEqual({})
+    expect(pillsOf([])).toEqual({})
+  })
+
+  it("says in each pill's tooltip that it is the +5% Chance pill, with that page's history", () => {
+    expect(MOVER_BEST_LINE).toContain("Best: the #1 on the morning's +5% Chance list")
+    expect(MOVER_BEST_LINE).toContain(BEST_HISTORY)
+    expect(MOVER_BEST_LINE).toContain('Past days, not a forecast.')
+    expect(MOVER_STRONG_LINE).toContain("Strong: a stock on the morning's +5% Chance list")
+    expect(MOVER_STRONG_LINE).toContain(STRONG_HISTORY)
+    // "here" on +5% Chance means that page
+    expect(MOVER_BEST_LINE).not.toContain(' here')
+    expect(MOVER_STRONG_LINE).not.toContain(' here')
+    expect(PILL_LABEL).toEqual({ best: 'Best', strong: 'Strong' })
+    expect(PILL_LINE).toEqual({ best: MOVER_BEST_LINE, strong: MOVER_STRONG_LINE })
   })
 })
 

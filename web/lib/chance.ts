@@ -194,7 +194,7 @@ const MIN_ANSWERED = 0.8
  * answered (the pipeline's rule, advisor/plus5/live MIN_ANSWERED). False on a fallback morning (the model's
  * order) and on rows from before the reading. Given only a morning's settled picks, the share is of those.
  */
-export function rankedByPremarket(picks: ChancePick[]): boolean {
+export function rankedByPremarket(picks: readonly Pick<ChancePick, 'premarketStatus'>[]): boolean {
   const read = picks.filter((p) => p.premarketStatus !== null)
   if (read.length === 0) return false
   const answered = read.filter((p) => p.premarketStatus === 'priced' || p.premarketStatus === 'no_trades').length
@@ -266,16 +266,22 @@ export const BEST_MOVE = 0.2
 /** Best's model rank: in the model's top 5. */
 export const BEST_MODEL_TOP = 5
 
+/** What a pick's Best and Strong tests read (`bestOf`, `isStrong`): the movers page reads these four alone. */
+export type PillPick = Pick<ChancePick, 'rank' | 'modelRank' | 'premarketStatus' | 'premarketMove'>
+
+/** The replay that found Best, as a sentence: in the Best pill's tooltip here and on the movers page (lib/movers). */
+export const BEST_HISTORY =
+  'In a six-year replay (2021 to Oct 2026, about one morning in six) its high reached +10% above the open on 74% of picks, +15% on 63% and +20% on 49%.'
+
 /** Under the record and in the Best pill's tooltip: what Best is, the replay that found it, and its limit. */
-export const BEST_LINE =
-  "Best: the #1 here when it is also in the model's top 5 and was up 20% or more before the open. In a six-year replay (2021 to Oct 2026, about one morning in six) its high reached +10% above the open on 74% of picks, +15% on 63% and +20% on 49%. The rule was found after looking at that data, so this live record is the real test."
+export const BEST_LINE = `Best: the #1 here when it is also in the model's top 5 and was up 20% or more before the open. ${BEST_HISTORY} The rule was found after looking at that data, so this live record is the real test.`
 
 /**
  * A morning's Best pick (owner 2026-12-15): its #1 by the pre-market move, on a morning ranked by it
  * (`rankedByPremarket`), when that pick is also in the model's top 5 and its priced pre-market move is +20% or more.
  * Null otherwise: a fallback morning, rows from before the reading, or a #1 that misses either test.
  */
-export function bestOf(morning: ChancePick[]): ChancePick | null {
+export function bestOf<P extends PillPick>(morning: readonly P[]): P | null {
   if (!rankedByPremarket(morning)) return null
   const top = morning.find((p) => p.rank === 1)
   if (!top || top.modelRank === null || top.modelRank > BEST_MODEL_TOP) return null
@@ -315,16 +321,19 @@ export const STRONG_MOVE = 0.2
 /** Strong's model rank: in the model's top 10. */
 export const STRONG_MODEL_TOP = 10
 
+/** The check that tested Strong and its limit: in the Strong pill's tooltip here and on the movers page (lib/movers). */
+export const STRONG_HISTORY =
+  "The rule was set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: there its stocks' high reached +10% above the open on 66%, +15% on 53% and +20% on 43% (41% to 46% in every year; the whole list of 30: 17%). Past days, not a forecast."
+
 /** Under the record and in the Strong pill's tooltip: what Strong is, the replay that tested it, and its limit. */
-export const STRONG_LINE =
-  "Strong: any stock here in the model's top 10 that was up 20% or more before the open (Best is the strictest of them). The rule was set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: there its stocks' high reached +10% above the open on 66%, +15% on 53% and +20% on 43% (41% to 46% in every year; the whole list of 30: 17%). Past days, not a forecast."
+export const STRONG_LINE = `Strong: any stock here in the model's top 10 that was up 20% or more before the open (Best is the strictest of them). ${STRONG_HISTORY}`
 
 /**
  * A Strong stock (owner 2026-12-15): in the model's top 10 with a priced pre-market move of +20% or more. Per stock,
  * on any morning and at any rank here (the page's order does not matter); rows from before the pre-market reading
  * have no model rank, so never.
  */
-export function isStrong(p: ChancePick): boolean {
+export function isStrong(p: PillPick): boolean {
   if (p.modelRank === null || p.modelRank > STRONG_MODEL_TOP) return false
   return p.premarketStatus === 'priced' && p.premarketMove !== null && p.premarketMove >= STRONG_MOVE
 }

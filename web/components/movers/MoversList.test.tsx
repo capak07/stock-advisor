@@ -1,7 +1,18 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { MoversFold, MoversList } from './MoversList'
-import { ALPACA_LINE, NONE_LISTED_LINE, PARTIAL_LINE, REPLAY_LINE, morningsOf, type MoverBuild, type MoverRow, type MoversNowResult } from '@/lib/movers'
+import {
+  ALPACA_LINE,
+  MOVER_BEST_LINE,
+  MOVER_STRONG_LINE,
+  NONE_LISTED_LINE,
+  PARTIAL_LINE,
+  REPLAY_LINE,
+  morningsOf,
+  type MoverBuild,
+  type MoverRow,
+  type MoversNowResult,
+} from '@/lib/movers'
 
 // The card re-renders the page through the router when a newer list is stored (lib/movers watchNewest); rendering it
 // never does.
@@ -58,6 +69,7 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   preHigh: null,
   preHighChange: null,
   preHighAt: null,
+  pill: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,
@@ -280,6 +292,25 @@ describe('MoversList', () => {
     )
     expect(cells[1]).toContain('<span class="mv-wrap">listing to the open:</span> <span>no trade</span></div>')
     expect(cells[2]).not.toContain('mv-pre')
+  })
+
+  it("shows a stock's Best or Strong pill from the morning's +5% Chance list beside its symbol (owner 2026-12-28)", () => {
+    const rows = [
+      row({ symbol: 'ZA', firstRank: 1, pill: 'best' }),
+      row({ symbol: 'ZB', firstRank: 2, pill: 'strong' }),
+      row({ symbol: 'ZC', firstRank: 3 }),
+      // no longer on the newest list: its pill stays
+      row({ symbol: 'ZD', firstSlot: '07:00', lastSlot: '07:30', slots: ['07:00', '07:30'], pill: 'strong' }),
+    ]
+    const html = renderToStaticMarkup(<MoversList morning={{ ...M, rows }} now={AT_840} />).replaceAll('&#x27;', "'")
+    const [a, b, c] = rowsOf(html)
+    // the +5% Chance pills' look, with this page's own tooltip
+    expect(a).toContain(`>ZA</a><span class="chip ch-best" title="${MOVER_BEST_LINE}" data-testid="mv-best">Best</span>`)
+    expect(b).toContain(`>ZB</a><span class="chip ch-strong" title="${MOVER_STRONG_LINE}" data-testid="mv-strong">Strong</span>`)
+    // the last listed row's markup runs on into the next table: its own row only
+    expect(c.split('</tr>')[0]).not.toContain('class="chip')
+    const [gone] = rowsOf(html, 'mv-gone-row')
+    expect(gone).toContain('data-testid="mv-strong">Strong</span>')
   })
 
   it('says when the newest list has no stock, with its lists line and no table', () => {

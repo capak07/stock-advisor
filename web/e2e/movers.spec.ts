@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { E2E_NOW_COOKIE } from '../lib/clock'
-import { EMPTY_LINE, HEAD_LABEL, NOTES, PAGE_LINE, RECORD_LINE } from '../lib/movers'
-import { nyAt, resetData, seedMover, seedMoverBuild, sql } from './db'
+import { EMPTY_LINE, HEAD_LABEL, MOVER_BEST_LINE, MOVER_STRONG_LINE, NOTES, PAGE_LINE, RECORD_LINE } from '../lib/movers'
+import { nyAt, resetData, seedMover, seedMoverBuild, seedPlus5Pick, sql } from './db'
 
 const list = (page: Page) => page.getByTestId('mv-list')
 const rows = (page: Page) => list(page).getByTestId('mv-row')
@@ -50,6 +50,17 @@ async function seedMorning(name?: string) {
   })
   await seedMover({ symbol: 'NOPE', name: name ?? 'Nope Corp', firstSlot: '07:30', firstRank: 2, slots: ['07:30'] })
   await seedMover({ symbol: 'ZM3', name: name ?? 'Zm Three Ltd', firstSlot: '07:00', lastSlot: '07:30', lastRank: 3, slots: ['07:00', '07:30'] })
+}
+
+/**
+ * That morning's +5% Chance list, ranked by the pre-market move: ZM1 its #1 and the model's #2 (Best), ZM3 the model's
+ * #8 (Strong), ZM2 up 22% but outside the model's top 10 (no pill).
+ */
+async function seedChanceList() {
+  const pick = { day: '2026-11-23', premarketStatus: 'priced' as const, premarketPrice: 104 }
+  await seedPlus5Pick({ ...pick, symbol: 'ZM1', rank: 1, modelRank: 2, premarketMove: 0.3 })
+  await seedPlus5Pick({ ...pick, symbol: 'ZM3', rank: 2, modelRank: 8, premarketMove: 0.25 })
+  await seedPlus5Pick({ ...pick, symbol: 'ZM2', rank: 3, modelRank: 20, premarketMove: 0.22 })
 }
 
 test('the menu opens Pre-market movers, right after After-hours flags', async ({ page }) => {
@@ -205,10 +216,29 @@ test('a settled morning shows its results, the record counts from the first-list
   // the notes, folded
   const notes = page.getByTestId('mv-notes')
   await expect(notes.locator('summary')).toHaveText(`Notes${NOTES.length} notes`)
-  await expect(notes.locator('summary')).toContainText('8 notes')
+  await expect(notes.locator('summary')).toContainText('9 notes')
   await expect(notes.getByText(NOTES[0])).toBeHidden()
   await notes.locator('summary').click()
   for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()
+})
+
+test("a stock carries its Best or Strong pill from the morning's +5% Chance list (owner 2026-12-28)", async ({ page }) => {
+  await seedMorning()
+  await page.goto('/movers')
+  // +5% Chance is not built yet: no pill
+  await expect(rows(page)).toHaveCount(2)
+  await expect(list(page).locator('.chip')).toHaveCount(0)
+
+  await seedChanceList()
+  await page.reload()
+  const row = (symbol: string) => list(page).getByRole('row').filter({ has: page.getByRole('link', { name: symbol, exact: true }) })
+  await expect(row('ZM1').getByTestId('mv-best')).toHaveText('Best')
+  await expect(row('ZM1').getByTestId('mv-best')).toHaveAttribute('title', MOVER_BEST_LINE)
+  // ZM3 is no longer on the newest list: its pill stays
+  await expect(row('ZM3').getByTestId('mv-strong')).toHaveText('Strong')
+  await expect(row('ZM3').getByTestId('mv-strong')).toHaveAttribute('title', MOVER_STRONG_LINE)
+  await expect(row('ZM2').locator('.chip')).toHaveCount(0)
+  await expect(list(page).locator('.chip')).toHaveCount(2)
 })
 
 test('when the lists cannot be read the page says so', async ({ page }) => {
@@ -253,8 +283,12 @@ test('nothing scrolls sideways at any width, and on a phone each stock is a bloc
   // live (Price now shown), as in the newest-list test, with long names
   await pinServerClock(page, nyAt('2026-11-23', '08:40'))
   await seedMorning('A Rather Long Company Name Holdings Inc')
+  // the first listed row carries the Best pill, the first no-longer-listed row the Strong pill
+  await seedChanceList()
   await page.goto('/movers')
   await expect(rows(page).first().getByTestId('mv-now')).toContainText('US$112.00')
+  await expect(rows(page).first().getByTestId('mv-best')).toBeVisible()
+  await expect(goneRows(page).first().getByTestId('mv-strong')).toBeVisible()
 
   const overflows = () =>
     page.evaluate(() =>

@@ -12,6 +12,8 @@ import {
   NONE_LISTED_LINE,
   NO_NEWS_LINE,
   PARTIAL_LINE,
+  PILL_LABEL,
+  PILL_LINE,
   buildsLine,
   cardTitle,
   firstListed,
@@ -31,6 +33,7 @@ import {
   stockSub,
   watchNewest,
   type MoverMorning,
+  type MoverPill,
   type MoverRow,
   type MoversRefresh,
 } from '@/lib/movers'
@@ -183,6 +186,16 @@ function SubLine({ line, wordsLast = false }: { line: string; wordsLast?: boolea
   )
 }
 
+/**
+ * A stock's pill on the morning's +5% Chance list (owner 2026-12-28, lib/movers pillsOf), beside its symbol: that
+ * page's Best and Strong pills (styles/pages.css `.ch-best`, `.ch-strong`), with this page's tooltip.
+ */
+const Pill = ({ pill }: { pill: MoverPill }) => (
+  <span className={`chip ch-${pill}`} title={PILL_LINE[pill]} data-testid={`mv-${pill}`}>
+    {PILL_LABEL[pill]}
+  </span>
+)
+
 /** One stock's row; `place` is its place in the table, from 1 (the order is lib/movers listedRows: by first listing). */
 function Row({ row, place, listed, now }: { row: MoverRow; place: number; listed: boolean; now: Now | null }) {
   const first = firstListed(row)
@@ -202,6 +215,7 @@ function Row({ row, place, listed, now }: { row: MoverRow; place: number; listed
         <Link className="sym" href={tickerHref(row.symbol, 'stock')}>
           {row.symbol}
         </Link>
+        {row.pill && <Pill pill={row.pill} />}
         {row.name && <div className="sub ch-name">{row.name}</div>}
         <div className="sub" data-testid="mv-sub">
           {stockSub(row)}

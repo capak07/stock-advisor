@@ -50,6 +50,8 @@ function LineCard({ line, testId }: { line: string; testId: string }) {
  * one is stored: the live-price action names the newest list and the card re-renders the page from the server when it
  * is another one (components/movers/MoversList). Before migration 0030 is applied the page says the lists are not set
  * up yet; with nothing stored, when the first list comes; if the lists cannot be read, it says so instead of failing.
+ * A stock that is Best or Strong on the morning's +5% Chance list carries that pill beside its symbol (owner 2026-12-28,
+ * lib/movers pillsOf): from about 8:25 AM New York time, when that list is built.
  * Display only: rule matches, not picks; nothing is ordered.
  */
 export default async function MoversPage() {

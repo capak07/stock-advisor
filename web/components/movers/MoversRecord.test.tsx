@@ -54,6 +54,7 @@ const row = (over: Partial<MoverRow> = {}): MoverRow => ({
   preHigh: null,
   preHighChange: null,
   preHighAt: null,
+  pill: null,
   status: 'open',
   newsTitle: null,
   newsUrl: null,

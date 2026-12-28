@@ -1406,6 +1406,7 @@ export async function seedMover(over: Partial<MoverRow> = {}) {
     preHigh: null,
     preHighChange: null,
     preHighAt: null,
+    pill: null,
     status: 'open',
     newsTitle: null,
     newsUrl: null,

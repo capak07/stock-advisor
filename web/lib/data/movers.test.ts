@@ -99,6 +99,7 @@ describe('loadMovers', () => {
     })
     await expect(loadMovers(client)).resolves.toBeNull()
     expect(calls.some((c) => c.table === 'premarket_movers')).toBe(false)
+    expect(calls.some((c) => c.table === 'plus5_picks')).toBe(false)
   })
 
   it('throws any other error', async () => {
@@ -193,6 +194,7 @@ describe('loadMovers', () => {
         preHigh: null,
         preHighChange: null,
         preHighAt: null,
+        pill: null,
         status: 'open',
         newsTitle: 'Zcn wins a contract',
         newsUrl: 'https://finance.yahoo.com/news/z.html',
@@ -209,6 +211,61 @@ describe('loadMovers', () => {
     expect(selects.some((s) => s.includes('news_title, news_url, news_at, news_checked_at'))).toBe(true)
     expect(selects.some((s) => s.includes('listed_high, listed_high_change, listed_high_at'))).toBe(true)
     expect(selects.some((s) => s.includes('pre_high, pre_high_change, pre_high_at'))).toBe(true)
+  })
+
+  it("marks each stock with its pill on the morning's +5% Chance list (owner 2026-12-28)", async () => {
+    const pick = (symbol: string, rank: number, model_rank: number, premarket_move: string) => ({
+      day: '2026-12-10',
+      rank,
+      symbol,
+      model_rank,
+      premarket_status: 'priced',
+      premarket_move,
+    })
+    const { client, calls } = fakeClient({
+      premarket_mover_builds: [
+        { data: [{ day: '2026-12-10' }], error: null },
+        { data: [BUILD], error: null },
+      ],
+      premarket_movers: [{ data: [ROW, { ...ROW, symbol: 'ZST' }, { ...ROW, symbol: 'ZNO' }], error: null }],
+      // ZZZ is on +5% Chance only
+      plus5_picks: [{ data: [pick('ZCN', 1, 2, '0.9000'), pick('ZST', 2, 8, '0.3000'), pick('ZNO', 3, 20, '0.2500'), pick('ZZZ', 4, 1, '0.5000')], error: null }],
+    })
+    const movers = await loadMovers(client)
+    expect(movers!.mornings[0].rows.map((r) => [r.symbol, r.pill])).toEqual([
+      ['ZCN', 'best'],
+      ['ZST', 'strong'],
+      ['ZNO', null],
+    ])
+    expect(calls.filter((c) => c.table === 'plus5_picks').map((c) => [c.method, c.args])).toEqual([
+      ['select', ['day, rank, symbol, model_rank, premarket_status, premarket_move']],
+      ['in', ['day', ['2026-12-10']]],
+    ])
+  })
+
+  it('reads the +5% Chance picks of the mornings the page shows only: the newest and the six before it', async () => {
+    const days = ['2026-12-10', '2026-12-09', '2026-12-08', '2026-12-07', '2026-12-04', '2026-12-03', '2026-12-02', '2026-12-01']
+    const { client, calls } = fakeClient({
+      premarket_mover_builds: [
+        { data: [{ day: '2026-12-10' }], error: null },
+        { data: days.flatMap((day) => [{ ...BUILD, day }, { ...BUILD, day, slot: '08:00' }]), error: null },
+      ],
+      premarket_movers: [{ data: [], error: null }],
+    })
+    await loadMovers(client)
+    expect(calls.filter((c) => c.table === 'plus5_picks' && c.method === 'in').map((c) => c.args)).toEqual([['day', days.slice(0, 7)]])
+  })
+
+  it('throws when the +5% Chance picks cannot be read', async () => {
+    const { client } = fakeClient({
+      premarket_mover_builds: [
+        { data: [{ day: '2026-12-10' }], error: null },
+        { data: [BUILD], error: null },
+      ],
+      premarket_movers: [{ data: [ROW], error: null }],
+      plus5_picks: [{ data: null, error: { code: '42501', message: 'permission denied for table plus5_picks' } }],
+    })
+    await expect(loadMovers(client)).rejects.toThrow('permission denied for table plus5_picks')
   })
 
   it('gives numbers for a settled stock', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  BEST_HISTORY,
   BEST_LINE,
   CHANCE_LINE,
   EMPTY_LINE,
@@ -13,6 +14,7 @@ import {
   SHORT_SURGE_DEV,
   SHORT_SURGE_LINE,
   SHORT_SURGE_TOP,
+  STRONG_HISTORY,
   STRONG_LINE,
   STUDY_LINE,
   WIDE_RANGE_LINE,
@@ -494,6 +496,11 @@ describe('bestRecordOf', () => {
   it('says what Best is and what the replay found', () => {
     expect(BEST_LINE).toContain("the #1 here when it is also in the model's top 5 and was up 20% or more before the open")
     expect(BEST_LINE).toContain('74%')
+    // the replay sentence is shared with the movers page's pill (lib/movers MOVER_BEST_LINE)
+    expect(BEST_HISTORY).toContain('74% of picks, +15% on 63% and +20% on 49%')
+    expect(BEST_LINE).toBe(
+      `Best: the #1 here when it is also in the model's top 5 and was up 20% or more before the open. ${BEST_HISTORY} The rule was found after looking at that data, so this live record is the real test.`,
+    )
   })
 })
 
@@ -610,6 +617,12 @@ describe('strongRecordOf', () => {
   it('says what Strong is and what the check found', () => {
     expect(STRONG_LINE).toContain("any stock here in the model's top 10 that was up 20% or more before the open")
     expect(STRONG_LINE).toContain('43%')
+    // the check's sentences are shared with the movers page's pill (lib/movers MOVER_STRONG_LINE)
+    expect(STRONG_HISTORY).toContain('+10% above the open on 66%, +15% on 53% and +20% on 43%')
+    expect(STRONG_HISTORY).toContain('Past days, not a forecast.')
+    expect(STRONG_LINE).toBe(
+      `Strong: any stock here in the model's top 10 that was up 20% or more before the open (Best is the strictest of them). ${STRONG_HISTORY}`,
+    )
   })
 })
 

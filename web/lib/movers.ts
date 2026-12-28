@@ -8,6 +8,7 @@
  * Spec: docs/superpowers/specs/2026-12-10-premarket-movers-design.md, docs/superpowers/specs/2026-12-11-movers-5min-news-design.md
  */
 
+import { BEST_HISTORY, STRONG_HISTORY, bestOf, isStrong, type PillPick } from './chance'
 import { etClock, nyTime } from './daytrade'
 import { shortDay } from './dates'
 import { fmtPct, fmtPrice, fmtUsdShort } from './format'
@@ -100,6 +101,11 @@ export interface MoverRow {
   preHighChange: number | null
   /** The end of that high's one-minute bar (ISO); null when nothing traded between the listing and the open. */
   preHighAt: string | null
+  /**
+   * Its pill on the morning's +5% Chance list (`pillsOf`); null with none, for a stock not on that list, and until
+   * that list is built (about 8:25 AM New York time).
+   */
+  pill: MoverPill | null
   status: MoverStatus
   /** The newest Yahoo Finance headline published since the previous close, as of the latest check; null without one. */
   newsTitle: string | null
@@ -150,8 +156,44 @@ export const NOTES = [
   'There is no dollar floor, so some of these stocks are very thin: the price shown may be hard to get, and spreads can be wide.',
   "News: the newest Yahoo Finance headline for the stock published since the previous close, read when a list is built. It is not checked, and it may not be why the stock is moving. The list itself never reads the news.",
   "Results run from the price when a stock first made a list: the highest trade from the first full minute after the list showed it to the 4:00 PM close, pre-market included, with the minute it traded, and the day's close. Under them, the highest trade from the listing to the 9:30 AM open, then the day's high and close from the 9:30 AM open. A stock that split in between is void.",
+  "Best and Strong beside a stock are its pills on the morning's +5% Chance list, which is built about 8:25 AM New York time: no stock carries one before then. They are read from that list's own pre-market move, not from the moves shown here.",
   'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
 ] as const
+
+/** A stock's pill on the morning's +5% Chance list (owner 2026-12-28): Best, or Strong when it is not the Best. */
+export type MoverPill = 'best' | 'strong'
+
+/** One +5% Chance pick, as the pills read it. */
+export type MoverPick = PillPick & { day: string; symbol: string }
+
+export const PILL_LABEL: Record<MoverPill, string> = { best: 'Best', strong: 'Strong' }
+
+/** The Best pill's tooltip on this page: +5% Chance's rule (lib/chance BEST_LINE), named as that list's, and its replay. */
+export const MOVER_BEST_LINE = `Best: the #1 on the morning's +5% Chance list when it is also in the model's top 5 and was up 20% or more before the open on that list. ${BEST_HISTORY} The rule was found after looking at that data. Past days, not a forecast.`
+
+/** The Strong pill's tooltip on this page: +5% Chance's rule (lib/chance STRONG_LINE), named as that list's, and its check. */
+export const MOVER_STRONG_LINE = `Strong: a stock on the morning's +5% Chance list in the model's top 10 that was up 20% or more before the open on that list (Best is the strictest of them). ${STRONG_HISTORY}`
+
+export const PILL_LINE: Record<MoverPill, string> = { best: MOVER_BEST_LINE, strong: MOVER_STRONG_LINE }
+
+/**
+ * The pills of +5% Chance picks (owner 2026-12-28), by day then symbol: each morning's Best pick (lib/chance `bestOf`)
+ * and its other Strong stocks (`isStrong`), as that page marks them. A morning with neither has no entry. The moves
+ * read are that list's own, taken when it was built, not this page's.
+ */
+export function pillsOf(picks: readonly MoverPick[]): Record<string, Record<string, MoverPill>> {
+  const byDay = new Map<string, MoverPick[]>()
+  for (const p of picks) byDay.set(p.day, [...(byDay.get(p.day) ?? []), p])
+  const pills: Record<string, Record<string, MoverPill>> = {}
+  for (const [day, morning] of byDay) {
+    const best = bestOf(morning)
+    for (const p of morning) {
+      const pill: MoverPill | null = p === best ? 'best' : isStrong(p) ? 'strong' : null
+      if (pill !== null) (pills[day] ??= {})[p.symbol] = pill
+    }
+  }
+  return pills
+}
 
 const slotIndex = (slot: string): number => SLOTS.indexOf(slot as MoverSlot)
 

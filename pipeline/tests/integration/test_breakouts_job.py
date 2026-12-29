@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from advisor import alerts
-from advisor.breakouts import job, store
+from advisor.breakouts import job, rule, store
 from advisor.breakouts.rule import MinuteBar, Quote
 from advisor.flags.alpaca import SipBar
 from advisor.models import ET
@@ -187,6 +187,15 @@ def test_the_morning_lists_are_read_with_the_night_before_s_flags(db):
     assert [r["symbol"] for r in got["plus5"]] == ["LIST"] and got["spikes"] == ["SPK"]
     assert got["movers"] == [] and got["flags"] == ["FLG"]
     assert store.morning_lists(db, PREV)["flags"] == ["OLD"]
+
+
+def test_a_plus5_stock_is_labelled_by_the_rank_its_page_shows(db):
+    db.cursor().executemany(
+        "insert into plus5_picks (day, rank, symbol, chance, high_mid_pct, prev_close, spread_pct, model_rank, order_rank)"
+        " values (%s, %s, %s, 0.7, 8.5, 1.0, 2.0, %s, %s)",
+        [(PREV, 1, "AAA", 12, None), (PREV, 2, "BBB", 2, None), (D, 1, "AAA", 12, 2), (D, 2, "BBB", 2, 1)])
+    assert rule.labels(**store.morning_lists(db, PREV)) == {"AAA": "+5% #1", "BBB": "+5% #2 / Model #2"}
+    assert rule.labels(**store.morning_lists(db, D)) == {"BBB": "+5% #1 / Model #2", "AAA": "+5% #2"}
 
 
 def settle_rows(db):

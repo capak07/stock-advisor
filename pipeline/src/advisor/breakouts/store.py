@@ -26,10 +26,11 @@ def tables_ready(conn: psycopg.Connection) -> bool:
 
 
 def morning_lists(conn: psycopg.Connection, day: date) -> dict[str, Any]:
-    """The morning's lists: the +5% Chance picks (rank, symbol, model_rank), Spike watch's symbols, the Pre-market
-    movers (symbol, last_rank) and the after-hours flags of the night before (the session before `day`)."""
+    """The morning's lists: the +5% Chance picks (rank, symbol, model_rank; the rank is the 9:25 order's when the
+    day has one, as the page shows it), Spike watch's symbols, the Pre-market movers (symbol, last_rank) and the
+    after-hours flags of the night before (the session before `day`)."""
     plus5 = conn.execute(
-        "select rank, symbol, model_rank from plus5_picks where day = %s order by rank", (day,)
+        "select coalesce(order_rank, rank) as rank, symbol, model_rank from plus5_picks where day = %s order by 1", (day,)
     ).fetchall()
     spikes = [r["symbol"] for r in conn.execute(
         "select symbol from spike_watch where day = %s order by symbol", (day,)).fetchall()]

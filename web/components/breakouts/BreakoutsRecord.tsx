@@ -41,17 +41,17 @@ function AlertRow({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean
         {first && <FirstMark />}
         <div className="sub">{listsLine(a)}</div>
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-alert r">
         <K>Alert</K>
         <span className="num">{fmtPrice(a.alertPrice, 'USD')}</span>
         <div className="sub">{seenLine(a)}</div>
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-high r">
         <K>High after</K>
         <Pct value={high} />
         {a.highAt !== null && (high ?? 0) > 0 && <div className="sub">{etClock(a.highAt)}</div>}
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-end r">
         <K>Close</K>
         <Pct value={endPct(a)} />
         {a.close === null && <div className="sub">last seen</div>}
@@ -64,7 +64,8 @@ function AlertRow({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean
  * Every alert of each earlier day, under the day, by its high after the alert, highest first (owner 2026-12-29), the
  * day's first alert marked: when and at what price, how high each went after its alert and its close (or the last price
  * a check saw, before the day is settled), with the tally of the first alerts since the first day, the tally of every
- * alert shown and the five-year replay's line. A list's record, not a strategy's: nothing is ordered.
+ * alert shown and the five-year replay's line. On a phone each alert is a stacked block, as in the day's table. A
+ * list's record, not a strategy's: nothing is ordered.
  */
 export function BreakoutsRecord({ rows }: { rows: RecordRow[] }) {
   const tally = tallyLine(rows)
@@ -79,35 +80,37 @@ export function BreakoutsRecord({ rows }: { rows: RecordRow[] }) {
           {RECORD_EMPTY_LINE}
         </p>
       ) : (
-        <table role="table" className="data-table ch-table sw-table bo-rec" aria-labelledby="bo-record-h">
-          <thead role="rowgroup">
-            <tr role="row">
-              <th role="columnheader">#</th>
-              <th role="columnheader">Stock</th>
-              <th role="columnheader" className="r">
-                Alert
-              </th>
-              <th role="columnheader" className="r">
-                High after
-              </th>
-              <th role="columnheader" className="r">
-                Close
-              </th>
-            </tr>
-          </thead>
-          {rows.map(({ day, first, alerts }) => (
-            <tbody role="rowgroup" key={day}>
-              <tr role="row" className="bo-rec-day" data-testid="bo-record-day">
-                <th role="rowheader" scope="rowgroup" colSpan={COLS}>
-                  {dayLabel(day)}
+        <div className="dt-scroll ch-scroll">
+          <table role="table" className="data-table ch-table bo-table bo-rec" aria-labelledby="bo-record-h">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader">#</th>
+                <th role="columnheader">Stock</th>
+                <th role="columnheader" className="r">
+                  Alert
+                </th>
+                <th role="columnheader" className="r">
+                  High after
+                </th>
+                <th role="columnheader" className="r">
+                  Close
                 </th>
               </tr>
-              {alerts.map((a, i) => (
-                <AlertRow key={a.symbol} a={a} n={i + 1} first={a.symbol === first.symbol} />
-              ))}
-            </tbody>
-          ))}
-        </table>
+            </thead>
+            {rows.map(({ day, first, alerts }) => (
+              <tbody role="rowgroup" key={day}>
+                <tr role="row" className="bo-rec-day" data-testid="bo-record-day">
+                  <th role="rowheader" scope="rowgroup" colSpan={COLS}>
+                    {dayLabel(day)}
+                  </th>
+                </tr>
+                {alerts.map((a, i) => (
+                  <AlertRow key={a.symbol} a={a} n={i + 1} first={a.symbol === first.symbol} />
+                ))}
+              </tbody>
+            ))}
+          </table>
+        </div>
       )}
       <div className="ch-small">
         {tally !== null && (

@@ -138,6 +138,16 @@ describe('BreakoutsToday', () => {
     expect(html).not.toContain('bo-live')
   })
 
+  it('gives the day’s table the lists’ phone layout: a scroll container, and each value cell its place', () => {
+    for (const live of [true, false]) {
+      const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={four()} live={live} />)
+      expect(html).toMatch(/<div class="dt-scroll ch-scroll"><table [^>]*class="data-table ch-table bo-table"[^>]*data-testid="bo-all"/)
+      const row = rowsOf(html, 'bo-row')[0]
+      for (const cls of ['ch-rk', 'ch-stock', 'bo-alert', 'bo-move', 'bo-high', 'bo-end'])
+        expect(row).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`))
+    }
+  })
+
   it('says no breakout yet while live, and none for a past day', () => {
     expect(part(renderToStaticMarkup(<BreakoutsToday day={day()} alerts={[]} live />), 'bo-none')).toContain(NONE_YET_LINE)
     const past = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={[]} live={false} />)
@@ -187,6 +197,14 @@ describe('BreakoutsRecord', () => {
     expect(html.match(/data-testid="bo-first-mark"/g)).toHaveLength(1)
     for (const bit of ['Movers #1', 'Not on a morning list', '9:45 AM']) expect(html).toContain(bit)
     expect(part(html, 'bo-tally-all')).toContain('6 of 6 reached +20%')
+  })
+
+  it('gives the record the same phone layout', () => {
+    const data = { days: [day({ day: '2026-12-21' })], alerts: [alert({ day: '2026-12-21', close: 2.5 })] }
+    const html = renderToStaticMarkup(<BreakoutsRecord rows={recordRows(data, '2026-12-22')} />)
+    expect(html).toMatch(/<div class="dt-scroll ch-scroll"><table [^>]*class="data-table ch-table bo-table bo-rec"/)
+    const row = rowsOf(html, 'bo-record-row')[0]
+    for (const cls of ['ch-rk', 'ch-stock', 'bo-alert', 'bo-high', 'bo-end']) expect(row).toMatch(new RegExp(`class="[^"]*\\b${cls}\\b`))
   })
 
   it('says when the record starts with nothing yet', () => {

@@ -104,20 +104,20 @@ function Row({ a, n, first, live, asOf }: { a: BreakoutAlert; n: number; first: 
         {first && <FirstMark />}
         <div className="sub">{listsLine(a)}</div>
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-alert r">
         <K>Alert</K>
         <span className="num">{usd(a.alertPrice)}</span>
         <div className="sub">{seenLine(a)}</div>
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-move r">
         <K>Move</K>
         <span className={`num ${toneOf(a.move)}`.trimEnd()}>{fmtPct(a.move * 100)}</span>
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-high r">
         <K>{live ? HIGH_SO_FAR : 'High since'}</K>
         <Pct value={highPct(a)} />
       </td>
-      <td role="cell" className="r">
+      <td role="cell" className="bo-end r">
         <K>{endLabel(a, live)}</K>
         {live ? <PriceNow a={a} asOf={asOf} /> : <Pct value={endPct(a)} />}
       </td>
@@ -126,7 +126,9 @@ function Row({ a, n, first, live, asOf }: { a: BreakoutAlert; n: number; first: 
 }
 
 /** Alerts in the order given, numbered from 1; `first` (the day's first alert) carries its mark. With `live` the last
- * two columns are the high so far and the price now (`lastCheckAt` tells an old price from a fresh one). */
+ * two columns are the high so far and the price now (`lastCheckAt` tells an old price from a fresh one). Where it has
+ * less room than its columns need (a phone), each alert becomes a stacked block, each value under its label (K), as
+ * the other lists do (styles/pages.css, `.ch-table.bo-table`); the roles keep the table's semantics then. */
 function AlertTable({
   alerts,
   first,
@@ -143,38 +145,40 @@ function AlertTable({
   testId: string
 }) {
   return (
-    <table role="table" className="data-table ch-table sw-table" aria-labelledby={labelledBy} data-testid={testId}>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader">#</th>
-          <th role="columnheader">Stock</th>
-          <th role="columnheader" className="r">
-            Alert
-          </th>
-          <th role="columnheader" className="r">
-            Move
-          </th>
-          <th role="columnheader" className="r">
-            {live ? HIGH_SO_FAR : 'High since'}
-          </th>
-          <th role="columnheader" className="r">
-            {live ? PRICE_NOW : 'Last / close'}
-          </th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        {alerts.map((a, i) => (
-          <Row
-            key={a.symbol}
-            a={a}
-            n={i + 1}
-            first={a.symbol === first.symbol}
-            live={live}
-            asOf={live ? lastAsOf(a, lastCheckAt) : null}
-          />
-        ))}
-      </tbody>
-    </table>
+    <div className="dt-scroll ch-scroll">
+      <table role="table" className="data-table ch-table bo-table" aria-labelledby={labelledBy} data-testid={testId}>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader">#</th>
+            <th role="columnheader">Stock</th>
+            <th role="columnheader" className="r">
+              Alert
+            </th>
+            <th role="columnheader" className="r">
+              Move
+            </th>
+            <th role="columnheader" className="r">
+              {live ? HIGH_SO_FAR : 'High since'}
+            </th>
+            <th role="columnheader" className="r">
+              {live ? PRICE_NOW : 'Last / close'}
+            </th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {alerts.map((a, i) => (
+            <Row
+              key={a.symbol}
+              a={a}
+              n={i + 1}
+              first={a.symbol === first.symbol}
+              live={live}
+              asOf={live ? lastAsOf(a, lastCheckAt) : null}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

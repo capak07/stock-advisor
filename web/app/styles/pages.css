@@ -901,3 +901,17 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .bo-rec tbody:first-of-type tr.bo-rec-day th { padding-top: 6px; }
 .bo-rec tbody + tbody tr.bo-rec-day th { border-top: 1px solid var(--border); }
 .bo-rec tbody tr.bo-rec-day + tr td { border-top: 0; }
+/* Where a Breakouts table has too little room (a phone), each alert a stacked block: stock and alert; the price now
+   (the last price, or the close) and the high; in the day's table, the move at the alert under them. A record day's
+   name stays a line of its own over its alerts. */
+@container ch-list (max-width: 759.98px) {
+  .ch-table.bo-table tbody tr { grid-template-areas: "rk stock alert" "rk end high" "rk move ."; }
+  .ch-table.bo-table.bo-rec tbody tr { grid-template-areas: "rk stock alert" "rk end high"; }
+  .ch-table.bo-table td.bo-alert { grid-area: alert; text-align: right; }
+  .ch-table.bo-table td.bo-end { grid-area: end; text-align: left; }
+  .ch-table.bo-table td.bo-high { grid-area: high; text-align: right; }
+  .ch-table.bo-table td.bo-move { grid-area: move; text-align: left; }
+  .ch-table.bo-table.bo-rec tbody tr.bo-rec-day { display: block; padding: 0; border-top: 0; }
+  .ch-table.bo-table.bo-rec tbody tr.bo-rec-day th { display: block; }
+  .ch-table.bo-table.bo-rec tbody tr.bo-rec-day + tr { border-top: 0; padding-top: 4px; }
+}

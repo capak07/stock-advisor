@@ -7,11 +7,18 @@ name: train
 # the job (GitHub emails the owner) while that market's active model stays in use. The Runners
 # backtest step cannot fail the job, so its failure sends no email: the Runners page shows its run date.
 # The +5% Chance step cannot fail it either; the morning stage keeps using the newest stored model.
+# The 9:25 order's step (about 20 minutes, first Saturday of a month) cannot fail it either; the 9:25 job keeps using
+# the newest stored order. A run by hand always trains it, and with order_only trains nothing else.
 # The "This week's top 5" step cannot fail it either; the Picks page shows its model's training date.
 on:
   schedule:
     - cron: "0 10 * * 6"  # Saturday 10:00 UTC
   workflow_dispatch:
+    inputs:
+      order_only:
+        description: Train only the +5% Chance 9:25 order
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,24 +50,41 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: uv run python -m advisor.training.build --out "$RUNNER_TEMP/training" --no-history-download --history-cache "$RUNNER_TEMP/history-cache" --groups accepted
       - name: Runners backtest (never fails the training job)
+        if: ${{ !inputs.order_only }}
         continue-on-error: true
         timeout-minutes: 15
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.runners.weekly --data "$RUNNER_TEMP/training"
       - name: +5% Chance model (never fails the training job)
+        if: ${{ !inputs.order_only }}
         continue-on-error: true
         timeout-minutes: 30
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.plus5.weekly --data "$RUNNER_TEMP/training"
+      - name: The +5% Chance 9:25 order's model, on the first Saturday of a month (never fails the training job)
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ALPACA_API_KEY_ID: ${{ secrets.ALPACA_API_KEY_ID }}
+          ALPACA_API_SECRET_KEY: ${{ secrets.ALPACA_API_SECRET_KEY }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] && [ "$(date -u +%d)" -gt 7 ]; then
+            echo "not the first Saturday of the month: the stored order stays"
+            exit 0
+          fi
+          uv run python -m advisor.plus5.order_train --data "$RUNNER_TEMP/training"
       - name: This week's top 5 model (never fails the training job)
+        if: ${{ !inputs.order_only }}
         continue-on-error: true
         timeout-minutes: 30
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.weekly5.weekly --data "$RUNNER_TEMP/training"
       - name: Train, backtest and promote the stock models
+        if: ${{ !inputs.order_only }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m advisor.model.weekly --data "$RUNNER_TEMP/training"

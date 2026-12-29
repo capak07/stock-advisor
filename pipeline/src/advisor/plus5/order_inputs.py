@@ -73,7 +73,7 @@ def reverse_split_days(events: Iterable[tuple[date, float]]) -> list[date]:
     return sorted(day for day, ratio in events if 0 < ratio < 1)
 
 
-def _up_open(s: Series) -> pd.Series:
+def up_open(s: Series) -> pd.Series:
     """Each bar's high above its open; missing on a bar with a zero price."""
     o, h, lo, c = (pd.Series(x, dtype=float) for x in (s.open, s.high, s.low, s.close))
     return (h / o - 1).where((o > 0) & (h > 0) & (lo > 0) & (c > 0))
@@ -87,7 +87,7 @@ def stock_inputs(s: Series, reverse_splits: Sequence[date]) -> dict[str, np.ndar
     with np.errstate(all="ignore"):
         r1 = _ratio(c, c.shift(1)) - 1
         ok = (o > 0) & (h > 0) & (lo > 0) & (c > 0)
-        up_open, oc = _up_open(s), (c / o - 1).where(ok)
+        up, oc = up_open(s), (c / o - 1).where(ok)
         spread = _ratio(h, lo) - 1
         avg50 = v.rolling(50).mean().shift(1)
         dollars = c * v
@@ -116,9 +116,9 @@ def stock_inputs(s: Series, reverse_splits: Sequence[date]) -> dict[str, np.ndar
             "touch5_5": t5.rolling(5).mean(), "touch5_60": t5.rolling(60).mean(),
             "touch10_20": t10.rolling(20).mean(), "touch20_20": t20.rolling(20).mean(),
             "touch10_60": t10.rolling(60).mean(),
-            "up_open_5": up_open.rolling(5).mean(), "up_open_60": up_open.rolling(60).mean(),
-            "up_open_max20": up_open.rolling(20, min_periods=5).max(),
-            "up_open_0": up_open, "down_open_0": (lo / o - 1).where(ok), "oc_0": oc, "oc_5": oc.rolling(5).mean(),
+            "up_open_5": up.rolling(5).mean(), "up_open_60": up.rolling(60).mean(),
+            "up_open_max20": up.rolling(20, min_periods=5).max(),
+            "up_open_0": up, "down_open_0": (lo / o - 1).where(ok), "oc_0": oc, "oc_5": oc.rolling(5).mean(),
             "gap_20": gap.rolling(20).mean(), "gap_abs_20": gap.abs().rolling(20).mean(),
             "gap_up5_20": (gap >= 0.05).astype(float).rolling(20, min_periods=1).sum(),
             "wick_up": _ratio(h - c, c), "wick_dn": _ratio(c - lo, c),
@@ -132,7 +132,7 @@ def stock_inputs(s: Series, reverse_splits: Sequence[date]) -> dict[str, np.ndar
             "since_hi250": _since_high(h.to_numpy(), YEAR, 60),
             "age": np.minimum(np.arange(n), YEAR), "rsplit_days": _since_split(s.days, reverse_splits),
             "ret_1_l1": r1.shift(1), "ret_1_l2": r1.shift(2), "vol_x50_l1": _ratio(v, avg50).shift(1),
-            "close_pos_l1": pd.Series(_close_pos(s.high, s.low, s.close)).shift(1), "up_open_l1": up_open.shift(1),
+            "close_pos_l1": pd.Series(_close_pos(s.high, s.low, s.close)).shift(1), "up_open_l1": up.shift(1),
             "range_l1": spread.shift(1),
             "px_x20": _ratio(c, c.rolling(20).mean()) - 1, "px_x50": _ratio(c, c.rolling(50).mean()) - 1,
             "px_x200": _ratio(c, c.rolling(200, min_periods=100).mean()) - 1,
@@ -188,7 +188,7 @@ def pool_inputs(
     universe's bars up to D, `splits` the known split events of the pool; a stock without any counts as never split.
     """
     frame = pd.DataFrame(x, columns=list(names)).assign(
-        session=0, up_open_0=[float(_up_open(series[symbol]).iloc[-1]) for symbol in candidates])
+        session=0, up_open_0=[float(up_open(series[symbol]).iloc[-1]) for symbol in candidates])
     ranks = day_ranks(frame)
     market = market_days(series, previous_sessions(d, MARKET_SESSIONS))
     today_market = market.iloc[-1].to_dict() if len(market) else dict.fromkeys(MARKET, np.nan)

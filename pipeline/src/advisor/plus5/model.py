@@ -7,7 +7,7 @@ model's target. The spread is `cost.spread_pct` at D, as the research (`.cache/d
 """
 
 from bisect import bisect_left
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
 
 import lightgbm as lgb
@@ -114,6 +114,30 @@ def _record(picks: pd.DataFrame, first_newer: int) -> dict:
     }
 
 
+def yearly(
+    rows: pd.DataFrame, sessions: Sequence[date], first_year: int
+) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
+    """Each year Y from `first_year` with rows to score: Y, which rows to train on (True: their E is before Y's first
+    session) and the positions of Y's rows. A year with nothing before it is left out."""
+    years = np.fromiter((d.year for d in sessions), dtype=np.int32, count=len(sessions))
+    session = rows["session"].to_numpy()
+    row_year = years[session]
+    for y in range(first_year, (int(row_year.max()) if len(rows) else first_year - 1) + 1):
+        test = np.flatnonzero(row_year == y)
+        earlier = session + 1 < int(np.searchsorted(years, y))
+        if len(test) and earlier.any():
+            yield y, earlier, test
+
+
+def walk_forward_chance(rows: pd.DataFrame, sessions: Sequence[date], rounds: int = ROUNDS,
+                        first_year: int = FIRST_TEST_YEAR) -> np.ndarray:
+    """Each row's chance from a model of the years before its own; NaN before `first_year`."""
+    x, out = rows[FEATURES].to_numpy(np.float32), np.full(len(rows), np.nan)
+    for _, earlier, test in yearly(rows, sessions, first_year):
+        out[test] = train(rows[earlier], rounds).predict(x[test])
+    return out
+
+
 def walk_forward(rows: pd.DataFrame, sessions: Sequence[date], rounds: int = ROUNDS,
                  first_year: int = FIRST_TEST_YEAR) -> dict:
     """Each year Y from `first_year`: train on rows whose E is before Y's first session, score Y's days.
@@ -122,19 +146,10 @@ def walk_forward(rows: pd.DataFrame, sessions: Sequence[date], rounds: int = ROU
     """
     cutoff = cutoff_of(sessions)
     first_newer = bisect_left(list(sessions), cutoff)
-    years = np.fromiter((d.year for d in sessions), dtype=np.int32, count=len(sessions))
-    session = rows["session"].to_numpy()
-    row_year = years[session]
     x = rows[FEATURES].to_numpy(np.float32)
     keep = ["symbol", "session", "label", "result_pct", "high_pct", "spread_pct"]
     scored = []
-    last_year = int(row_year.max()) if len(rows) else first_year - 1
-    for y in range(first_year, last_year + 1):
-        start = int(np.searchsorted(years, y))  # Y's first session
-        test = np.flatnonzero(row_year == y)
-        earlier = session + 1 < start
-        if not len(test) or not earlier.any():
-            continue
+    for _, earlier, test in yearly(rows, sessions, first_year):
         train_rows = rows[earlier]
         chance = train(train_rows, rounds).predict(x[test])
         mid = likely_high(train_high(train_rows, rounds).predict(x[test]))

@@ -1,5 +1,5 @@
-"""The After-hours flags job against a real database: an evening of builds listing each flag once, the thin mark read
-once its bars are old enough, the settle, and the job's failures."""
+"""The After-hours flags job against a real database: an evening of builds listing each flag once, the thin mark and
+the 8:00 PM reading read once their bars are old enough, the settle, and the job's failures."""
 
 import json
 from datetime import UTC, date, datetime
@@ -11,7 +11,7 @@ import psycopg
 import pytest
 
 from advisor.extended.scan import Scan
-from advisor.flags import job
+from advisor.flags import job, store
 from advisor.flags.alpaca import SipBar
 from advisor.models import Market
 from advisor.store import repo
@@ -31,10 +31,11 @@ def sip(day: date, hh: int, mm: int, close: float, volume: float, high: float | 
 
 
 class Calls:
-    """Fakes for the job's three fetches and its wall clock; each fetch records what it was asked.
+    """Fakes for the job's fetches and its wall clock; each fetch records what it was asked.
 
     `sip` answers with `sip_bars` for the symbols asked (all of them, whatever the times), or raises `sip_error` when
-    set; `split_fetch` answers with `events` (no split for a symbol not in it), or raises `split_error`.
+    set; `split_fetch` answers with `events` (no split for a symbol not in it), or raises `split_error`; it leaves out a symbol in `unpriced`.
+    `shares` answers with `shares_out` (None for a symbol not in it), or raises `shares_error` for a symbol in it.
     """
 
     def __init__(self, answers: dict, *, events: dict | None = None) -> None:
@@ -49,6 +50,10 @@ class Calls:
         self.minute_bars: dict[str, list[SipBar]] = {}
         self.minute_sips: list[tuple[list[str], datetime, datetime]] = []
         self.clock: datetime | None = None
+        self.unpriced: set[str] = set()
+        self.shares_out: dict[str, float] = {}
+        self.shares_error: dict[str, Exception] = {}
+        self.shares_asked: list[str] = []
 
     def wall(self) -> datetime:
         return self.clock
@@ -61,7 +66,13 @@ class Calls:
         self.splits.append(list(symbols))
         if self.split_error is not None:
             raise self.split_error
-        return {s: self.events.get(s, []) for s in symbols}
+        return {s: self.events.get(s, []) for s in symbols if s not in self.unpriced}
+
+    def shares(self, symbol):
+        self.shares_asked.append(symbol)
+        if symbol in self.shares_error:
+            raise self.shares_error[symbol]
+        return self.shares_out.get(symbol)
 
     def sip(self, symbols, start, end):
         self.sips.append((list(symbols), start, end))
@@ -81,8 +92,8 @@ def run(db, now: datetime, calls: Calls, *, keys: bool = True) -> dict:
     run's timer stands still."""
     calls.clock = now
     return job.run_job(db, now.astimezone(UTC), scanner=calls.scanner, fetch=calls.sip if keys else None,
-                       minutes=calls.sip_minutes if keys else None, splits=calls.split_fetch, now=calls.wall,
-                       clock=lambda: 50.0)
+                       minutes=calls.sip_minutes if keys else None, splits=calls.split_fetch, shares=calls.shares,
+                       now=calls.wall, clock=lambda: 50.0)
 
 
 def universe(db, symbols) -> None:
@@ -268,6 +279,167 @@ def test_without_the_tables_the_job_raises_undefined_table_before_any_fetch(db):
     with pytest.raises(psycopg.errors.UndefinedTable):
         run(db, et(T, 17, 1), calls)
     assert calls.scans == [] and calls.sips == [] and calls.minute_sips == []
+
+
+# --- the 8:00 PM reading ---
+
+EIGHT = ("price_8pm", "shares_out", "rsplit_60")
+
+
+def listed(db, *symbols: str, at: datetime | None = None, night: date = T, result_day: date = D,
+           close_at: datetime | None = None, dollars: bool = True) -> None:
+    """Flags of the night on a base of 2.0, listed at 4:36 PM unless given, their dollars read already unless told."""
+    at = at or et(night, 16, 36)
+    with db.transaction():
+        store.store_build(
+            db, {"night": night, "result_day": result_day, "close_at": close_at or et(night, 16, 0), "cutoff": at,
+                 "universe": 10, "answered": 10, "in_band": 10, "flagged": len(symbols), "dropped_split": 0,
+                 "partial": False, "alpaca": True},
+            [{"night": night, "symbol": s, "name": s, "base": 2.0, "met_at": at, "met_price": 2.3, "met_bars": 7,
+              "listed_at": at, "listed_price": 2.35, "listed_move": 0.175} for s in symbols])
+        if dollars:
+            for symbol in symbols:
+                store.set_dollars(db, flags(db)[symbol]["id"], 1.0, None, None, None)
+
+
+def eight(db, now: datetime, calls: Calls, *, keys: bool = True) -> dict:
+    """The 8:00 PM reading alone, at `now`."""
+    return job.fill_eight(db, now.astimezone(UTC), calls.sip if keys else None, calls.split_fetch, calls.shares)
+
+
+def read(db) -> dict[str, tuple]:
+    """Each flag's stored 8:00 PM reading, None while it is not read."""
+    return {s: tuple(r[c] for c in EIGHT) if r["eight_at"] else None for s, r in flags(db).items()}
+
+
+def test_the_8_pm_reading_is_read_once_from_16_minutes_past_8(db):
+    listed(db, "ZUP", "ZLOW", "ZNIL")
+    calls = Calls({}, events={"ZUP": [(T, 0.1)]})
+    calls.sip_bars = {"ZUP": [sip(T, 19, 55, 2.9, 100), sip(T, 20, 0, 1.0, 100)], "ZLOW": [sip(T, 19, 55, 2.7, 100)]}
+    calls.shares_out = {"ZUP": 4_000_000}
+    got = run(db, et(T, 20, 15), calls)
+    assert "eight_filled" not in got and calls.sips == []
+    got = run(db, et(T, 20, 16), calls)
+    assert (got["eight_filled"], got["eight_up40"]) == (3, 1)
+    assert not {"eight_error", "eight_split_error", "eight_waiting", "eight_skipped"} & set(got)
+    assert calls.sips == [(["ZLOW", "ZNIL", "ZUP"], et(T, 16, 0), et(T, 20, 0))]
+    # under +40% the price only, and nothing traded nothing: neither Yahoo nor the split check is asked for them
+    assert read(db) == {"ZUP": (Decimal("2.9"), 4_000_000, True), "ZLOW": (Decimal("2.7"), None, None),
+                        "ZNIL": (None, None, None)}
+    assert calls.shares_asked == ["ZUP"] and calls.splits == [["ZUP"]]
+    assert "eight_filled" not in run(db, et(T, 20, 21), calls) and len(calls.sips) == 1
+
+
+def test_exactly_40_percent_counts_and_just_under_asks_nothing(db):
+    listed(db, "ZAT", "ZUNDER")
+    calls = Calls({})
+    calls.sip_bars = {"ZAT": [sip(T, 19, 55, 2.8, 100)], "ZUNDER": [sip(T, 19, 55, 2.7999, 100)]}
+    assert eight(db, et(T, 20, 16), calls) == {"eight_filled": 2, "eight_up40": 1}
+    assert calls.shares_asked == ["ZAT"] and calls.splits == [["ZAT"]]
+    assert read(db)["ZAT"] == (Decimal("2.8"), None, False)  # Yahoo has no share count: the split leg stands alone
+
+
+def test_nothing_under_40_percent_never_asks_the_split_check(db):
+    listed(db, "ZLOW")
+    calls = Calls({})
+    calls.sip_bars = {"ZLOW": [sip(T, 19, 55, 2.1, 100)]}
+    assert eight(db, et(T, 20, 16), calls) == {"eight_filled": 1, "eight_up40": 0}
+    assert calls.shares_asked == [] and calls.splits == []
+
+
+def test_a_flag_first_listed_in_the_morning_and_a_settled_one_are_never_read(db):
+    listed(db, "ZMORN", at=et(D, 4, 6))
+    listed(db, "ZDONE")
+    with db.transaction():
+        store.settle_row(db, flags(db)["ZDONE"]["id"], status="settled")
+    calls = Calls({})
+    assert eight(db, et(D, 5, 0), calls) == {} and calls.sips == []
+    assert read(db) == {"ZMORN": None, "ZDONE": None}
+
+
+def test_without_alpacas_keys_the_8_pm_reading_waits(db):
+    listed(db, "ZUP")
+    assert eight(db, et(T, 20, 16), Calls({}), keys=False) == {"eight_skipped": "no Alpaca keys"}
+    assert read(db) == {"ZUP": None}
+    assert eight(db, et(T, 20, 15), Calls({}), keys=False) == {}  # nothing due yet
+
+
+def test_a_failed_request_leaves_its_nights_flags_for_a_later_run(db):
+    t = date(2026, 12, 4)
+    listed(db, "ZFRI", night=t, result_day=T)
+    listed(db, "ZMON")
+    calls = Calls({})
+    calls.sip_bars = {"ZMON": [sip(T, 19, 55, 2.1, 100)]}
+
+    def fetch(symbols, start, end):
+        if start == et(t, 16, 0):
+            raise httpx.HTTPStatusError("x", request=httpx.Request("GET", "https://example.test"),
+                                        response=httpx.Response(403))
+        return calls.sip(symbols, start, end)
+
+    got = job.fill_eight(db, et(T, 20, 16).astimezone(UTC), fetch, calls.split_fetch, calls.shares)
+    assert got == {"eight_filled": 1, "eight_up40": 0, "eight_error": "HTTP 403"}
+    assert read(db) == {"ZFRI": None, "ZMON": (Decimal("2.1"), None, None)}
+
+
+def test_a_shares_error_waits_until_the_next_open_and_is_then_stored_without_a_count(db):
+    listed(db, "ZBAD", "ZUP")
+    calls = Calls({}, events={"ZBAD": [(T, 0.1)]})
+    calls.sip_bars = {"ZBAD": [sip(T, 19, 55, 3.0, 100)], "ZUP": [sip(T, 19, 55, 2.9, 100)]}
+    calls.shares_out = {"ZUP": 9e6}
+    calls.shares_error = {"ZBAD": RuntimeError("HTTP 429")}
+    assert eight(db, et(T, 20, 16), calls) == {"eight_filled": 1, "eight_up40": 1, "eight_waiting": 1}
+    assert read(db) == {"ZBAD": None, "ZUP": (Decimal("2.9"), 9_000_000, False)} and calls.splits == [["ZUP"]]
+    assert eight(db, et(D, 9, 29, 59), calls) == {"eight_filled": 0, "eight_up40": 0, "eight_waiting": 1}
+    assert len(calls.splits) == 1  # nobody left to check
+    assert eight(db, et(D, 9, 30), calls) == {"eight_filled": 1, "eight_up40": 1}
+    assert read(db)["ZBAD"] == (Decimal("3.0"), None, True)
+
+
+@pytest.mark.parametrize("count", [0, -5.0, float("inf"), float("nan"), "Infinity"])
+def test_a_share_count_that_is_no_count_is_stored_as_none(db, count):
+    listed(db, "ZUP")
+    calls = Calls({})
+    calls.sip_bars = {"ZUP": [sip(T, 19, 55, 2.9, 100)]}
+    calls.shares_out = {"ZUP": count}
+    assert eight(db, et(T, 20, 16), calls) == {"eight_filled": 1, "eight_up40": 1}
+    assert read(db)["ZUP"] == (Decimal("2.9"), None, False)
+
+
+def test_the_split_leg_is_unknown_when_the_check_fails_or_leaves_the_stock_out(db):
+    listed(db, "ZUP")
+    calls = Calls({})
+    calls.sip_bars = {s: [sip(T, 19, 55, 2.9, 100)] for s in ("ZUP", "ZOUT", "ZSPL")}
+    calls.shares_out = {s: 4e6 for s in ("ZUP", "ZOUT", "ZSPL")}
+    calls.split_error = RuntimeError("Yahoo refused")
+    assert eight(db, et(T, 20, 16), calls) == {
+        "eight_filled": 1, "eight_up40": 1, "eight_split_error": "RuntimeError: Yahoo refused"}
+    calls.split_error, calls.unpriced, calls.events = None, {"ZOUT"}, {"ZSPL": [(T, 0.1)]}
+    listed(db, "ZOUT", "ZSPL")
+    assert eight(db, et(T, 20, 16), calls) == {"eight_filled": 2, "eight_up40": 2}
+    assert calls.splits == [["ZUP"], ["ZOUT", "ZSPL"]]
+    assert read(db) == {"ZUP": (Decimal("2.9"), 4_000_000, None), "ZOUT": (Decimal("2.9"), 4_000_000, None),
+                        "ZSPL": (Decimal("2.9"), 4_000_000, True)}
+
+
+def test_on_a_1_pm_close_the_reading_is_still_at_8_pm(db):
+    t, d = date(2026, 11, 27), date(2026, 11, 30)
+    listed(db, "ZEC", at=et(t, 13, 36), night=t, result_day=d, close_at=et(t, 13, 0))
+    calls = Calls({})
+    calls.sip_bars = {"ZEC": [sip(t, 13, 5, 3.0, 100), sip(t, 19, 50, 2.2, 100)]}
+    assert eight(db, et(t, 17, 16), calls) == {}
+    assert eight(db, et(t, 20, 16), calls) == {"eight_filled": 1, "eight_up40": 0}
+    assert calls.sips == [(["ZEC"], et(t, 13, 0), et(t, 20, 0))] and read(db)["ZEC"][0] == Decimal("2.2")
+
+
+def test_the_settle_stores_the_high_from_8_pm(db):
+    listed(db, "ZUP", "ZNIL")
+    calls = Calls({})
+    calls.minute_bars = {"ZUP": [sip(T, 17, 0, 3.0, 100, high=5.0), sip(T, 20, 5, 3.0, 100, high=3.6),
+                                 sip(D, 9, 30, 4.0, 100, high=7.0)]}
+    assert run(db, et(D, 9, 51), calls)["settled"] == 2
+    got = flags(db)
+    assert (got["ZUP"]["high"], got["ZUP"]["high_8pm"], got["ZNIL"]["high_8pm"]) == (Decimal("5.0"), Decimal("3.6"), None)
 
 
 # --- a morning when Yahoo sends no pre-market bars (2026-12-24): D's morning bars from Alpaca ---

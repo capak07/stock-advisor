@@ -1,5 +1,5 @@
-"""After-hours flags: the thin mark's dollars, the cross-check price and each flag's settled result (guarded high and
-9:25 AM price from the flag price), on made-up Alpaca consolidated bars."""
+"""After-hours flags: the thin mark's dollars, the cross-check price, the 8:00 PM price and each flag's settled result
+(guarded high, 9:25 AM price from the flag price and the high from 8:00 PM), on made-up Alpaca consolidated bars."""
 
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -9,12 +9,14 @@ from advisor.flags import alpaca, results
 from advisor.flags.alpaca import SipBar
 from advisor.flags.results import (
     dollars_by,
+    price_at_eight,
     pullback_by,
     range_by,
     result,
     settle_through,
     sip_price_at,
 )
+from advisor.flags.rule import Night
 from flags_data import NIGHT, D, T, et
 
 
@@ -49,7 +51,8 @@ def test_dollars_cross_the_night_and_leave_out_the_hours_between():
 def test_alpaca_with_nothing_for_a_stock_is_zero_dollars_no_cross_check_and_a_flat_result():
     assert dollars_by([], NIGHT, et(T, 16, 30)) == 0.0 and sip_price_at([], NIGHT, et(T, 16, 31)) is None
     assert result([], NIGHT, et(T, 16, 31), 2.4) == {
-        "status": "settled", "high": 2.4, "high_at": None, "high_change": 0.0, "end_925": 2.4, "end_change": 0.0}
+        "status": "settled", "high": 2.4, "high_at": None, "high_change": 0.0, "end_925": 2.4, "end_change": 0.0,
+        "high_8pm": None}
 
 
 def test_the_cross_check_price_is_the_last_bar_complete_at_the_listing():
@@ -63,7 +66,7 @@ def test_the_high_runs_from_the_first_whole_minute_after_the_listing_through_the
             minute(D, 9, 29, 2.2, high=2.3), minute(D, 9, 30, 5.0, high=6.0)]  # from the open: never counted
     assert result(bars, NIGHT, et(T, 16, 26, 10), 2.4) == {
         "status": "settled", "high": 3.0, "high_at": et(T, 20, 0), "high_change": pytest.approx(0.25),
-        "end_925": 2.2, "end_change": pytest.approx(2.2 / 2.4 - 1)}
+        "end_925": 2.2, "end_change": pytest.approx(2.2 / 2.4 - 1), "high_8pm": 2.3}
 
 
 def test_a_high_earlier_in_the_flags_five_minutes_never_counts():
@@ -97,6 +100,53 @@ def test_no_bar_after_the_listing_keeps_the_flag_price_and_the_last_close():
     got = result([minute(T, 16, 25, 2.38)], NIGHT, et(T, 16, 26), 2.4)
     assert (got["high"], got["high_at"], got["high_change"]) == (2.4, None, 0.0)
     assert (got["end_925"], got["end_change"]) == (2.38, pytest.approx(2.38 / 2.4 - 1))
+
+
+# --- 8:00 PM ---
+
+
+def test_the_8_pm_price_is_the_close_of_the_last_bar_that_starts_before_8_pm():
+    bars = [bar(T, 20, 0, 9.0), bar(T, 19, 40, 2.6), bar(T, 19, 55, 2.9, high=3.5), bar(D, 4, 0, 8.0)]
+    assert price_at_eight(bars, NIGHT) == 2.9  # the 8:00 PM bar and D's morning are not read
+    assert price_at_eight([bar(T, 17, 5, 2.4)], NIGHT) == 2.4  # quiet since: the last trade's bar
+
+
+def test_without_a_bar_from_the_close_to_8_pm_there_is_no_8_pm_price():
+    assert price_at_eight([], NIGHT) is None
+    assert price_at_eight([bar(T, 15, 55, 2.0), bar(T, 20, 0, 2.5), bar(D, 4, 0, 2.6)], NIGHT) is None
+    assert price_at_eight([bar(T, 16, 0, 2.1)], NIGHT) == 2.1  # the bar that starts at the close counts
+
+
+def test_on_a_1_pm_close_the_8_pm_price_is_still_read_at_8_pm():
+    t, d = date(2026, 11, 27), date(2026, 11, 30)
+    night = Night(t, d, time(13, 0))
+    assert price_at_eight([bar(t, 13, 5, 2.2), bar(t, 19, 50, 2.9), bar(t, 20, 0, 9.0)], night) == 2.9
+    assert price_at_eight([bar(t, 12, 55, 2.0)], night) is None and price_at_eight([bar(t, 13, 0, 2.2)], night) == 2.2
+    got = result([minute(t, 19, 59, 2.9, high=5.0), minute(t, 20, 0, 3.0, high=3.1), minute(d, 9, 29, 3.2)],
+                 night, et(t, 13, 6), 2.2)
+    assert got["high_8pm"] == 3.2
+
+
+def test_the_high_from_8_pm_runs_from_the_8_00_pm_bar_through_the_9_29_am_bar():
+    bars = [minute(T, 19, 59, 3.0, high=5.0), minute(T, 20, 0, 3.0, high=3.4), minute(D, 9, 29, 3.0, high=3.3),
+            minute(D, 9, 30, 6.0, high=7.0)]
+    assert result(bars, NIGHT, et(T, 16, 36), 2.4)["high_8pm"] == 3.4
+    assert result([bars[0], bars[2], bars[3]], NIGHT, et(T, 16, 36), 2.4)["high_8pm"] == 3.3
+    assert result([bars[0], bars[3]], NIGHT, et(T, 16, 36), 2.4)["high_8pm"] is None
+
+
+def test_the_high_from_8_pm_does_not_depend_on_the_listing():
+    bars = [minute(T, 20, 30, 3.0, high=3.4), minute(D, 6, 0, 2.8, high=2.9)]
+    got = result(bars, NIGHT, et(D, 5, 6), 2.7)  # listed in the morning, after that high
+    assert (got["high"], got["high_8pm"]) == (2.9, 3.4)
+
+
+def test_a_bad_print_after_8_pm_counts_as_its_close_guarded_by_the_close_before_8_pm():
+    alone = [minute(T, 20, 0, 1.0, high=2.5)]
+    assert result(alone, NIGHT, et(T, 16, 36), 1.0)["high_8pm"] == 1.0  # no bar before it: its own close guards it
+    assert result([minute(T, 19, 59, 1.1), *alone], NIGHT, et(T, 16, 36), 1.0)["high_8pm"] == 1.0
+    kept = result([minute(T, 19, 59, 1.3), *alone], NIGHT, et(T, 16, 36), 1.0)  # not over 2 x the 7:59 PM close
+    assert kept["high_8pm"] == 2.5
 
 
 def test_the_pullback_is_the_last_close_over_the_highest_guarded_high_by_the_met_bar():

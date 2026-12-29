@@ -1,5 +1,5 @@
 """The After-hours flags store against a real database: a build stored per night, each flag once and never moved, the
-thin mark stored once, the settle."""
+thin mark and the 8:00 PM reading stored once, the settle."""
 
 from datetime import date
 from decimal import Decimal
@@ -72,6 +72,47 @@ def test_a_flag_without_a_complete_bar_stores_no_pullback_and_no_range(db):
         store.set_dollars(db, flags(db)["ZAA"]["id"], 0.0, None, None, None)
     row = flags(db)["ZAA"]
     assert (row["pullback"], row["ah_range"], row["dollars_by_flag"]) == (None, None, 0) and row["dollars_at"]
+
+
+def test_the_8_pm_reading_is_due_from_8_pm_for_the_open_flags_first_listed_before_it(db):
+    evening = [stock("ZLATE", listed_at=et(T, 19, 59, 59)), stock("ZAA", listed_at=et(T, 16, 36)),
+               stock("ZDONE", listed_at=et(T, 16, 36)), stock("ZEIGHT", listed_at=et(T, 20, 0)),
+               stock("ZMORN", listed_at=et(D, 4, 6))]
+    with db.transaction():
+        store.store_build(db, night(), evening)
+        store.settle_row(db, flags(db)["ZDONE"]["id"], status="settled", high_8pm=2.5)
+    assert store.eight_due(db, et(T, 19, 59, 59)) == []
+    due = store.eight_due(db, et(T, 20, 0))
+    assert [r["symbol"] for r in due] == ["ZAA", "ZLATE"]  # not the settled one, nor one listed from 8:00 PM on
+    assert due[0] == {"id": flags(db)["ZAA"]["id"], "night": T, "result_day": D, "close_at": et(T, 16, 0),
+                      "symbol": "ZAA", "base": Decimal("2.0")}
+    assert flags(db)["ZDONE"]["high_8pm"] == Decimal("2.5")
+
+
+def test_8_pm_is_new_yorks_in_summer_too_and_the_oldest_night_comes_first(db):
+    t, d = date(2026, 7, 6), date(2026, 7, 7)
+    summer = night(night=t, result_day=d, close_at=et(t, 16, 0), cutoff=et(t, 16, 36))
+    with db.transaction():
+        store.store_build(db, night(), [stock("ZAA")])
+        store.store_build(db, summer, [stock("ZSUM", night=t, met_at=et(t, 16, 35), listed_at=et(t, 19, 59))])
+    assert store.eight_due(db, et(t, 19, 59)) == []
+    assert [r["symbol"] for r in store.eight_due(db, et(t, 20, 0))] == ["ZSUM"]
+    assert [r["symbol"] for r in store.eight_due(db, et(T, 20, 0))] == ["ZSUM", "ZAA"]
+
+
+def test_the_8_pm_reading_is_stored_once(db):
+    with db.transaction():
+        store.store_build(db, night(), [stock("ZAA"), stock("ZBB")])
+    zaa, zbb = flags(db)["ZAA"]["id"], flags(db)["ZBB"]["id"]
+    with db.transaction():
+        store.set_eight(db, zaa, 2.9, 4_000_000.0, True)
+        store.set_eight(db, zaa, 9.9, 1.0, False)  # fixed once stored
+        store.set_eight(db, zbb, None, None, None)  # nothing traded: read all the same
+        store.set_eight(db, zbb, 9.9, 1.0, False)
+    got = flags(db)
+    assert [got["ZAA"][c] for c in ("price_8pm", "shares_out", "rsplit_60")] == [Decimal("2.9"), 4_000_000, True]
+    assert [got["ZBB"][c] for c in ("price_8pm", "shares_out", "rsplit_60")] == [None, None, None]
+    assert got["ZAA"]["eight_at"] and got["ZBB"]["eight_at"] and store.eight_due(db, et(T, 20, 0)) == []
 
 
 def test_a_night_closes_once_none_of_its_flags_is_open_and_an_empty_night_closes_too(db):

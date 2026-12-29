@@ -86,12 +86,33 @@ export interface FlagRow {
   /** The range since the close (highest guarded high minus lowest low, bars complete by the flag) over the VWAP since
    * the close (0038); null with fewer than 2 bars, and on rows from before it. */
   ahRange: number | null
+  /** The price at 8:00 PM (0044): the last consolidated five-minute close before it; null when not read. */
+  price8pm: number | null
+  /** Shares outstanding (Yahoo's), read only for a flag 40% or more over the close at 8:00 PM; null when not known. */
+  sharesOut: number | null
+  /** A reverse split in the last 60 trading days, read as the shares are; null when not known. */
+  rsplit60: boolean | null
+  /** The highest one-minute high from 8:00 PM to D's 9:30 AM open, set by the settle; null before, or without a trade. */
+  high8pm: number | null
 }
 
 /** A settled flag, as the record and the check read it. */
 export type FlagResult = Pick<
   FlagRow,
-  'night' | 'listedPrice' | 'sipListedPrice' | 'dollarsByFlag' | 'highChange' | 'endChange' | 'pullback' | 'ahRange'
+  | 'night'
+  | 'listedPrice'
+  | 'sipListedPrice'
+  | 'dollarsByFlag'
+  | 'highChange'
+  | 'endChange'
+  | 'pullback'
+  | 'ahRange'
+  | 'metAt'
+  | 'base'
+  | 'price8pm'
+  | 'sharesOut'
+  | 'rsplit60'
+  | 'high8pm'
 >
 
 /** What the card reads (lib/data/afterhours-flags.ts loadFlags). Newest night first; `rows` in `sortFlags` order. */
@@ -121,6 +142,12 @@ export const FLAG_PRICE_GAP = 0.02
 export const FLAG_PULLBACK_MAX = 0.914
 /** Wide range (2026-12-19): the flag's range since the close at this or more. */
 export const FLAG_WIDE_RANGE_MIN = 0.313
+/** 8 PM (2026-12-28): the 8:00 PM price at least this far over the close. */
+export const EIGHT_PM_MOVE_MIN = 0.4
+/** 8 PM: this many shares outstanding or fewer, or a reverse split in the last 60 trading days. */
+export const EIGHT_PM_SHARES_MAX = 5_000_000
+/** 8 PM: the rule met on the night's own day by 7:45 PM New York (minutes after midnight). */
+export const EIGHT_PM_FLAG_BY = 19 * 60 + 45
 
 /** The server action that prices a night's flags (Task 6), for the first `NOW_MAX` symbols as shown. */
 export type RefreshFlagsNow = (symbols: string[], night: string, resultDay: string) => Promise<NowResult>
@@ -140,11 +167,16 @@ export const PULLED_BACK_LINE =
 /** The flags' Wide range pill's tooltip and fixed text (the same spec). */
 export const FLAG_WIDE_RANGE_LINE =
   "Wide range: from the close to the flag, the stock's range (highest five-minute high to lowest low) was at least 31% of its average price since the close. In the test such flags reached +20% above the flag price on 40%, the others on 18%; on 6 later nights, 30% vs 17%. Past days, not a forecast."
+/** The 8 PM pill's name, and its tooltip and fixed text (2026-12-28). */
+export const EIGHT_PM_LABEL = '8 PM'
+export const EIGHT_PM_LINE =
+  '8 PM: flagged by 7:45 PM, 40% or more over the 4:00 PM close at 8:00 PM, and either 5 million shares or fewer outstanding or a reverse split in the last 60 trading days. On 235 nights of 2025 such stocks reached +20% above the 8:00 PM price before the open on 56%, against 43% of the other stocks up 40% at 8:00 PM; their typical 9:25 AM price was 13% under it. Past days, not a forecast.'
 export const FLAGS_NOTES: readonly string[] = [
   'The rule: a five-minute close 10% or more over the 4:00 PM close, on at least 2 of the last 3 traded bars, from the 5th traded bar after the close on. A stock is flagged once a night and stays listed whatever it does next.',
   'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
   'Tested on 250 nights (Dec 2025 to Dec 2026). On the second half, 23.5% of flags reached +20% from the flag price and 8.9% reached +50%; the typical high was +6% and the typical 9:25 AM price 8% under the flag price. Most flags fade.',
   'Thin flags did worse in the test: 12.5% reached +20%, against 28.4% of the rest. They are marked, not hidden: a thin flag can still run. The dollars come from consolidated bars that arrive about 16 minutes late, so a new flag says "checking" first.',
+  "The 8 PM pill marks a stock flagged by 7:45 PM that was 40% or more over the 4:00 PM close at 8:00 PM, with either 5 million shares or fewer outstanding or a reverse split in the last 60 trading days. It appears from about 8:15 PM. The share counts are Yahoo's and can be out of date after a share sale. In the test, selling at +20% above the 8:00 PM price, or else at 9:25 AM, lost money after costs.",
   'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: there is no rank, score or chance.',
   'The rows are in the order the stocks were flagged, each new flag added at the bottom; flags first shown at the same check are sorted by "Up at flag", biggest first. The order is a sort, not a rank, score or chance.',
   'Unlike the movers lists removed on Dec 9, this rule was tested on a year of nights, it flags the first moment a stock qualifies, and its record counts from the flag price.',
@@ -155,13 +187,15 @@ export const FLAGS_NOTES: readonly string[] = [
 /**
  * The box above the newest night's list (owner 2026-12-22): what the test year (250 nights, the flag_order study's
  * 7,840 flags) showed by flag time, by pill and by the move at the flag, each as the share reaching +20% above the flag
- * price (the high after the flag); the pills' figures are their spec's (2026-12-19). Past days, not a forecast.
+ * price (the high after the flag); the pills' figures are their spec's (2026-12-19), and the 8 PM pill's are from a test
+ * of its own, over 2025 and from the 8:00 PM price (2026-12-28). Past days, not a forecast.
  */
 export const FLAGS_STUDY_TITLE = 'What the test year showed'
 export const FLAGS_STUDY_LABEL = '250 nights, Dec 2025 to Dec 2026 · reached +20% above the flag price'
 export const FLAGS_STUDY_LINES: readonly string[] = [
   'By flag time: flagged 4:05 to 5 PM, 31% reached +20% above the flag price; 5 to 6 PM, 27%; 6 to 8 PM, 21%; 4 to 7 AM, 16% to 18%. The early evening led in both halves of the year.',
   'By pill: Wide range 40%, against 18% without it (30% against 17% on 6 later nights); Pulled back 36%, against 19% (25% against 19% later).',
+  '8 PM pill (a separate test, 235 nights of 2025): 56% reached +20% above the 8:00 PM price before the open, against 43% of the other stocks up 40% at 8:00 PM; 75% reached +10% and 24% reached +50%; their typical 9:25 AM price was 13% under the 8:00 PM price.',
   'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
   'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
   'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
@@ -371,14 +405,16 @@ export function flagsWaitCell(night: string, resultDay: string, now: string): st
 }
 
 /** The windows the card re-reads the stored list in, each minute: the builds' (the last starts at 8:06 PM and 7:06 AM)
- * with a few minutes after the last, and the 9:51 AM settle's, so a page left open shows the results. */
+ * with a few minutes after the last (the evening's runs to 8:35 PM: the 8 PM pill's reading is stored by the 8:16 PM
+ * run, or the 8:21 PM one when the 7:55 PM bar is late), and the 9:51 AM settle's, so a page left open shows the
+ * results. */
 const REREAD = [
-  [16 * 60, 20 * 60 + 15],
+  [16 * 60, 20 * 60 + 35],
   [4 * 60, 7 * 60 + 15],
   [9 * 60 + 50, 10 * 60 + 5],
 ] as const
 
-/** Whether the open page re-reads the stored list: Monday to Friday, New York time 4:00 PM to before 8:15 PM, 4:00 to
+/** Whether the open page re-reads the stored list: Monday to Friday, New York time 4:00 PM to before 8:35 PM, 4:00 to
  * before 7:15 AM, or 9:50 to before 10:05 AM. */
 export function flagsRereadOpen(now: string): boolean {
   const t = nyTime(now)
@@ -458,14 +494,19 @@ export interface FlagPillTally {
 /**
  * A pill's record over `rows` (the settled flags, as `flagRecord` counts them: splits and no-price flags are never
  * among them): `has` says whether a row carries the pill, or null when it has no reading, and those rows are on
- * neither side. +20% as the record's (`FLAG_UP20`, a high of exactly +20% counts).
+ * neither side. +20% as the record's (`FLAG_UP20`, a high of exactly +20% counts), from the flag price unless `hit`
+ * says otherwise.
  */
-export function flagPillRecordOf(rows: FlagResult[], has: (r: FlagResult) => boolean | null): FlagPillTally {
+export function flagPillRecordOf(
+  rows: FlagResult[],
+  has: (r: FlagResult) => boolean | null,
+  hit: (r: FlagResult) => boolean = (r) => reached(r, FLAG_UP20),
+): FlagPillTally {
   const t: FlagPillTally = { with: 0, withUp20: 0, others: 0, othersUp20: 0 }
   for (const r of rows) {
     const mark = has(r)
     if (mark === null) continue
-    const up = reached(r, FLAG_UP20) ? 1 : 0
+    const up = hit(r) ? 1 : 0
     if (mark) {
       t.with += 1
       t.withUp20 += up
@@ -491,6 +532,53 @@ export const flagPillRecordLine = (label: string, t: FlagPillTally): string => {
   if (t.with + t.others === 0) return `${label}: none settled yet`
   const n = (v: number) => v.toLocaleString('en-CA')
   return `${label}: ${n(t.withUp20)} of ${n(t.with)} reached +${Math.round(FLAG_UP20 * 100)}%; others: ${n(t.othersUp20)} of ${n(t.others)}`
+}
+
+// ---------- 8 PM (2026-12-28) ----------
+
+/** What the 8 PM rule reads of a flag. */
+type EightPm = Pick<FlagRow, 'night' | 'metAt' | 'base' | 'price8pm' | 'sharesOut' | 'rsplit60'>
+
+/**
+ * The 8 PM rule on a flag met on the night's own day by 7:45 PM New York whose 8:00 PM price was at least 40% over the
+ * close: true (the pill) with 5,000,000 shares outstanding or fewer or a reverse split in the last 60 trading days,
+ * false (the others up 40%) with neither. Null, on neither side, for any other flag, and with neither reading known.
+ */
+export function eightPmMark(r: EightPm): boolean | null {
+  if (r.price8pm === null || !(r.base > 0) || r.price8pm / r.base - 1 < EIGHT_PM_MOVE_MIN - EPS) return null
+  const met = nyTime(r.metAt)
+  if (met.day !== r.night || met.minutes > EIGHT_PM_FLAG_BY) return null
+  if (r.rsplit60 === true || (r.sharesOut !== null && r.sharesOut <= EIGHT_PM_SHARES_MAX)) return true
+  return r.sharesOut === null && r.rsplit60 === null ? null : false
+}
+
+/** Whether a flag carries the 8 PM pill. A rule match, not a recommendation. */
+export const isEightPm = (r: EightPm): boolean => eightPmMark(r) === true
+
+/** Under a pill flag's name: "8:00 PM: US$2.40, +118.2% over the close", and once settled " · high after it +31.3%",
+ * from the 8:00 PM price; null for any other flag. */
+export function eightPmLine(row: FlagRow): string | null {
+  if (row.price8pm === null || !isEightPm(row)) return null
+  const line = `8:00 PM: ${fmtPrice(row.price8pm, 'USD')}, ${fmtPct((row.price8pm / row.base - 1) * 100)} over the close`
+  return row.high8pm === null ? line : `${line} · high after it ${fmtPct((row.high8pm / row.price8pm - 1) * 100)}`
+}
+
+/** The 8 PM pill's record: the settled flags with it against the others up 40% at 8:00 PM, each reaching +20% above the
+ * 8:00 PM price (never the flag price) by the open; one without a high after 8:00 PM is on neither side. */
+export const eightPmRecordOf = (settled: FlagResult[]): FlagPillTally =>
+  flagPillRecordOf(
+    settled,
+    (r) => (r.high8pm === null ? null : eightPmMark(r)),
+    (r) => r.high8pm !== null && r.price8pm !== null && r.high8pm / r.price8pm - 1 >= FLAG_UP20 - EPS,
+  )
+
+/** "8 PM: 2 of 3 reached +20% above the 8:00 PM price; others up 40%: 1 of 4"; "8 PM: none settled yet" with no flag on
+ * either side. */
+export const eightPmRecordLine = (t: FlagPillTally): string => {
+  if (t.with + t.others === 0) return `${EIGHT_PM_LABEL}: none settled yet`
+  const n = (v: number) => v.toLocaleString('en-CA')
+  const pct = (v: number) => Math.round(v * 100)
+  return `${EIGHT_PM_LABEL}: ${n(t.withUp20)} of ${n(t.with)} reached +${pct(FLAG_UP20)}% above the 8:00 PM price; others up ${pct(EIGHT_PM_MOVE_MIN)}%: ${n(t.othersUp20)} of ${n(t.others)}`
 }
 
 // ---------- The check after 20 nights ----------

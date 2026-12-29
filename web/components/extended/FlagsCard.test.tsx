@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { FlagsCard } from './FlagsCard'
 import { FlagsNewest, answeredSymbols, askFlags, flagNowOf, flagsUpdates, linePieces, type FlagsAnswer } from './FlagsList'
 import {
+  EIGHT_PM_LINE,
   FLAGS_EMPTY_LINE,
   FLAGS_LINE,
   FLAGS_NONE_LINE,
@@ -65,6 +66,10 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   endChange: null,
   pullback: null,
   ahRange: null,
+  price8pm: null,
+  sharesOut: null,
+  rsplit60: null,
+  high8pm: null,
   ...over,
 })
 
@@ -78,6 +83,12 @@ const result = (over: Partial<FlagResult> = {}): FlagResult => ({
   endChange: -0.05,
   pullback: null,
   ahRange: null,
+  metAt: '2026-12-07T21:35:00Z',
+  base: 1.25,
+  price8pm: null,
+  sharesOut: null,
+  rsplit60: null,
+  high8pm: null,
   ...over,
 })
 
@@ -467,6 +478,53 @@ describe('the Pulled back and Wide range pills and records (2026-12-19)', () => 
     const none = renderToStaticMarkup(<FlagsCard data={data()} />)
     expect(lineOf(none, 'fl-pulled-back-record')).toBe('Pulled back: none settled yet')
     expect(lineOf(none, 'fl-wide-range-record')).toBe('Wide range: none settled yet')
+  })
+})
+
+describe('the 8 PM pill, its line and its record (2026-12-28)', () => {
+  /** US$2.40 at 8:00 PM over a US$1.10 close, with 1.2 million shares: a pill flag. */
+  const eight = { base: 1.1, price8pm: 2.4, sharesOut: 1_200_000, rsplit60: false }
+  /** A row's test ids with a tooltip: its pills, in order. */
+  const pillsOf = (rowHtml: string): string[] => [...rowHtml.matchAll(/<span class="chip[^>]*data-testid="([^"]*)"/g)].map((m) => m[1])
+
+  it('marks a pill flag after the other pills, with its tooltip and the 8:00 PM line under the name; no other flag', () => {
+    const rows = [
+      row({ symbol: 'ZE1', ...eight, pullback: 0.85, ahRange: 0.4 }),
+      row({ symbol: 'ZE2', ...eight, status: 'settled', highChange: 0.9, endChange: 0.1, high8pm: 3.15, dollarsByFlag: 42_000 }),
+      row({ symbol: 'ZE3', ...eight, sharesOut: 40_000_000 }), // up 40% at 8:00 PM, neither few shares nor a split
+      row({ symbol: 'ZE4', ahRange: 0.4 }), // no 8:00 PM reading
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
+    expect(rowsOf(html).map(pillsOf)).toEqual([['fl-pulled-back', 'fl-wide-range', 'fl-eight-pm'], ['fl-eight-pm'], [], ['fl-wide-range']])
+    const [first, second, third, fourth] = rowsOf(html)
+    const pill = first.match(/<span class="chip fl-eight" title="([^"]*)" data-testid="fl-eight-pm">(.*?)<\/span>/)
+    expect(text(pill?.[1] ?? '')).toBe(EIGHT_PM_LINE)
+    expect(pill?.[2]).toBe('8 PM')
+    // under the name, in the stock's cell
+    const stock = cellOf(first, 'fl-stock')
+    expect(stock.indexOf('Zf One Corp')).toBeLessThan(stock.indexOf('data-testid="fl-eight-line"'))
+    expect(stock).toContain('<div class="sub fl-eight-line" data-testid="fl-eight-line">')
+    expect(lineOf(first, 'fl-eight-line')).toBe('8:00 PM: US$2.40, +118.2% over the close')
+    expect(lineOf(second, 'fl-eight-line')).toBe('8:00 PM: US$2.40, +118.2% over the close · high after it +31.3%')
+    for (const r of [third, fourth]) expect(cellOf(r, 'fl-stock')).not.toContain('fl-eight')
+    expect(html).not.toMatch(/\b(buy|sell|should|will)\b/i)
+  })
+
+  it('says its record right after Wide range\'s, and its fixed text after the other pills\'', () => {
+    const settled = [
+      result({ ...eight, high8pm: 3 }),
+      result({ ...eight, high8pm: 2.5 }),
+      result({ ...eight, sharesOut: 40_000_000, high8pm: 2.4 }),
+      result({ ...eight, high8pm: null }), // no high after 8:00 PM: on neither side
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ settled })} />)
+    expect(lineOf(html, 'fl-eight-pm-record')).toBe('8 PM: 1 of 2 reached +20% above the 8:00 PM price; others up 40%: 0 of 1')
+    expect(html).toMatch(/data-testid="fl-wide-range-record">[^<]*<\/p><p class="sub fl-pill-rec" data-testid="fl-eight-pm-record">/)
+    expect(lineOf(html, 'fl-eight-pm-line')).toBe(EIGHT_PM_LINE)
+    expect(html).toMatch(/data-testid="fl-wide-range-line">[^<]*<\/p><p class="sub ch-fine" data-testid="fl-eight-pm-line">/)
+
+    const none = renderToStaticMarkup(<FlagsCard data={data()} />)
+    expect(lineOf(none, 'fl-eight-pm-record')).toBe('8 PM: none settled yet')
   })
 })
 

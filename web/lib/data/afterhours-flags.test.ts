@@ -83,6 +83,10 @@ const ROW = {
   end_change: null,
   pullback: null,
   ah_range: null,
+  price_8pm: null,
+  shares_out: null,
+  rsplit_60: null,
+  high_8pm: null,
 }
 
 /** Flagged earlier than ROW, at a bigger move: shown above it. */
@@ -100,6 +104,10 @@ const SETTLED_ROW = {
   end_change: '-0.08',
   pullback: '0.85',
   ah_range: '0.4',
+  price_8pm: '2.4',
+  shares_out: '1200000',
+  rsplit_60: false,
+  high_8pm: '3.15',
 }
 
 /** The settled query's columns only. */
@@ -112,6 +120,12 @@ const RESULT = {
   end_change: '-0.08',
   pullback: '0.9',
   ah_range: null,
+  met_at: '2026-12-07T22:10:00+00:00',
+  base: '1.1',
+  price_8pm: '2.4',
+  shares_out: null,
+  rsplit_60: true,
+  high_8pm: '3.15',
 }
 
 describe('loadFlags', () => {
@@ -188,6 +202,10 @@ describe('loadFlags', () => {
       endChange: null,
       pullback: null,
       ahRange: null,
+      price8pm: null,
+      sharesOut: null,
+      rsplit60: null,
+      high8pm: null,
     })
     expect(flags?.nights[0].rows[0].name).toBeNull()
     expect(flags?.nights[1].rows[0]).toMatchObject({
@@ -199,9 +217,28 @@ describe('loadFlags', () => {
       endChange: -0.08,
       pullback: 0.85,
       ahRange: 0.4,
+      price8pm: 2.4,
+      sharesOut: 1_200_000,
+      rsplit60: false,
+      high8pm: 3.15,
     })
     expect(flags?.settled).toEqual([
-      { night: '2026-12-07', listedPrice: 1.42, sipListedPrice: 1.41, dollarsByFlag: 310_000.5, highChange: -0.02, endChange: -0.08, pullback: 0.9, ahRange: null },
+      {
+        night: '2026-12-07',
+        listedPrice: 1.42,
+        sipListedPrice: 1.41,
+        dollarsByFlag: 310_000.5,
+        highChange: -0.02,
+        endChange: -0.08,
+        pullback: 0.9,
+        ahRange: null,
+        metAt: '2026-12-07T22:10:00+00:00',
+        base: 1.1,
+        price8pm: 2.4,
+        sharesOut: null,
+        rsplit60: true,
+        high8pm: 3.15,
+      },
     ])
     expect(flags?.allNights.map((n) => [n.night, n.settledAt])).toEqual([
       ['2026-12-08', null],
@@ -218,11 +255,13 @@ describe('loadFlags', () => {
     expect(of(1, 'order')).toEqual([['night', { ascending: false }], ['symbol']])
     expect(String(of(1, 'select')[0][0])).toContain('dollars_by_flag')
     expect(String(of(1, 'select')[0][0])).toContain('high_change, high_at, end_change')
-    expect(String(of(1, 'select')[0][0])).toMatch(/, pullback, ah_range$/)
+    expect(String(of(1, 'select')[0][0])).toMatch(/, pullback, ah_range, price_8pm, shares_out, rsplit_60, high_8pm$/)
     expect(of(1, 'range')).toEqual([[0, 999]])
     // every settled flag, as the record reads it
     expect(of(2, 'eq')).toEqual([['status', 'settled']])
-    expect(of(2, 'select')).toEqual([['night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range']])
+    expect(of(2, 'select')).toEqual([
+      ['night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range, met_at, base, price_8pm, shares_out, rsplit_60, high_8pm'],
+    ])
     expect(of(2, 'order')).toEqual([['night', { ascending: false }], ['symbol']])
     expect(of(2, 'range')).toEqual([[0, 999]])
     // every night, paged

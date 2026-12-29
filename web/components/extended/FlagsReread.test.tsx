@@ -30,15 +30,15 @@ describe('FlagsReread', () => {
     expect(renderToStaticMarkup(<FlagsReread />)).toBe('')
   })
 
-  it('re-reads every minute inside the evening window and stops at 8:15 PM', () => {
-    vi.setSystemTime(iso('2026-12-07', '20:12')) // a Monday
+  it('re-reads every minute inside the evening window and stops at 8:35 PM', () => {
+    vi.setSystemTime(iso('2026-12-07', '20:32')) // a Monday
     const refresh = vi.fn()
     startFlagsReread(refresh, page() as unknown as Document)
-    vi.advanceTimersByTime(MINUTE) // 8:13
-    vi.advanceTimersByTime(MINUTE) // 8:14
+    vi.advanceTimersByTime(MINUTE) // 8:33
+    vi.advanceTimersByTime(MINUTE) // 8:34
     expect(refresh).toHaveBeenCalledTimes(2)
-    vi.advanceTimersByTime(MINUTE) // 8:15: closed
-    vi.advanceTimersByTime(60 * MINUTE) // to 9:15 PM
+    vi.advanceTimersByTime(MINUTE) // 8:35: closed
+    vi.advanceTimersByTime(60 * MINUTE) // to 9:35 PM
     expect(refresh).toHaveBeenCalledTimes(2)
   })
 

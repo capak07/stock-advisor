@@ -1,4 +1,5 @@
-"""The After-hours flags job: settle the nights due, read the thin mark's dollars, then build the night's list.
+"""The After-hours flags job: settle the nights due, read the thin mark's dollars and the 8:00 PM prices, then build the
+night's list.
 
 A night is a US session T and the next session D (`advisor.flags.rule`). Its list is built every five minutes while
 its window is open: from T's close plus OPEN_AFTER to EVENING_END (8:10 PM), then on D from MORNING_FROM (4:00 AM) to
@@ -6,7 +7,7 @@ MORNING_END (7:10 AM) New York time, so a Friday night carries on at 4:00 AM on 
 and 7:00 AM (`rule.windows`): the ends leave ten minutes of slack so a late or lost last start (8:01 PM, 7:01 AM) is
 made up by the next one. Nothing is due on a day without a US session or outside those hours, so a start in the other
 DST offset's hour does nothing. Each build scans the US universe with Yahoo's spark pass, reads each stock's night at
-the build's cutoff (the scan's start, read after the settle and the dollars) and stores the stocks that met the rule
+the build's cutoff (the scan's start, read after the settle and the readings) and stores the stocks that met the rule
 and are not on the night's list yet, each at the cutoff and its last price; a stock already listed keeps its first
 row. A new stock with a split dated after T and on or before D is kept off; so is one up MOVE_CHECK or more that the
 split check did not answer for. Nothing is written when Yahoo answered for fewer than FAILED_BELOW of the universe (a
@@ -29,11 +30,15 @@ Each run, in this order:
    answer until GIVE_UP sessions after D. A night is marked settled once none of its flags is open.
 2. `fill_dollars`: the dollars traded by each flag and Alpaca's price at its listing, read once the listing is at
    least `alpaca.LAG` old (one request a night, never past D's 9:30 AM), settled flags included.
-3. `build`, when a window is open.
+3. `fill_eight`: the 8:00 PM reading of each open flag first listed before 8:00 PM, read once 8:00 PM is `alpaca.LAG`
+   old (from 8:16 PM; one request a night, T's close to 8:00 PM): its price then and, only when that is EIGHT_MOVE or
+   more over the base, its shares outstanding from Yahoo and whether it had a reverse split in the
+   EIGHT_SHARES_SESSIONS sessions before.
+4. `build`, when a window is open.
 
 Without Alpaca's keys flags are still listed and the summary says what was skipped. Run as `python -m
 advisor.flags.job` with DATABASE_URL (and ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY) set. It prints one JSON summary
-line and exits 0 when nothing is due, when it built, settled or read dollars, and while the tables are missing
+line and exits 0 when nothing is due, when it built, settled or read, and while the tables are missing
 (`{"skipped": "tables missing: apply migration 0035"}`); 1 on a failed build (no stocks, too few answered, or a
 morning without bars from Yahoo and from Alpaca); an
 unexpected error is raised. Display only: nothing here places an order or sends an alert, and nothing says what a
@@ -68,6 +73,10 @@ from advisor.models import ET, Market
 from advisor.run import runner_splits
 from advisor.runners.live import Splits
 from advisor.schedule import market_close_et, previous_sessions, sessions_after
+from advisor.spikes.floats import (  # private on purpose: the share-count check is shared from there
+    YahooSummary,
+    _float_of,
+)
 from advisor.spikes.live import GIVE_UP
 from advisor.spikes.rule import SplitEvents
 from advisor.store import repo
@@ -83,8 +92,13 @@ MORNING_END = dtime(7, 10)  # no morning build from here: the 6:55 AM bar ended 
 # A morning build with a morning bar for fewer of the answered stocks reads Alpaca's bars instead: 7.7% had one at
 # the 4:21 AM build of 2026-12-23 and more at every later one, none on 2026-12-24.
 NO_BARS_BELOW = 0.02
+EIGHT_MOVE = 0.40  # a flag this far over its base at 8:00 PM has its shares and its splits read too
+EIGHT_SHARES_SESSIONS = 60  # its reverse split counts when dated at most this many sessions before T, T included
 MISSING = "tables missing: apply migration 0035"
 NO_KEYS = "no Alpaca keys"
+
+# A symbol's shares outstanding, None when the source has none; it may raise.
+Shares = Callable[[str], float | None]
 
 
 @dataclass(frozen=True)
@@ -404,6 +418,94 @@ def fill_dollars(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | 
     return {"dollars_filled": len(writes), **out}
 
 
+def yahoo_shares(open_summary: Callable[[], YahooSummary] = YahooSummary.open) -> Shares:
+    """Yahoo's `sharesOutstanding`, on a session opened at the first symbol asked (most runs ask none). A session that
+    does not open is that symbol's error, and the next symbol tries again."""
+    summary: YahooSummary | None = None
+
+    def shares(symbol: str) -> float | None:
+        nonlocal summary
+        if summary is None:
+            summary = open_summary()
+        return summary.info(symbol).get("sharesOutstanding")
+
+    return shares
+
+
+def reverse_split_by(events: SplitEvents, night: date) -> bool:
+    """Whether a reverse split (a ratio under 1: 0.04 is 1-for-25) is dated from EIGHT_SHARES_SESSIONS sessions before
+    `night` through `night`."""
+    first = previous_sessions(night, EIGHT_SHARES_SESSIONS + 1)[0]
+    return any(ratio < 1 and first <= day <= night for day, ratio in events)
+
+
+def fill_eight(
+    conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | None, splits: Splits, shares: Shares,
+) -> dict:
+    """Read each due flag (`store.eight_due`: open, first listed before 8:00 PM, 8:00 PM at least `LAG` ago) at
+    8:00 PM, once: its price then (`results.price_at_eight`; None when nothing traded) and, only when that is
+    EIGHT_MOVE or more over the base, its shares outstanding (`shares`; None unless a count above 0) and whether it
+    had a reverse split (`reverse_split_by`).
+
+    One `fetch` a night, from T's close to 8:00 PM, and one `splits` call for all the flags that need it. A flag whose
+    shares could not be read waits for a later run, until D's 9:30 AM open: from then on it is stored without them. A
+    failed split check, or a symbol its answer leaves out, is stored as unknown (None).
+
+    Returns {} when nothing is due; `eight_skipped` without keys; else `eight_filled` (rows written, in one
+    transaction) and `eight_up40` (those EIGHT_MOVE or more over the base), with `eight_error` naming a night whose
+    request failed (its flags wait), `eight_split_error` a failed split check and `eight_waiting` the flags waiting
+    for their shares, when they apply."""
+    ready = now_utc - LAG
+    rows = store.eight_due(conn, ready)
+    if not rows:
+        return {}
+    if fetch is None:
+        return {"eight_skipped": NO_KEYS}
+    out: dict = {}
+    waiting = 0
+    writes: list[tuple[int, float | None, float | None, bool | None]] = []
+    up: list[tuple[Mapping[str, Any], float, float | None]] = []  # the flags up enough: row, price, shares
+    for its in _by_night(rows).values():
+        night = _night_of(its[0])
+        symbols = sorted({row["symbol"] for row in its})
+        try:
+            got = fetch(symbols, night.close_at, results.eight_pm(night))
+        except Exception as exc:  # noqa: BLE001 - display only: the night's flags wait for a later run
+            out["eight_error"] = error_line(exc)
+            continue
+        for row in its:
+            price = results.price_at_eight(got.get(row["symbol"], []), night)
+            if price is None or price / float(row["base"]) - 1 < EIGHT_MOVE - TOLERANCE:
+                writes.append((row["id"], price, None, None))
+                continue
+            try:
+                count = _float_of(shares(row["symbol"]))
+            except Exception as exc:  # noqa: BLE001 - display only: the flag waits, or is stored without its shares
+                log.warning("after-hours flags: no shares outstanding for %s: %s", row["symbol"],
+                            f"{type(exc).__name__}: {exc}"[:ERROR_CHARS])
+                if now_utc < _open_of(night.result_day):
+                    waiting += 1
+                    continue
+                count = None
+            up.append((row, price, count))
+    if up:
+        events: Mapping[str, SplitEvents] = {}
+        try:
+            events = dict(splits(sorted({row["symbol"] for row, _, _ in up})))
+        except Exception as exc:  # noqa: BLE001 - display only: the split leg is stored as unknown
+            out["eight_split_error"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
+        for row, price, count in up:
+            checked = events.get(row["symbol"])
+            writes.append((row["id"], price, count,
+                           None if checked is None else reverse_split_by(checked, row["night"])))
+    if waiting:
+        out["eight_waiting"] = waiting
+    with conn.transaction():
+        for write in writes:
+            store.set_eight(conn, *write)
+    return {"eight_filled": len(writes), "eight_up40": len(up), **out}
+
+
 def run_job(
     conn: psycopg.Connection,
     now_utc: datetime,
@@ -412,15 +514,17 @@ def run_job(
     fetch: SipFetch | None = None,
     minutes: SipFetch | None = None,
     splits: Splits | None = None,
+    shares: Shares | None = None,
     now: Clock | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict:
-    """Settle and read the dollars at `now_utc`, then build the night whose window is open; returns the summary (see
-    the module docstring) with `seconds`. `fetch` asks the five-minute bars (the dollars, the pullback and the range,
-    and D's morning bars on a morning Yahoo sends none),
-    `minutes` the one-minute bars the settle reads; None means no Alpaca keys. `now` is the wall clock (by default the
-    real one), read after the settle and the dollars for the night due and the cutoff. The first statement reads
-    afterhours_flag_nights, so missing tables raise psycopg.errors.UndefinedTable before any fetch."""
+    """Settle, read the dollars and the 8:00 PM prices at `now_utc`, then build the night whose window is open; returns
+    the summary (see the module docstring) with `seconds`. `fetch` asks the five-minute bars (the dollars, the
+    pullback and the range, the 8:00 PM price, and D's morning bars on a morning Yahoo sends none), `minutes` the
+    one-minute bars the settle reads; None means no Alpaca keys. `shares` answers a symbol's shares outstanding (by
+    default Yahoo's, `yahoo_shares`). `now` is the wall clock (by default the real one), read after the settle and
+    the readings for the night due and the cutoff. The first statement reads afterhours_flag_nights, so missing
+    tables raise psycopg.errors.UndefinedTable before any fetch."""
     started = clock()
     wall = now or _wall_clock
     if splits is None:
@@ -429,7 +533,8 @@ def run_job(
         splits = made
     summary = settle(conn, now_utc, minutes, splits)
     summary.update(fill_dollars(conn, now_utc, fetch))
-    due = due_build(wall())  # the settle and the dollars can take a while: the scan starts now
+    summary.update(fill_eight(conn, now_utc, fetch, splits, shares or yahoo_shares()))
+    due = due_build(wall())  # the settle and the readings can take a while: the scan starts now
     if due is None:
         summary.update(built=None, skipped="nothing due")
     else:

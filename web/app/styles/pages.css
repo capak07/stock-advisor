@@ -651,10 +651,12 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .ch-table.fl-table tr.fl-thin td, .ch-table.fl-table tr.fl-thin td .sym { color: var(--muted-foreground); }
 /* The Pulled back and Wide range pills (2026-12-19): the +5% pills' size, but squared corners so they read apart from
    every rounded pill (Best, Strong, Short surge, Heavy volume, +5% Wide range), and their own colour on a thin row too.
-   Pulled back: steel ink with a hairline rim and no fill. Wide range: a grey teal on a faint wash of it, no rim. */
-.chip.fl-pulled, .chip.fl-wide { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; border-radius: 4px; cursor: help; }
+   Pulled back: steel ink with a hairline rim and no fill. Wide range: a grey teal on a faint wash of it, no rim.
+   8 PM (2026-12-28): plain ink with a thin solid rim of it, no fill. */
+.chip.fl-pulled, .chip.fl-wide, .chip.fl-eight { margin-left: 6px; padding: 3px 6px; font-size: 10px !important; vertical-align: 1px; border-radius: 4px; cursor: help; }
 .chip.fl-pulled { color: var(--brand); background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--brand) 45%, transparent); }
 .chip.fl-wide { --fl-wide: color-mix(in oklch, var(--risk-low) 40%, var(--hold)); color: var(--fl-wide); background: color-mix(in oklch, var(--fl-wide) 13%, transparent); }
+.chip.fl-eight { color: var(--foreground); background: transparent; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 30%, transparent); }
 /* What the test year showed (2026-12-22): a quiet panel between the line and the list, apart from the table. */
 .fl-study { margin: 12px 0 14px; padding: 12px 14px; border-radius: var(--radius-md); background: color-mix(in oklch, var(--muted) 55%, transparent); box-shadow: inset 0 0 0 1px var(--border); }
 .fl-study-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

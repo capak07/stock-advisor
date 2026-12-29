@@ -1,5 +1,5 @@
 """Every SQL statement of the After-hours flags job (tables afterhours_flag_nights and afterhours_flags, migration
-0035).
+0035; the 8:00 PM reading and high_8pm, migration 0044).
 
 Functions take an open autocommit connection; the caller holds the transaction. SQL names come only from the
 column tuples here, never from a caller's keys.
@@ -27,7 +27,7 @@ FLAG_COLUMNS = (
     "night", "symbol", "name", "base", "met_at", "met_price", "met_bars", "listed_at", "listed_price", "listed_move",
 )
 # The columns the settle may change (settle_row also sets settled_at).
-SETTLE_FIELDS = ("status", "high", "high_at", "high_change", "end_925", "end_change")
+SETTLE_FIELDS = ("status", "high", "high_at", "high_change", "end_925", "end_change", "high_8pm")
 
 # A build whose cutoff is older than the stored last_cutoff (a run that ends after a newer one) still counts as a
 # build and can move first_cutoff earlier, but the newer build's counts stand.
@@ -140,4 +140,30 @@ def set_dollars(
         "update afterhours_flags set dollars_by_flag = %s, sip_listed_price = %s, pullback = %s, ah_range = %s,"
         " dollars_at = now() where id = %s and dollars_at is null",
         (dollars, sip_listed_price, pullback, ah_range, id),
+    )
+
+
+def eight_due(conn: psycopg.Connection, ready: datetime) -> list[dict]:
+    """The open flags first listed before 8:00 PM New York on their night whose 8:00 PM reading is not made yet, of the
+    nights whose 8:00 PM is at or before `ready`: by night, then first listing."""
+    return conn.execute(
+        "select f.id, f.night, n.result_day, n.close_at, f.symbol, f.base"
+        " from afterhours_flags f join afterhours_flag_nights n on n.night = f.night"
+        " where f.eight_at is null and f.status = 'open'"
+        " and f.listed_at < (n.night + time '20:00') at time zone 'America/New_York'"
+        " and (n.night + time '20:00') at time zone 'America/New_York' <= %s"
+        " order by f.night, f.listed_at, f.id",
+        (ready,),
+    ).fetchall()
+
+
+def set_eight(
+    conn: psycopg.Connection, id: int, price_8pm: float | None, shares_out: float | None, rsplit_60: bool | None,
+) -> None:
+    """Store a flag's price at 8:00 PM, its shares outstanding and whether it had a reverse split in the 60 sessions
+    before (migration 0044), once: a stored reading is fixed, an empty one too."""
+    conn.execute(
+        "update afterhours_flags set price_8pm = %s, shares_out = %s, rsplit_60 = %s, eight_at = now()"
+        " where id = %s and eight_at is null",
+        (price_8pm, shares_out, rsplit_60, id),
     )

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { AH_PAGE_LINE } from './afterhours-forecast'
 import {
+  EIGHT_PM_FLAG_BY,
+  EIGHT_PM_LABEL,
+  EIGHT_PM_LINE,
+  EIGHT_PM_MOVE_MIN,
+  EIGHT_PM_SHARES_MAX,
   FLAGS_EMPTY_LINE,
   FLAGS_LINE,
   FLAGS_NONE_LINE,
@@ -23,6 +28,10 @@ import {
   FLAG_WIDE_RANGE_LINE,
   FLAG_WIDE_RANGE_MIN,
   PULLED_BACK_LINE,
+  eightPmLine,
+  eightPmMark,
+  eightPmRecordLine,
+  eightPmRecordOf,
   flagCheckLine,
   flagCheckOf,
   flagNightTally,
@@ -32,6 +41,7 @@ import {
   flagPriceCell,
   flagRecord,
   flagWideRangeRecordOf,
+  isEightPm,
   isFlagWideRange,
   isPulledBack,
   pulledBackRecordOf,
@@ -75,6 +85,9 @@ const night = (over: Partial<FlagNight> = {}): FlagNight => ({
   ...over,
 })
 
+/** A settled flag's fields the records of this file's tests leave alone: the 8 PM readings, never read (0044). */
+const NO_EIGHT = { metAt: '2026-12-07T21:35:00Z', base: 1, price8pm: null, sharesOut: null, rsplit60: null, high8pm: null }
+
 /** A made-up flag: ZF1, closed at US$1.25, met at the 4:30 PM bar, listed at 4:36 PM at US$1.42 (+13.6%), open. */
 const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   night: '2026-12-07',
@@ -93,6 +106,10 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   endChange: null,
   pullback: null,
   ahRange: null,
+  price8pm: null,
+  sharesOut: null,
+  rsplit60: null,
+  high8pm: null,
   ...over,
 })
 
@@ -115,14 +132,14 @@ describe('the numbers and the copy', () => {
     expect(FLAGS_RECORD_LINE).toBe(
       'Settled flags only, from the flag price: the highest one-minute high from the first full minute after the flag to the 9:30 AM open, and the 9:25 AM price (the last trade before the open). A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
     )
-    expect(FLAGS_NOTES).toHaveLength(9)
+    expect(FLAGS_NOTES).toHaveLength(10)
     expect(FLAGS_NOTES[0]).toMatch(/^The rule: a five-minute close 10% or more over the 4:00 PM close/)
-    expect(FLAGS_NOTES[4]).toMatch(/^The list caught 43% of the big movers of that half /)
-    expect(FLAGS_NOTES[4]).toMatch(/ Nothing here says which flag is one of them: there is no rank, score or chance\.$/)
+    expect(FLAGS_NOTES[5]).toMatch(/^The list caught 43% of the big movers of that half /)
+    expect(FLAGS_NOTES[5]).toMatch(/ Nothing here says which flag is one of them: there is no rank, score or chance\.$/)
     expect(FLAGS_NOTES[1]).toBe(
       'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
     )
-    expect(FLAGS_NOTES[5]).toBe(
+    expect(FLAGS_NOTES[6]).toBe(
       'The rows are in the order the stocks were flagged, each new flag added at the bottom; flags first shown at the same check are sorted by "Up at flag", biggest first. The order is a sort, not a rank, score or chance.',
     )
     expect(FLAGS_STUDY_TITLE).toBe('What the test year showed')
@@ -130,14 +147,15 @@ describe('the numbers and the copy', () => {
     expect(FLAGS_STUDY_LINES).toEqual([
       'By flag time: flagged 4:05 to 5 PM, 31% reached +20% above the flag price; 5 to 6 PM, 27%; 6 to 8 PM, 21%; 4 to 7 AM, 16% to 18%. The early evening led in both halves of the year.',
       'By pill: Wide range 40%, against 18% without it (30% against 17% on 6 later nights); Pulled back 36%, against 19% (25% against 19% later).',
+      '8 PM pill (a separate test, 235 nights of 2025): 56% reached +20% above the 8:00 PM price before the open, against 43% of the other stocks up 40% at 8:00 PM; 75% reached +10% and 24% reached +50%; their typical 9:25 AM price was 13% under the 8:00 PM price.',
       'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
       'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
       'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
     ])
-    expect(FLAGS_NOTES[7]).toBe(
+    expect(FLAGS_NOTES[8]).toBe(
       'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
     )
-    expect(FLAGS_NOTES[8]).toBe(
+    expect(FLAGS_NOTES[9]).toBe(
       'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
     )
   })
@@ -271,8 +289,8 @@ describe('Price now', () => {
   it.each([
     ['15:59', false],
     ['16:00', true],
-    ['20:14', true],
-    ['20:15', false],
+    ['20:34', true],
+    ['20:35', false],
     ['03:59', false],
     ['04:00', true],
     ['07:14', true],
@@ -340,6 +358,7 @@ describe('the record', () => {
     sipListedPrice: null,
     pullback: null,
     ahRange: null,
+    ...NO_EIGHT,
   })
 
   it('keeps a record of all, not-thin and thin flags, and says nothing is settled without one', () => {
@@ -390,6 +409,7 @@ describe('Pulled back and Wide range (2026-12-19)', () => {
     endChange: -0.1,
     pullback: null,
     ahRange: null,
+    ...NO_EIGHT,
     ...over,
   })
 
@@ -462,6 +482,90 @@ describe('Pulled back and Wide range (2026-12-19)', () => {
   })
 })
 
+describe('8 PM (2026-12-28)', () => {
+  /** A made-up pill flag: closed at US$1.10, met at 5:05 PM on Mon Dec 7, US$2.40 at 8:00 PM, 1.2 million shares. */
+  const e = (over: Partial<FlagRow> = {}): FlagRow =>
+    row({ base: 1.1, metAt: iso('2026-12-07', '17:05'), price8pm: 2.4, sharesOut: 1_200_000, rsplit60: false, ...over })
+
+  it('pins the numbers and the copy of the design', () => {
+    expect([EIGHT_PM_MOVE_MIN, EIGHT_PM_SHARES_MAX, EIGHT_PM_FLAG_BY]).toEqual([0.4, 5_000_000, 1185])
+    expect(EIGHT_PM_LABEL).toBe('8 PM')
+    expect(EIGHT_PM_LINE).toBe(
+      '8 PM: flagged by 7:45 PM, 40% or more over the 4:00 PM close at 8:00 PM, and either 5 million shares or fewer outstanding or a reverse split in the last 60 trading days. On 235 nights of 2025 such stocks reached +20% above the 8:00 PM price before the open on 56%, against 43% of the other stocks up 40% at 8:00 PM; their typical 9:25 AM price was 13% under it. Past days, not a forecast.',
+    )
+    expect(EIGHT_PM_LINE).not.toMatch(/\b(buy|sell|should|will)\b/i)
+    const note = FLAGS_NOTES[4]
+    expect(FLAGS_NOTES[3]).toMatch(/^Thin flags did worse/)
+    for (const part of [/^The 8 PM pill /, /7:45 PM/, /40% or more/, /5 million shares or fewer/, /60 trading days/, /about 8:15 PM/, /Yahoo's/, /out of date after a share sale/, /\+20%/, /9:25 AM/, /lost money after costs/])
+      expect(note).toMatch(part)
+  })
+
+  it("needs a flag met on the night's own day by 7:45 PM New York time", () => {
+    expect(isEightPm(e())).toBe(true)
+    expect(isEightPm(e({ metAt: iso('2026-12-07', '19:45') }))).toBe(true)
+    for (const metAt of [iso('2026-12-07', '19:50'), iso('2026-12-08', '04:30'), iso('2026-12-08', '16:30')]) {
+      expect(isEightPm(e({ metAt }))).toBe(false)
+      expect(eightPmMark(e({ metAt }))).toBeNull()
+      expect(eightPmMark(e({ metAt, sharesOut: 90_000_000 }))).toBeNull()
+    }
+    // New York's clock in summer too: 7:45 PM is 23:45 UTC
+    expect(isEightPm(e({ night: '2026-07-06', metAt: '2026-07-06T23:45:00Z' }))).toBe(true)
+    expect(isEightPm(e({ night: '2026-07-06', metAt: '2026-07-06T23:50:00Z' }))).toBe(false)
+  })
+
+  it('needs the 8:00 PM price at 40% over the close or more; without one, never', () => {
+    expect(isEightPm(e({ base: 1.25, price8pm: 1.75 }))).toBe(true) // exactly +40%
+    expect(isEightPm(e({ base: 1.1, price8pm: 1.54 }))).toBe(true) // exactly +40%, under it in floating point
+    expect(eightPmMark(e({ base: 1.25, price8pm: 1.74 }))).toBeNull()
+    expect(isEightPm(e({ price8pm: null }))).toBe(false)
+    expect(eightPmMark(e({ price8pm: null }))).toBeNull()
+    expect(eightPmMark(e({ base: 0 }))).toBeNull() // no close to count from: never a pill
+  })
+
+  it('needs 5,000,000 shares or fewer, or a reverse split; the others up 40% need a reading', () => {
+    expect(eightPmMark(e({ sharesOut: 5_000_000 }))).toBe(true)
+    expect(eightPmMark(e({ sharesOut: 5_000_001 }))).toBe(false)
+    expect(eightPmMark(e({ sharesOut: 5_000_001, rsplit60: null }))).toBe(false)
+    expect(eightPmMark(e({ sharesOut: 5_000_001, rsplit60: true }))).toBe(true)
+    expect(eightPmMark(e({ sharesOut: null, rsplit60: true }))).toBe(true)
+    expect(eightPmMark(e({ sharesOut: 1_000_000, rsplit60: null }))).toBe(true)
+    // unknown shares: not a pill; one of the others only when the split was read
+    expect(eightPmMark(e({ sharesOut: null, rsplit60: false }))).toBe(false)
+    expect(isEightPm(e({ sharesOut: null, rsplit60: false }))).toBe(false)
+    expect(eightPmMark(e({ sharesOut: null, rsplit60: null }))).toBeNull()
+    expect(isEightPm(e({ sharesOut: null, rsplit60: null }))).toBe(false)
+  })
+
+  it('says the 8:00 PM price, and the high after it once known, for a pill flag only', () => {
+    expect(eightPmLine(e())).toBe('8:00 PM: US$2.40, +118.2% over the close')
+    expect(eightPmLine(e({ high8pm: 3.15 }))).toBe('8:00 PM: US$2.40, +118.2% over the close · high after it +31.3%')
+    expect(eightPmLine(e({ high8pm: 2.28 }))).toBe('8:00 PM: US$2.40, +118.2% over the close · high after it −5.0%')
+    expect(eightPmLine(e({ sharesOut: 9_000_000 }))).toBeNull()
+    expect(eightPmLine(row())).toBeNull()
+  })
+
+  it('counts the settled pill flags reaching +20% above the 8:00 PM price against the others up 40%', () => {
+    const big = { sharesOut: 40_000_000 }
+    const settled: FlagResult[] = [
+      e({ high8pm: 2.88 }), // exactly +20%
+      e({ high8pm: 3.6 }),
+      e({ high8pm: 2.5, highChange: 0.9 }), // the hit is from the 8:00 PM price, never the flag price
+      e({ ...big, high8pm: 3 }),
+      e({ ...big, high8pm: 2.4 }),
+      e({ ...big, high8pm: 2.6 }),
+      e({ ...big, high8pm: 2.1 }),
+      e({ high8pm: null, highChange: 0.9 }), // no high after 8:00 PM: on neither side
+      e({ ...big, high8pm: null }),
+      e({ price8pm: 1.2, high8pm: 3 }), // under +40% at 8:00 PM
+      e({ sharesOut: null, rsplit60: null, high8pm: 3 }), // neither reading
+    ]
+    expect(eightPmRecordOf(settled)).toEqual({ with: 3, withUp20: 2, others: 4, othersUp20: 1 })
+    expect(eightPmRecordLine(eightPmRecordOf(settled))).toBe('8 PM: 2 of 3 reached +20% above the 8:00 PM price; others up 40%: 1 of 4')
+    expect(eightPmRecordLine(eightPmRecordOf([]))).toBe('8 PM: none settled yet')
+    expect(eightPmRecordLine(eightPmRecordOf([e({ high8pm: null })]))).toBe('8 PM: none settled yet')
+  })
+})
+
 describe('the check after 20 nights', () => {
   const FIRST = '2026-11-02'
 
@@ -480,7 +584,7 @@ describe('the check after 20 nights', () => {
 
   /** `count` settled flags on the first night, each with the given high and dollars. */
   const flags = (count: number, highChange: number, dollarsByFlag: number | null, night = FIRST): FlagResult[] =>
-    Array.from({ length: count }, () => ({ night, highChange, endChange: -0.1, dollarsByFlag, listedPrice: 1, sipListedPrice: null, pullback: null, ahRange: null }))
+    Array.from({ length: count }, () => ({ night, highChange, endChange: -0.1, dollarsByFlag, listedPrice: 1, sipListedPrice: null, pullback: null, ahRange: null, ...NO_EIGHT }))
 
   it('counts 7 of 20 until 20 counted nights are settled', () => {
     const check = flagCheckOf(counted(7), flags(5, 0.3, 200_000))
@@ -543,6 +647,7 @@ describe('the check after 20 nights', () => {
       sipListedPrice,
       pullback: null,
       ahRange: null,
+      ...NO_EIGHT,
     })
     const check = flagCheckOf(counted(20), [at(1.021, 1.0), at(1.02, 1.0), at(0.979, 1.0), at(1.5, null)])
     expect(check).toMatchObject({ kind: 'passed', apart: { hit: 2, of: 3 } })

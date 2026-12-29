@@ -48,23 +48,41 @@ type RowDb = {
   end_change: unknown
   pullback: unknown
   ah_range: unknown
+  price_8pm: unknown
+  shares_out: unknown
+  rsplit_60: boolean | null
+  high_8pm: unknown
 }
 
 type ResultDb = Pick<
   RowDb,
-  'night' | 'listed_price' | 'sip_listed_price' | 'dollars_by_flag' | 'high_change' | 'end_change' | 'pullback' | 'ah_range'
+  | 'night'
+  | 'listed_price'
+  | 'sip_listed_price'
+  | 'dollars_by_flag'
+  | 'high_change'
+  | 'end_change'
+  | 'pullback'
+  | 'ah_range'
+  | 'met_at'
+  | 'base'
+  | 'price_8pm'
+  | 'shares_out'
+  | 'rsplit_60'
+  | 'high_8pm'
 >
 
 const NIGHT_COLUMNS =
   'night, result_day, close_at, builds, first_cutoff, last_cutoff, universe, answered, in_band, flagged, dropped_split, partial, alpaca, settled_at'
 
-/** What a row shows: never the met price, the high's price, or when the dollars were read; the high's time since
- * 2026-12-21. */
+/** What a row shows: never the met price, the high's price, or when the dollars or the 8:00 PM reading were read; the
+ * high's time since 2026-12-21. */
 const ROW_COLUMNS =
-  'night, symbol, name, base, met_at, listed_at, listed_price, listed_move, sip_listed_price, dollars_by_flag, status, high_change, high_at, end_change, pullback, ah_range'
+  'night, symbol, name, base, met_at, listed_at, listed_price, listed_move, sip_listed_price, dollars_by_flag, status, high_change, high_at, end_change, pullback, ah_range, price_8pm, shares_out, rsplit_60, high_8pm'
 
-/** What the record, the check and the Pulled back and Wide range records read of a settled flag. */
-const RESULT_COLUMNS = 'night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range'
+/** What the record, the check and the Pulled back, Wide range and 8 PM records read of a settled flag. */
+const RESULT_COLUMNS =
+  'night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range, met_at, base, price_8pm, shares_out, rsplit_60, high_8pm'
 
 const toNight = (d: NightDb): FlagNight => ({
   night: d.night,
@@ -92,6 +110,12 @@ const toResult = (r: ResultDb): FlagResult => ({
   endChange: num(r.end_change),
   pullback: num(r.pullback),
   ahRange: num(r.ah_range),
+  metAt: r.met_at,
+  base: num(r.base) ?? 0,
+  price8pm: num(r.price_8pm),
+  sharesOut: num(r.shares_out),
+  rsplit60: r.rsplit_60 ?? null,
+  high8pm: num(r.high_8pm),
 })
 
 const toRow = (r: RowDb): FlagRow => ({
@@ -111,6 +135,10 @@ const toRow = (r: RowDb): FlagRow => ({
   endChange: num(r.end_change),
   pullback: num(r.pullback),
   ahRange: num(r.ah_range),
+  price8pm: num(r.price_8pm),
+  sharesOut: num(r.shares_out),
+  rsplit60: r.rsplit_60 ?? null,
+  high8pm: num(r.high_8pm),
 })
 
 /**

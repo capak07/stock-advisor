@@ -5,10 +5,13 @@
 - The cross-check price (`sip_price_at`): the close of the last window bar complete at the listing.
 - The pullback (`pullback_by`) and the range (`range_by`) by the flag's met bar, over the same window bars, each high
   guarded as in the result (`_high`, with the close of the bar before it).
+- The price at 8:00 PM (`price_at_eight`): the close of the last bar from T's close that starts before 8:00 PM, at
+  8:00 PM on an early close too.
 - The settled result (`result`), on one-minute bars: the highest high from the first whole minute at or after the
   listing (owner 2026-12-22: never a trade before the flag, as the study counted only bars after the flag's) through
   the last bar before D's 9:30 AM open, a high more than twice both its close and the previous bar's close counted as
-  its close (the study's bad-print guard), and the close of the last bar before D's open, both from the flag price.
+  its close (the study's bad-print guard), and the close of the last bar before D's open, both from the flag price;
+  and the highest high from 8:00 PM to D's open, guarded the same way, whenever the flag was listed.
 
 A stock Alpaca has nothing for is US$0 traded (thin), no cross-check price, and a result that keeps the flag price.
 The settle is due from 9:50 AM New York (Alpaca serves D's 9:25 bar from about 9:45). Display only: nothing here
@@ -37,9 +40,14 @@ def settle_through(now_utc: datetime) -> date:
     return now.date() if now.time() >= SETTLE_FROM else now.date() - timedelta(days=1)
 
 
+def eight_pm(night: Night) -> datetime:
+    """8:00 PM New York on T, the end of its after hours on an early close too."""
+    return datetime.combine(night.night, POST_END, tzinfo=ET)
+
+
 def _in_window(start: datetime, night: Night) -> bool:
     """A bar starting in T's after hours (its close to 8:00 PM) or from D's 4:00 AM."""
-    return (night.close_at <= start < datetime.combine(night.night, POST_END, tzinfo=ET)
+    return (night.close_at <= start < eight_pm(night)
             or start >= datetime.combine(night.result_day, PRE_START, tzinfo=ET))
 
 
@@ -57,6 +65,12 @@ def sip_price_at(bars: Sequence[SipBar], night: Night, listed_at: datetime) -> f
     """The close of the last window bar complete at `listed_at`; None without one."""
     done = _complete(bars, night, listed_at)
     return done[-1].close if done else None
+
+
+def price_at_eight(bars: Sequence[SipBar], night: Night) -> float | None:
+    """The close of the last bar that starts from T's close and before 8:00 PM New York on T; None without one."""
+    evening = [b for b in bars if night.close_at <= b.start < eight_pm(night)]
+    return max(evening, key=lambda b: b.start).close if evening else None
 
 
 def _high(bar: SipBar, prev_close: float | None) -> float:
@@ -105,19 +119,23 @@ def result(bars: Sequence[SipBar], night: Night, listed_at: datetime, listed_pri
     over the bars from the first whole minute at or after `listed_at` (a listing at 4:26:34 PM counts from the 4:27 PM
     bar) through the last bar before D's 9:30 AM open, `high_at` the end of its bar (the earliest on equal highs);
     without one it stays the flag price. `end_925` is the close of the last bar given before D's open, bars before the
-    listing included; the flag price without one."""
+    listing included; the flag price without one. `high_8pm` is the highest high of the bars from 8:00 PM New York on T
+    through that same last bar, whatever the listing; None without one."""
     first = _first_minute(listed_at)
     stop = datetime.combine(night.result_day, OPEN_AT, tzinfo=ET)
+    eight = eight_pm(night)
     high, high_at, end = listed_price, None, listed_price
     best: float | None = None
+    late: float | None = None
     prev_close: float | None = None
     for b in sorted(bars, key=lambda b: b.start):
         if b.start >= stop:
             break
-        if b.start >= first:
-            h = _high(b, prev_close)
-            if best is None or h > best:
-                best, high_at = h, b.start + MINUTE
+        h = _high(b, prev_close)
+        if b.start >= first and (best is None or h > best):
+            best, high_at = h, b.start + MINUTE
+        if b.start >= eight and (late is None or h > late):
+            late = h
         prev_close = b.close
         end = b.close
     if best is not None:
@@ -129,4 +147,5 @@ def result(bars: Sequence[SipBar], night: Night, listed_at: datetime, listed_pri
         "high_change": high / listed_price - 1,
         "end_925": end,
         "end_change": end / listed_price - 1,
+        "high_8pm": late,
     }

@@ -1,12 +1,15 @@
 import { ChevronRight } from 'lucide-react'
 import { K, toneOf } from '@/components/ListCells'
 import {
+  EIGHT_PM_LINE,
   FLAGS_EMPTY_LINE,
   FLAGS_NOTES,
   FLAGS_RECORD_LINE,
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
   PULLED_BACK_LINE,
+  eightPmRecordLine,
+  eightPmRecordOf,
   flagCheckLine,
   flagCheckOf,
   flagPillRecordLine,
@@ -81,7 +84,8 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: Fla
  * dollars were never read included), the not-thin and the thin ones, each with how many reached +20% and +50% and the
  * medians of the high through the 9:25 AM bar and of the 9:25 AM price. Under it, one line per pill (2026-12-19): the
  * settled flags with Pulled back, then with Wide range, reaching +20% against the other settled flags with that reading
- * (pulledBackRecordOf, flagWideRangeRecordOf); then what is counted, each pill's fixed text and the check after 20
+ * (pulledBackRecordOf, flagWideRangeRecordOf), then with 8 PM (2026-12-28), from the 8:00 PM price against the others up
+ * 40% then (eightPmRecordOf); then what is counted, each pill's fixed text and the check after 20
  * nights (flagCheckOf, flagCheckLine).
  */
 function Record({ data }: { data: FlagsData }) {
@@ -126,6 +130,9 @@ function Record({ data }: { data: FlagsData }) {
       <p className="sub fl-pill-rec" data-testid="fl-wide-range-record">
         {flagPillRecordLine('Wide range', flagWideRangeRecordOf(data.settled))}
       </p>
+      <p className="sub fl-pill-rec" data-testid="fl-eight-pm-record">
+        {eightPmRecordLine(eightPmRecordOf(data.settled))}
+      </p>
       <div className="ch-small">
         <p className="sub ch-fine" data-testid="fl-record-line">
           {FLAGS_RECORD_LINE}
@@ -135,6 +142,9 @@ function Record({ data }: { data: FlagsData }) {
         </p>
         <p className="sub ch-fine" data-testid="fl-wide-range-line">
           {FLAG_WIDE_RANGE_LINE}
+        </p>
+        <p className="sub ch-fine" data-testid="fl-eight-pm-line">
+          {EIGHT_PM_LINE}
         </p>
         <p className="sub ch-fine" data-testid="fl-check">
           {flagCheckLine(flagCheckOf(data.allNights, data.settled))}

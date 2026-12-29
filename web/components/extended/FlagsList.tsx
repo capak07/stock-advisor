@@ -6,6 +6,8 @@ import { Fragment } from 'react'
 import { K, dayTitle, toneOf } from '@/components/ListCells'
 import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import {
+  EIGHT_PM_LABEL,
+  EIGHT_PM_LINE,
   FLAGS_LINE,
   FLAGS_NONE_LINE,
   FLAGS_PARTIAL_LINE,
@@ -15,6 +17,7 @@ import {
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
   PULLED_BACK_LINE,
+  eightPmLine,
   flagNightTally,
   flagNow,
   flagPriceCell,
@@ -163,7 +166,7 @@ function Result({ row }: { row: FlagRow }) {
   }
 }
 
-/** The Pulled back pill (2026-12-19, lib/afterhours-flags isPulledBack): first of the two beside the symbol. */
+/** The Pulled back pill (2026-12-19, lib/afterhours-flags isPulledBack): first of the pills beside the symbol. */
 const PulledBackPill = () => (
   <span className="chip fl-pulled" title={PULLED_BACK_LINE} data-testid="fl-pulled-back">
     Pulled back
@@ -177,8 +180,16 @@ const WideRangePill = () => (
   </span>
 )
 
+/** The 8 PM pill (2026-12-28, lib/afterhours-flags isEightPm): after any Pulled back and Wide range pill. */
+const EightPmPill = () => (
+  <span className="chip fl-eight" title={EIGHT_PM_LINE} data-testid="fl-eight-pm">
+    {EIGHT_PM_LABEL}
+  </span>
+)
+
 function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | null }) {
   const traded = tradedCell(row, night)
+  const eight = eightPmLine(row) // null without the 8 PM pill
   return (
     <tr role="row" data-testid="fl-row" className={traded.kind === 'thin' ? 'fl-thin' : undefined}>
       <td role="rowheader" className="ch-stock" data-testid="fl-stock">
@@ -187,7 +198,13 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
         </Link>
         {isPulledBack(row) && <PulledBackPill />}
         {isFlagWideRange(row) && <WideRangePill />}
+        {eight !== null && <EightPmPill />}
         {row.name && <div className="sub ch-name">{row.name}</div>}
+        {eight !== null && (
+          <div className="sub fl-eight-line" data-testid="fl-eight-line">
+            {eight}
+          </div>
+        )}
       </td>
       <td role="cell" className="fl-up r" data-testid="fl-up">
         <K>Up at flag</K>
@@ -222,7 +239,8 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
 /**
  * A night's table: every flag in the order given (the loader's: lib/afterhours-flags sortFlags, by flag time, each new
  * flag at the bottom), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden, and the
- * Pulled back and Wide range pills beside the symbol (thin flags too); with `now`
+ * Pulled back, Wide range and 8 PM pills beside the symbol (thin flags too), an 8 PM flag's 8:00 PM price under its name;
+ * with `now`
  * (the newest night, while a flag is open) a Price now column before the result. The forecasts' markup and styles
  * (components/extended/AfterhoursList): where it has less room than its columns need, each row becomes a stacked block,
  * each value under its label (K). No rank column: the order is a sort, not a rank.

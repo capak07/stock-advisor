@@ -1,5 +1,5 @@
-"""The After-hours flags job without a database: the window open at each edge, a build's rows, a row's result, and
-main."""
+"""The After-hours flags job without a database: the window open at each edge, a build's rows, a row's result, the
+8:00 PM reading's split check and shares reader, and main."""
 
 import contextlib
 import json
@@ -9,12 +9,18 @@ import psycopg
 import pytest
 
 from advisor.flags import job
-from advisor.flags.job import Due, due_build, list_rows, row_result
+from advisor.flags.alpaca import SipBar
+from advisor.flags.job import Due, due_build, list_rows, reverse_split_by, row_result, yahoo_shares
 from advisor.flags.rule import Flag, Night, seen
 from advisor.models import Market
 from advisor.schedule import previous_sessions, sessions_after
 from advisor.spikes.live import GIVE_UP
 from flags_data import NIGHT, D, T, answer, et, every5
+
+
+def sessions_before(day: date, n: int) -> date:
+    """The session `n` sessions before the session `day`."""
+    return previous_sessions(day, n + 1)[0]
 
 
 def fl(base: float, listed_price: float, *, met_price: float | None = None) -> Flag:
@@ -125,6 +131,70 @@ def test_a_settled_row_with_no_bar_keeps_the_flag_price():
            "listed_price": 2.4}
     got = row_result(row, [], [], False)
     assert (got["status"], got["high"], got["end_925"], got["high_change"]) == ("settled", 2.4, 2.4, 0.0)
+
+
+def test_only_a_settled_row_carries_the_high_from_8_pm():
+    row = {"night": T, "result_day": D, "close_at": et(T, 16, 0), "listed_at": et(T, 16, 36), "listed_price": 2.4}
+    bars = [SipBar(et(T, 20, 0).astimezone(UTC), 3.1, 3.0, 100.0)]
+    assert row_result(row, bars, [], False)["high_8pm"] == 3.1
+    assert row_result(row, bars, [(D, 0.1)], False) == {"status": "void"}
+    assert row_result(row, None, [], True) == {"status": "no_price"}
+
+
+# --- the 8:00 PM reading ---
+
+
+def test_the_8_pm_readings_numbers():
+    assert (job.EIGHT_MOVE, job.EIGHT_SHARES_SESSIONS) == (0.40, 60)
+
+
+def test_a_reverse_split_counts_from_60_sessions_before_the_night_through_the_night():
+    first, before = sessions_before(T, 60), sessions_before(T, 61)
+    assert reverse_split_by([(first, 0.1)], T) and reverse_split_by([(T, 0.04)], T)
+    assert not reverse_split_by([(before, 0.1)], T) and not reverse_split_by([(D, 0.1)], T)
+    assert not reverse_split_by([], T)
+
+
+def test_a_forward_split_never_counts():
+    assert not reverse_split_by([(T, 10.0), (sessions_before(T, 5), 1.5)], T)
+    assert reverse_split_by([(T, 10.0), (sessions_before(T, 5), 0.5)], T)
+
+
+class Summary:
+    """A fake of Yahoo's quoteSummary reader: `infos` by symbol."""
+
+    def __init__(self, infos: dict[str, dict]) -> None:
+        self.infos = infos
+
+    def info(self, symbol: str) -> dict:
+        return self.infos[symbol]
+
+
+def test_yahoos_shares_reader_opens_on_the_first_symbol_and_once():
+    opened = []
+
+    def open_summary():
+        opened.append(1)
+        return Summary({"ZAA": {"sharesOutstanding": 4e6, "floatShares": 1e6}, "ZNO": {}})
+
+    shares = yahoo_shares(open_summary)
+    assert opened == []
+    assert (shares("ZAA"), shares("ZNO"), opened) == (4e6, None, [1])
+
+
+def test_a_session_that_does_not_open_is_the_symbols_error_and_is_tried_again():
+    answers = [RuntimeError("no crumb"), Summary({"ZAA": {"sharesOutstanding": 4e6}})]
+
+    def open_summary():
+        got = answers.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    shares = yahoo_shares(open_summary)
+    with pytest.raises(RuntimeError, match="no crumb"):
+        shares("ZAA")
+    assert shares("ZAA") == 4e6
 
 
 # --- main ---

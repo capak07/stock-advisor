@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { FLAGS_EMPTY_LINE, FLAG_WIDE_RANGE_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
+import { EIGHT_PM_LINE, FLAGS_EMPTY_LINE, FLAG_WIDE_RANGE_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
 import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { addDays } from '../lib/dates'
@@ -215,6 +215,7 @@ test('a settled night shows each result from the flag price, and the record', as
   // no settled flag has a pullback or range reading yet
   await expect(card(page).getByTestId('fl-pulled-back-record')).toHaveText('Pulled back: none settled yet')
   await expect(card(page).getByTestId('fl-wide-range-record')).toHaveText('Wide range: none settled yet')
+  await expect(card(page).getByTestId('fl-eight-pm-record')).toHaveText('8 PM: none settled yet')
   // Friday's night was first checked after 4:35 PM: Monday's alone counts
   await expect(card(page).getByTestId('fl-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
 
@@ -259,6 +260,34 @@ test('Pulled back and Wide range mark their flags, thin ones too, and each has a
   await expect(record.getByTestId('fl-wide-range-record')).toHaveText('Wide range: 1 of 1 reached +20%; others: 0 of 1')
   await expect(record.getByTestId('fl-pulled-back-line')).toHaveText(PULLED_BACK_LINE)
   await expect(record.getByTestId('fl-wide-range-line')).toHaveText(FLAG_WIDE_RANGE_LINE)
+})
+
+test('8 PM marks its flags, with the 8:00 PM price under the name, and has a record line', async ({ page }) => {
+  // Monday's night, settled, each flag closed at US$95: ZE01 US$190 at 8:00 PM (+100%) with 1.2 million shares, then
+  // US$247 (+30%); ZE02 the same with a reverse split and no share count, then US$209 (+10%); ZE03 up as much with 40
+  // million shares, then US$190; ZE04 flagged at 7:51 PM (met at 7:50 PM), too late for the rule
+  const at8 = { status: 'settled' as const, highChange: 1.3, endChange: 0.5, price8pm: 190, rsplit60: false }
+  await seedFlagNight({ flagged: 4, settledAt: '2026-11-24T14:51:00Z' })
+  await seedFlag({ ...at8, symbol: 'ZE01', name: 'Ze One Inc', sharesOut: 1_200_000, high8pm: 247, ahRange: 0.4 })
+  await seedFlag({ ...at8, symbol: 'ZE02', name: 'Ze Two Inc', rsplit60: true, high8pm: 209 })
+  await seedFlag({ ...at8, symbol: 'ZE03', name: 'Ze Three Inc', sharesOut: 40_000_000, high8pm: 190 })
+  await seedFlag({ ...at8, symbol: 'ZE04', name: 'Ze Four Inc', listedAt: '2026-11-24T00:51:20Z', sharesOut: 1_200_000, high8pm: 247 })
+  await page.goto('/extended')
+
+  const flag = (symbol: string) => newestRows(page).filter({ has: page.locator('a.sym', { hasText: symbol }) })
+  await expect(flag('ZE01').getByTestId('fl-eight-pm')).toHaveText('8 PM')
+  await expect(flag('ZE01').getByTestId('fl-eight-pm')).toHaveAttribute('title', EIGHT_PM_LINE)
+  await expect(flag('ZE01').getByTestId('fl-eight-line')).toHaveText('8:00 PM: US$190.00, +100.0% over the close · high after it +30.0%')
+  await expect(flag('ZE02').getByTestId('fl-eight-line')).toHaveText('8:00 PM: US$190.00, +100.0% over the close · high after it +10.0%')
+  for (const symbol of ['ZE03', 'ZE04']) {
+    await expect(flag(symbol)).toHaveCount(1)
+    await expect(flag(symbol).getByTestId('fl-eight-pm')).toHaveCount(0)
+    await expect(flag(symbol).getByTestId('fl-eight-line')).toHaveCount(0)
+  }
+
+  const record = card(page).getByTestId('fl-record')
+  await expect(record.getByTestId('fl-eight-pm-record')).toHaveText('8 PM: 1 of 2 reached +20% above the 8:00 PM price; others up 40%: 0 of 1')
+  await expect(record.getByTestId('fl-eight-pm-line')).toHaveText(EIGHT_PM_LINE)
 })
 
 test('after 20 counted nights the check says passed or failed', async ({ page }) => {
@@ -326,10 +355,12 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   const fri = { night: '2026-11-20' }
   await seedFlagNight({ ...fri, resultDay: '2026-11-23', closeAt: '2026-11-20T21:00:00Z', firstCutoff: '2026-11-20T21:06:20Z', lastCutoff: '2026-11-21T11:56:20Z', settledAt: '2026-11-23T14:51:00Z' })
   await seedFlag({ ...fri, symbol: 'ZH05', name: 'A Rather Long Company Name Holdings Inc', listedAt: '2026-11-20T21:36:20Z', base: 0.399, listedPrice: 0.5421, listedMove: 0.3586, dollarsByFlag: 42_000, status: 'settled', highChange: -0.0123, endChange: -0.1234 })
-  // every flag carries both pills beside its symbol, the widest stock cell
-  await sql`update afterhours_flags set pullback = 0.85, ah_range = 0.4`
+  // every flag carries the three pills beside its symbol and the longest 8:00 PM line under its name, the widest stock
+  // cell
+  await sql`update afterhours_flags set pullback = 0.85, ah_range = 0.4, price_8pm = base * 2.182, shares_out = 1200000, rsplit_60 = false, high_8pm = base * 2.865`
   await page.goto('/extended')
   await expect(newestRows(page).getByTestId('fl-wide-range')).toHaveCount(4)
+  await expect(newestRows(page).getByTestId('fl-eight-pm')).toHaveCount(4)
   await folds(page).first().locator('summary').click()
   await expect(folds(page).first().getByTestId('fl-row').first()).toBeVisible()
   await expect(newestRows(page).nth(1).getByTestId('fl-now')).toContainText('US$112.00')

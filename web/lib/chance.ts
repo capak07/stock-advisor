@@ -1,7 +1,7 @@
 import { longDay } from './dates'
 import { nyTime } from './daytrade'
 import { fmtPct } from './format'
-import type { PremarketStatus } from './premarket'
+import type { PremarketReading, PremarketStatus } from './premarket'
 
 export type ChanceStatus = 'open' | 'hit' | 'miss' | 'no_price'
 
@@ -10,8 +10,9 @@ export interface ChancePick {
   id: number
   day: string
   /**
-   * The order shown, 1-30: by the pre-market move, biggest first; the model's order (by chance) on a fallback
-   * morning and on rows from before the pre-market reading.
+   * The morning run's order, 1-30: by the pre-market move, biggest first; the model's order (by chance) on a fallback
+   * morning and on rows from before the pre-market reading. Shown until the day has its 9:25 order (`shownRank`); the
+   * pills and the likely high always read this one.
    */
   rank: number
   symbol: string
@@ -68,6 +69,14 @@ export interface ChancePick {
    * a row from before the reading.
    */
   secNews: boolean | null
+  /** The 9:25 order's place, 1-30 (advisor/plus5/order_job); null on a day without one. */
+  orderRank: number | null
+  /** The last pre-market price by 9:25; null without an order or a pre-market trade. */
+  orderPrice: number | null
+  /** A fraction, on the previous close; null too when the price is a split's. */
+  orderMove: number | null
+  /** The end time of that price's bar. */
+  orderAt: string | null
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -106,7 +115,7 @@ export interface ChanceTally {
 }
 
 export const CHANCE_LINE =
-  "The model's top 30 by chance, ranked by how far each traded above or below yesterday's close before the open (about 8:25 ET). Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
+  "The model's top 30 by chance, ranked by how far each traded above or below yesterday's close (about 8:25 ET), then again at 9:25 ET by chance, pre-market move and volume together. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
 
 /** The 58-morning study of the pre-market order, as fixed text: it is not recomputed. */
 export const STUDY_LINE =
@@ -123,17 +132,20 @@ export const MODEL_ORDER_LINE = "Ranked by the model's chance."
  */
 export const PREMARKET_ORDER_LINE = "Ranked by the pre-market move: the top 10 of the model's 30."
 
+/** Over a morning in its 9:25 order. */
+export const ORDERED_LINE = 'Ranked at 9:25 by chance, pre-market move and volume together.'
+
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
 /** The Model top 10 page's intro (owner 2026-12-07: the model's own top 10 on a page of its own, after +5% Chance). */
 export const MODEL_PAGE_LINE =
-  "The same model's top 10 by its own chance of reaching +5% above the open, without the pre-market re-ranking: the same 30 stocks +5% Chance ranks by the pre-market move. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
+  "The same model's top 10 by its own chance of reaching +5% above the open: the same 30 stocks +5% Chance ranks again before the open. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered."
 
 /** Over each morning on the Model top 10 page. */
 export const MODEL_TOP_LINE = "Ranked by the model's chance: its top 10 of 30."
 
 export const LIKELY_HIGH_NOTE =
-  "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For +5% Chance's first stock it also counts the pre-market move, which came closer to the real high on 58 test mornings."
+  "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For the #1 by the pre-market move it also counts that move, which came closer to the real high on 58 test mornings."
 
 /**
  * The first stock's likely high (owner 2026-12-28, from the 2026-12-08 study): ln(1 + high) = A + B ln(1 + the
@@ -175,9 +187,22 @@ export interface ChanceStudy {
  * What past mornings showed for each page's first stock (owner 2026-12-28), from the open on one-minute bars: the
  * replayed lists of Jan 2021 to Dec 2026 (the walk-forward model, ranked by the pre-market move for +5% Chance and by
  * the chance for Model top 10). The last line is the 2026-12-28 test of a 5% stop with the likely high as the target.
- * Past days, not a forecast, and nothing here advises a trade.
+ * `ordered` is +5% Chance's box over a morning in its 9:25 order: that order's 2026-12-29 study, on the mornings it was
+ * not trained or chosen on (2026 to Oct 8 and Nov 2 to Dec 28). Past days, not a forecast, and nothing here advises a
+ * trade.
  */
-export const CHANCE_STUDY: Record<ChanceOrder, ChanceStudy> = {
+export const CHANCE_STUDY: Record<ChanceOrder | 'ordered', ChanceStudy> = {
+  ordered: {
+    title: 'What past mornings showed',
+    label: '232 replayed mornings of 2026 the order had not seen · from the open',
+    lines: [
+      "The first stock's high reached +5% above the open on 84% of mornings, +10% on 65% and +20% on 44%.",
+      "On the same mornings the pre-market order's first stock: 80%, 62% and 37%. The model's own: 80%, 68% and 40%.",
+      "The top 3 reached +5% on 80% of picks and +20% on 36%. The pre-market order's: 73% and 30%. The model's: 77% and 36%.",
+      "Its lead over the model's own order can still be luck, and on the last 39 of those mornings the pre-market order's first stock reached +5% more often (92% against 82%).",
+      'Out at +5%, or at the close without it: about zero after costs in all three orders. Past days, not a forecast; the record below is the real test.',
+    ],
+  },
   listed: {
     title: 'What past mornings showed',
     label: '1,498 replayed mornings, Jan 2021 to Dec 2026 · the first stock, from the open',
@@ -224,15 +249,33 @@ function tallyOf(picks: ChancePick[], top: 1 | 3 | 5 | 10, rankOf: (p: ChancePic
   return tally
 }
 
-/**
- * The settled picks ranked in the top N as listed (by `rank`), counted and summed at $100 each: every morning
- * since the first list, whatever its order.
- */
-export const recordOf = (picks: ChancePick[], top: 1 | 3 | 5 | 10): ChanceTally => tallyOf(picks, top, (p) => p.rank)
+/** The rank +5% Chance shows: the 9:25 order's once the day has one, else the morning run's. */
+export const shownRank = (p: Pick<ChancePick, 'rank' | 'orderRank'>): number => p.orderRank ?? p.rank
 
 /**
- * Which order a list follows: 'listed', +5% Chance's (the stored rank: the pre-market move, or the model's order on a
- * fallback morning); 'model', the model's own order by chance (the Model top 10 page, `modelOrderOf`).
+ * The pre-market reading +5% Chance shows: the 9:25 order's price, move and time with an order (no trades by 9:25
+ * without a price; a price without a move is a split's, "move not known"), else the morning run's.
+ */
+export function shownReading(p: ChancePick): PremarketReading & { premarketPrice: number | null } {
+  if (p.orderRank === null) return p
+  return {
+    premarketStatus: p.orderPrice === null ? 'no_trades' : 'priced',
+    premarketPrice: p.orderPrice,
+    premarketMove: p.orderMove,
+    premarketAt: p.orderAt,
+  }
+}
+
+/**
+ * The settled picks ranked in the top N as +5% Chance showed them (`shownRank`), counted and summed at $100 each: every
+ * morning since the first list, whatever its order.
+ */
+export const recordOf = (picks: ChancePick[], top: 1 | 3 | 5 | 10): ChanceTally => tallyOf(picks, top, shownRank)
+
+/**
+ * Which order a list follows: 'listed', +5% Chance's (`shownRank`: the 9:25 order; until it is stored, and on a morning
+ * without one, the pre-market move, or the model's order on a fallback morning); 'model', the model's own order by
+ * chance (the Model top 10 page, `modelOrderOf`).
  */
 export type ChanceOrder = 'listed' | 'model'
 
@@ -263,12 +306,38 @@ export function rankedByPremarket(picks: readonly Pick<ChancePick, 'premarketSta
 }
 
 /**
- * The line saying how a morning's list was ranked: PREMARKET_ORDER_LINE when by the pre-market move,
- * FALLBACK_LINE when its pre-market prices did not load (readings, fewer than 80% answered), MODEL_ORDER_LINE when
- * its rows carry no reading at all (from before the reading began).
+ * Where a morning's 9:25 order stands: 'ordered'; 'waiting' for it until the 9:30 open; 'missed' after that; 'none'
+ * when none was due (no order model yet, or a morning from before the first was trained).
  */
-export function orderLine(picks: ChancePick[]): string {
-  if (rankedByPremarket(picks)) return PREMARKET_ORDER_LINE
+export type OrderState = 'ordered' | 'waiting' | 'missed' | 'none'
+
+/** 9:30 AM, in minutes on New York's clock. */
+const OPEN_AT = 9 * 60 + 30
+
+/** One morning's `OrderState` at `nowIso`; `trainedAt` is when the first 9:25 order model kept was trained. */
+export function orderStateOf(picks: ChancePick[], nowIso: string, trainedAt: string | null): OrderState {
+  if (picks.some((p) => p.orderRank !== null)) return 'ordered'
+  const day = picks[0]?.day
+  if (day === undefined || trainedAt === null || nyTime(trainedAt).day >= day) return 'none'
+  const now = nyTime(nowIso)
+  return now.day < day || (now.day === day && now.minutes < OPEN_AT) ? 'waiting' : 'missed'
+}
+
+/**
+ * The line saying how a morning's list is ranked. In its 9:25 order: ORDERED_LINE. Without one (`state` 'none'):
+ * PREMARKET_ORDER_LINE when by the pre-market move, FALLBACK_LINE when its pre-market prices did not load (readings,
+ * fewer than 80% answered), MODEL_ORDER_LINE when its rows carry no reading at all (from before the reading began).
+ * While the order is due ('waiting') or did not come ('missed') the line says so as well; `today` is whether the
+ * morning is today's.
+ */
+export function orderLine(picks: ChancePick[], state: OrderState = 'none', today = true): string {
+  if (state === 'ordered') return ORDERED_LINE
+  const byMove = rankedByPremarket(picks)
+  if (state === 'waiting')
+    return `${byMove ? 'Ranked by the pre-market move for now.' : FALLBACK_LINE} The 9:25 order replaces it just before the open.`
+  if (state === 'missed')
+    return `The 9:25 order did not load ${today ? 'today' : 'that morning'}. ${byMove ? 'Ranked by the pre-market move.' : FALLBACK_LINE}`
+  if (byMove) return PREMARKET_ORDER_LINE
   return picks.some((p) => p.premarketStatus !== null) ? FALLBACK_LINE : MODEL_ORDER_LINE
 }
 
@@ -299,7 +368,7 @@ function byDay(picks: ChancePick[]): Map<string, ChancePick[]> {
   return days
 }
 
-/** The two orders' top N on the same mornings: as listed (by the pre-market move) and the model's. */
+/** The two orders' top N on the same mornings: by the pre-market move (`listed`) and the model's. */
 export interface ChanceComparison {
   /** The mornings ranked by the pre-market move among the picks given. */
   mornings: number
@@ -308,8 +377,9 @@ export interface ChanceComparison {
 }
 
 /**
- * The top N as listed (`rank`) against the model's top N (`modelRank`), both from the same mornings: those
- * ranked by the pre-market move. Fallback mornings and rows from before the reading are in neither.
+ * The top N by the pre-market move (`rank`) against the model's top N (`modelRank`), both from the same mornings:
+ * those the morning run ranked by the move, whatever the 9:25 order did after. Fallback mornings and rows from before
+ * the reading are in neither.
  */
 export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison {
   const ranked = [...byDay(picks).values()].filter(rankedByPremarket)
@@ -318,6 +388,50 @@ export function comparisonOf(picks: ChancePick[], top: 3 | 5): ChanceComparison 
     mornings: ranked.length,
     listed: tallyOf(rows, top, (p) => p.rank),
     model: tallyOf(rows, top, (p) => p.modelRank),
+  }
+}
+
+/** One order's settled picks: how many, and how many got +5% and +20% above the open (their day high). */
+export interface OrderTally {
+  settled: number
+  reached5: number
+  reached20: number
+}
+
+/** The 9:25 order beside the two it was made from, on the same mornings: each one's top stock and top 3. */
+export interface ThreeOrders {
+  mornings: number
+  groups: { top: 1 | 3; ordered: OrderTally; premarket: OrderTally; model: OrderTally }[]
+}
+
+/**
+ * The three orders on the settled mornings that have all of them: a 9:25 order, and a morning run's order by the
+ * pre-market move (`rankedByPremarket`). Null before the first. This is what the 9:25 order is judged on after 60
+ * mornings: it stays if its top 3 reached +5% at least as often as the pre-market order's.
+ */
+export function threeOrdersOf(picks: ChancePick[]): ThreeOrders | null {
+  const mornings = [...byDay(picks).values()]
+    .filter((morning) => rankedByPremarket(morning) && morning.some((p) => p.orderRank !== null))
+    .map((morning) => morning.filter((p) => dayHighPct(p) !== null))
+    .filter((settled) => settled.length > 0)
+  if (mornings.length === 0) return null
+  const rows = mornings.flat()
+  const tally = (top: number, rankOf: (p: ChancePick) => number | null): OrderTally => {
+    const own = rows.filter((p) => (rankOf(p) ?? Infinity) <= top)
+    return {
+      settled: own.length,
+      reached5: own.filter((p) => p.status === 'hit').length,
+      reached20: own.filter((p) => dayHighPct(p)! >= 20 - 1e-9).length, // 1.2 / 1 is just under 1.2 in floating point
+    }
+  }
+  return {
+    mornings: mornings.length,
+    groups: ([1, 3] as const).map((top) => ({
+      top,
+      ordered: tally(top, (p) => p.orderRank),
+      premarket: tally(top, (p) => p.rank),
+      model: tally(top, (p) => p.modelRank),
+    })),
   }
 }
 
@@ -335,7 +449,7 @@ export const BEST_HISTORY =
   'In a six-year replay (2021 to Oct 2026, about one morning in six) its high reached +10% above the open on 74% of picks, +15% on 63% and +20% on 49%.'
 
 /** Under the record and in the Best pill's tooltip: what Best is, the replay that found it, and its limit. */
-export const BEST_LINE = `Best: the #1 here when it is also in the model's top 5 and was up 20% or more before the open. ${BEST_HISTORY} The rule was found after looking at that data, so this live record is the real test.`
+export const BEST_LINE = `Best: the #1 by the pre-market move (about 8:25 ET) when it is also in the model's top 5 and was up 20% or more then. ${BEST_HISTORY} The rule was found after looking at that data, so this live record is the real test.`
 
 /**
  * A morning's Best pick (owner 2026-12-15): its #1 by the pre-market move, on a morning ranked by it
@@ -387,7 +501,7 @@ export const STRONG_HISTORY =
   "The rule was set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: there its stocks' high reached +10% above the open on 66%, +15% on 53% and +20% on 43% (41% to 46% in every year; the whole list of 30: 17%). Past days, not a forecast."
 
 /** Under the record and in the Strong pill's tooltip: what Strong is, the replay that tested it, and its limit. */
-export const STRONG_LINE = `Strong: any stock here in the model's top 10 that was up 20% or more before the open (Best is the strictest of them). ${STRONG_HISTORY}`
+export const STRONG_LINE = `Strong: any stock here in the model's top 10 that was up 20% or more at about 8:25 ET (Best is the strictest of them). ${STRONG_HISTORY}`
 
 /**
  * A Strong stock (owner 2026-12-15): in the model's top 10 with a priced pre-market move of +20% or more. Per stock,
@@ -457,16 +571,16 @@ export function strongRecordOf(picks: ChancePick[]): StrongTally {
  * `shortDev`). */
 export const SHORT_SURGE_DEV = 0.123
 
-/** Short surge's ranks: the top 3 as listed (by the pre-market move). */
+/** Short surge's ranks: the top 3 by the pre-market move (`rank`, whatever the 9:25 order did after). */
 export const SHORT_SURGE_TOP = 3
 
 /** Under the record and in the Short surge pill's tooltip: what Short surge is, the check that set it, and its limit. */
 export const SHORT_SURGE_LINE =
-  "Short surge: a top-3 stock whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast."
+  "Short surge: a top-3 stock by the pre-market move whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast."
 
 /**
  * A Short surge stock (2026-12-19): on a morning ranked by the pre-market move (`rankedByPremarket` over `morning`, its
- * day's picks), ranked 1, 2 or 3 here, with a short-sale share 12.3 points or more above its own 20-session average.
+ * day's picks), ranked 1, 2 or 3 by it, with a short-sale share 12.3 points or more above its own 20-session average.
  * It can carry Best or Strong too. Never on a fallback morning, on rows from before the pre-market reading, or
  * without a reading.
  */
@@ -514,11 +628,11 @@ export const WIDE_RANGE_MIN = 0.268
 
 /** Under the record and in the Heavy volume pill's tooltip: what Heavy volume is, the check that set it, and its limit. */
 export const HEAVY_VOLUME_LINE =
-  'Heavy volume: a top-3 stock whose pre-market dollars traded by 8:00 were at least 3.5 times its usual full-day dollars (median of the last 20 sessions). Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 79%, those without on 60%; on the 45 mornings after, 86% vs 73%. Most top-3 stocks carry it now. Past days, not a forecast.'
+  'Heavy volume: a top-3 stock by the pre-market move whose pre-market dollars traded by 8:00 were at least 3.5 times its usual full-day dollars (median of the last 20 sessions). Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 79%, those without on 60%; on the 45 mornings after, 86% vs 73%. Most top-3 stocks carry it now. Past days, not a forecast.'
 
 /** Under the record and in the Wide range pill's tooltip: what Wide range is and the check that set it. */
 export const WIDE_RANGE_LINE =
-  'Wide range: a top-3 stock whose pre-market range by 8:00 (highest high to lowest low) was at least 27% of its average pre-market price. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 81%, those without on 62%; on the 45 mornings after, 87% vs 75%. Past days, not a forecast.'
+  'Wide range: a top-3 stock by the pre-market move whose pre-market range by 8:00 (highest high to lowest low) was at least 27% of its average pre-market price. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 81%, those without on 62%; on the 45 mornings after, 87% vs 75%. Past days, not a forecast.'
 
 /**
  * A Heavy volume stock (2026-12-19): the same gating as Short surge (ranked 1, 2 or 3 on a morning ranked by the
@@ -548,20 +662,25 @@ export const wideRangeRecordOf = (picks: ChancePick[]): PillTally => pillRecordO
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`
 
-/** "Listed #9 of 30": where the Model top 10 page's pick sits on +5% Chance; null on a morning listed in the model's
+/** "Listed #9 of 30": where the Model top 10 page's pick sits on +5% Chance (the rank shown there); null on a morning listed in the model's
  * order (no model rank stored), where the two are the same. */
-export const listedRankLine = (p: ChancePick): string | null => (p.modelRank === null ? null : `Listed #${p.rank} of 30`)
+export const listedRankLine = (p: ChancePick): string | null => (p.modelRank === null ? null : `Listed #${shownRank(p)} of 30`)
 
 /**
- * The day the order changed (the first morning ranked by the pre-market move; a fallback morning is in the
- * model's order, so it is not that day) in one line; null before it. `picks` may hold a pick twice (the settled
+ * The days the order changed: the first morning ranked by the pre-market move (a fallback morning is in the
+ * model's order, so it is not that day), null before it, then the first morning with a 9:25 order. `picks` may hold a pick twice (the settled
  * picks and the lists overlap): each is counted once, by `id`.
  */
 export function orderChangedLine(picks: ChancePick[]): string | null {
   let first: string | null = null
-  for (const [day, morning] of byDay(picks)) if (rankedByPremarket(morning) && (first === null || day < first)) first = day
+  let ordered: string | null = null
+  for (const [day, morning] of byDay(picks)) {
+    if (rankedByPremarket(morning) && (first === null || day < first)) first = day
+    if (morning.some((p) => p.orderRank !== null) && (ordered === null || day < ordered)) ordered = day
+  }
   if (first === null) return null
-  return `The order changed on ${longDay(first)}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`
+  const line = `The order changed on ${longDay(first)}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`
+  return ordered === null ? line : `${line} From ${longDay(ordered)} a morning is in its 9:25 order when that loaded.`
 }
 
 /** The newest test's top 3 (the model's order) in one line; empty when the test has no top 3 result. */

@@ -525,7 +525,7 @@ describe('pillsOf (owner 2026-12-28)', () => {
   })
 
   it("says in each pill's tooltip that it is the +5% Chance pill, with that page's history", () => {
-    expect(MOVER_BEST_LINE).toContain("Best: the #1 on the morning's +5% Chance list")
+    expect(MOVER_BEST_LINE).toContain("Best: the #1 by the pre-market move on the morning's +5% Chance list")
     expect(MOVER_BEST_LINE).toContain(BEST_HISTORY)
     expect(MOVER_BEST_LINE).toContain('Past days, not a forecast.')
     expect(MOVER_STRONG_LINE).toContain("Strong: a stock on the morning's +5% Chance list")

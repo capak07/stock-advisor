@@ -46,6 +46,10 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   volRatio: null,
   pmRange: null,
   secNews: null,
+  orderRank: null,
+  orderPrice: null,
+  orderMove: null,
+  orderAt: null,
   ...over,
 })
 

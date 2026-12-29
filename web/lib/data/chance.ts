@@ -12,7 +12,7 @@ const LIST_ROWS = LIST_DAYS * 30
 const SETTLED_ROWS = 15000
 
 export interface ChanceData {
-  /** The newest days' lists, newest first, each by rank: all the day's picks (up to 30; the page shows 10). */
+  /** The newest days' lists, newest first, each by the morning run's rank: all the day's picks (up to 30; the page shows 10). */
   lists: { day: string; picks: ChancePick[] }[]
   /** Up to 15000 settled (hit or miss) picks, newest first. */
   settled: ChancePick[]
@@ -20,6 +20,11 @@ export interface ChanceData {
   model: ChanceModel | null
   /** The latest pre-open run's +5% stage: its New York day, its error and its skip reason. Null before the first. */
   lastCheck: ChanceCheck
+  /**
+   * When the first 9:25 order model kept was trained; null before one is. Mornings after it are due an order
+   * (lib/chance orderStateOf).
+   */
+  orderTrainedAt: string | null
 }
 
 const num = (value: unknown): number | null => {
@@ -55,6 +60,10 @@ type PickDb = {
   vol_ratio: unknown
   pm_range: unknown
   sec_news: boolean | null
+  order_rank: number | null
+  order_price: unknown
+  order_move: unknown
+  order_at: string | null
 }
 
 type TestDb = {
@@ -74,7 +83,7 @@ type ModelDb = {
 }
 
 const PICK_COLUMNS =
-  'id, day, rank, symbol, name, chance, high_mid_pct, prev_close, prev_change, spread_pct, open, high, close, status, result_pct, model_rank, premarket_status, premarket_price, premarket_move, premarket_at, short_ratio, short_dev, pm_dollars, vol_ratio, pm_range, sec_news'
+  'id, day, rank, symbol, name, chance, high_mid_pct, prev_close, prev_change, spread_pct, open, high, close, status, result_pct, model_rank, premarket_status, premarket_price, premarket_move, premarket_at, short_ratio, short_dev, pm_dollars, vol_ratio, pm_range, sec_news, order_rank, order_price, order_move, order_at'
 
 const toPick = (r: PickDb): ChancePick => ({
   id: r.id,
@@ -103,6 +112,10 @@ const toPick = (r: PickDb): ChancePick => ({
   volRatio: num(r.vol_ratio),
   pmRange: num(r.pm_range),
   secNews: r.sec_news ?? null,
+  orderRank: r.order_rank ?? null,
+  orderPrice: num(r.order_price),
+  orderMove: num(r.order_move),
+  orderAt: r.order_at ?? null,
 })
 
 const toTest = (t: TestDb | undefined): ChanceTest => ({
@@ -128,12 +141,12 @@ const toModel = (m: ModelDb): ChanceModel => ({
 })
 
 /**
- * The +5% Chance page: the newest days' lists, the settled record, the newest weekly test and the latest
- * pre-open run's +5% stage (read as the Runners loader reads its check). The
- * model columns (`model`, `high_model`) are large text and are never selected.
+ * The +5% Chance page: the newest days' lists, the settled record, the newest weekly test, the latest pre-open run's
+ * +5% stage (read as the Runners loader reads its check) and when the first 9:25 order model kept was trained. The
+ * model columns (`model`, `high_model`) and the picks' `order_inputs` are large and are never selected.
  */
 export async function loadChance(supabase: Supabase): Promise<ChanceData> {
-  const [listRows, settledRows, modelRows, checkRows] = await Promise.all([
+  const [listRows, settledRows, modelRows, checkRows, orderModelRows] = await Promise.all([
     supabase
       .from('plus5_picks')
       .select(PICK_COLUMNS)
@@ -162,6 +175,7 @@ export async function loadChance(supabase: Supabase): Promise<ChanceData> {
       .or('summary->plus5.not.is.null,summary->plus5_error.not.is.null')
       .order('id', { ascending: false })
       .limit(1),
+    supabase.from('plus5_order_models').select('trained_at').order('trained_at').limit(1),
   ])
   const lists: ChanceData['lists'] = []
   for (const row of must(listRows) as PickDb[]) {
@@ -175,6 +189,7 @@ export async function loadChance(supabase: Supabase): Promise<ChanceData> {
     lists,
     settled: (settledRows as PickDb[]).slice(0, SETTLED_ROWS).map(toPick),
     model: model ? toModel(model) : null,
+    orderTrainedAt: (must(orderModelRows) as { trained_at: string }[])[0]?.trained_at ?? null,
     lastCheck: check ? { day: check.et_date, error: check.plus5_error ?? null, skipped: check.plus5_skipped ?? null } : null,
   }
 }

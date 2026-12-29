@@ -61,9 +61,44 @@ const ROW = {
   vol_ratio: '4.21',
   pm_range: '0.3125',
   sec_news: false,
+  order_rank: 1,
+  order_price: '1.84',
+  order_move: '0.3529',
+  order_at: '2026-12-11T14:25:00+00:00',
 }
 
 describe('loadChance', () => {
+  it("reads each pick's 9:25 order, or null without one, and never the order's stored inputs", async () => {
+    const before = { ...ROW, id: 8, rank: 3, symbol: 'ZNRD', order_rank: null, order_price: null, order_move: null, order_at: null }
+    const { client, calls } = fakeClient({
+      plus5_picks: [
+        { data: [ROW, before], error: null },
+        { data: [ROW, before], error: null },
+      ],
+      plus5_order_models: [{ data: [{ trained_at: '2027-01-02T08:00:00+00:00' }], error: null }],
+    })
+    const data = await loadChance(client)
+    for (const picks of [data.lists[0].picks, data.settled])
+      expect(picks.map((p) => [p.orderRank, p.orderPrice, p.orderMove, p.orderAt])).toEqual([
+        [1, 1.84, 0.3529, '2026-12-11T14:25:00+00:00'],
+        [null, null, null, null],
+      ])
+    expect(data.orderTrainedAt).toBe('2027-01-02T08:00:00+00:00')
+    const selects = calls.filter((c) => c.method === 'select').map((c) => [c.table, String(c.args[0])])
+    expect(selects.filter(([, s]) => s.includes('order_rank, order_price, order_move, order_at'))).toHaveLength(2)
+    expect(selects.some(([, s]) => s.includes('order_inputs') || s.includes('*'))).toBe(false)
+    // the first model kept, so a new training does not hide that an earlier morning missed its order; never its text
+    expect(calls.filter((c) => c.table === 'plus5_order_models').map((c) => [c.method, ...c.args])).toEqual([
+      ['select', 'trained_at'],
+      ['order', 'trained_at'],
+      ['limit', 1],
+    ])
+  })
+  it('has no training day before the first 9:25 order model', async () => {
+    const { client } = fakeClient({ plus5_picks: [{ data: [ROW], error: null }, { data: [], error: null }] })
+    expect((await loadChance(client)).orderTrainedAt).toBeNull()
+  })
+
   it("selects each pick's short-volume reading and gives numbers, or null without one", async () => {
     const unread = { ...ROW, id: 8, rank: 3, symbol: 'ZNRD', short_ratio: null, short_dev: null }
     const { client, calls } = fakeClient({

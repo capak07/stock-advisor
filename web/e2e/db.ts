@@ -25,7 +25,7 @@ export async function resetData() {
   // runs cascades to source_health, features_live, predictions, picks, verdicts and screen ranks; models to model_files
   await sql`truncate lots, sells, watchlist, runs, daily_closes, fx_rates, symbols, news_items, sources, models,
             filings, financial_quarters, earnings_reports, insider_trades, price_alerts, daytrade_days, daytrade_signals, screen_ranks,
-            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_picks, weekly5_models, weekly5_picks,
+            avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_order_models, plus5_picks, weekly5_models, weekly5_picks,
             spike_watch, spike_days, spike_floats, extended_watch, extended_days, extended_forecast, extended_forecast_days,
             afterhours_forecast, afterhours_forecast_days, premarket_movers, premarket_mover_builds,
             afterhours_flags, afterhours_flag_nights
@@ -698,9 +698,20 @@ export async function seedPlus5Model(over: { trainedAt?: string; dataTo?: string
   })}`
 }
 
+/** A trained 9:25 order model (its text made up), by default trained 2 days ago: today's list is due an order. */
+export async function seedPlus5OrderModel(trainedAt = new Date(Date.now() - 2 * 86_400_000).toISOString()) {
+  await sql`insert into plus5_order_models ${sql({
+    trained_at: trainedAt,
+    data_to: daysAgo(3),
+    settings: sql.json({ inputs: ['chance'] }),
+    model: '[]',
+    backtest: sql.json({}),
+  })}`
+}
+
 /** One `plus5_picks` row. Defaults: AKAN, ranked 1st today with a 71% chance and a likely high of +9.2%, not settled
  * (previous close US$1.36, +15.3%; spread 2.1%), with no model rank or pre-market reading (a row from before 0023)
- * and no short-volume reading (0037) or pre-market volume and range reading (0038).
+ * and no short-volume reading (0037), pre-market volume and range reading (0038) or 9:25 order (0046).
  * A hit or miss gets an open of 2.00 and a high that reached +5% (and the likely high) on a hit, unless given. */
 export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
   const status = over.status ?? 'open'
@@ -732,6 +743,10 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     volRatio: null,
     pmRange: null,
     secNews: null,
+    orderRank: null,
+    orderPrice: null,
+    orderMove: null,
+    orderAt: null,
     ...over,
   }
   await sql`insert into plus5_picks ${sql({
@@ -760,6 +775,10 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     vol_ratio: p.volRatio,
     pm_range: p.pmRange,
     sec_news: p.secNews,
+    order_rank: p.orderRank,
+    order_price: p.orderPrice,
+    order_move: p.orderMove,
+    order_at: p.orderAt,
   })}`
 }
 

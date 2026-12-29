@@ -10,6 +10,8 @@ import {
   HEAVY_VOLUME_RATIO,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
+  MODEL_PAGE_LINE,
+  ORDERED_LINE,
   PREMARKET_ORDER_LINE,
   RUNNER_LINE,
   SHORT_SURGE_DEV,
@@ -40,12 +42,16 @@ import {
   modelRankLine,
   orderChangedLine,
   orderLine,
+  orderStateOf,
   rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
   shortSurgeRecordOf,
+  shownRank,
+  shownReading,
   strongRecordOf,
   testLine,
+  threeOrdersOf,
   topLine,
   wideRangeRecordOf,
   type ChanceModel,
@@ -86,6 +92,10 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     volRatio: null,
     pmRange: null,
     secNews: null,
+    orderRank: null,
+    orderPrice: null,
+    orderMove: null,
+    orderAt: null,
   }
 }
 
@@ -389,6 +399,140 @@ describe('CHANCE_STUDY (owner 2026-12-28: what past mornings showed, on both pag
   })
 })
 
+describe('the 9:25 order (2026-12-29)', () => {
+  const DAY = '2027-01-05'
+  /** The pick listed at `rank` before the open, the 9:25 order's `orderRank`th at US$2.40 (+20%). */
+  const ordered = (rank: number, orderRank: number, over: Partial<ChancePick> = {}): ChancePick => ({
+    ...at(DAY, rank, 4 - rank, 'hit', 5),
+    orderRank,
+    orderPrice: 2.4,
+    orderMove: 0.2,
+    orderAt: `${DAY}T14:25:00Z`,
+    ...over,
+  })
+  const waiting = [at(DAY, 1, 3, 'open', null), at(DAY, 2, 1, 'open', null), at(DAY, 3, 2, 'open', null)]
+
+  it("is the rank shown once a pick has one, else the morning's", () => {
+    expect(shownRank(ordered(3, 1))).toBe(1)
+    expect(shownRank(waiting[2])).toBe(3)
+    expect(listedRankLine(ordered(3, 1))).toBe('Listed #1 of 30')
+  })
+  it('shows the 9:25 price, move and time with the order, and the 8:25 ones without it', () => {
+    expect(premarketCell(shownReading(ordered(1, 2)))).toEqual({ value: '+20.0%', move: 0.2, sub: 'US$2.40 · 9:25 AM' })
+    expect(premarketCell(shownReading(waiting[0]))).toEqual({ value: '+5.0%', move: 0.05, sub: 'US$2.10 · 8:25 AM' })
+  })
+  it('says so when an ordered stock had no trade by 9:25, or its price is a split', () => {
+    expect(premarketCell(shownReading(ordered(1, 30, { orderPrice: null, orderMove: null, orderAt: null })))).toMatchObject({ value: 'No trades' })
+    expect(premarketCell(shownReading(ordered(1, 30, { orderPrice: 20, orderMove: null })))).toMatchObject({ value: 'Unavailable', sub: 'move not known' })
+  })
+
+  it('counts the record by the rank shown that day', () => {
+    const morning = [ordered(1, 5, { status: 'miss', resultPct: -10, high: 2.02 }), ordered(5, 1)]
+    expect(recordOf(morning, 1)).toMatchObject({ settled: 1, hits: 1, dollars: 5 })
+    expect(recordOf(morning, 3)).toMatchObject({ settled: 1, hits: 1 })
+    expect(recordOf([...morning, { ...at('2027-01-04', 1, 1, 'miss', -3) }], 1)).toMatchObject({ settled: 2, hits: 1 })
+  })
+  it('keeps the pills, the likely high and the comparison with the model on the pre-market order', () => {
+    const top = ordered(1, 9, { premarketMove: 0.25, modelRank: 3, shortDev: 0.2, volRatio: 5, pmRange: 0.4 })
+    const other = ordered(9, 1, { premarketMove: 0.02, modelRank: 1, shortDev: 0.2, volRatio: 5, pmRange: 0.4 })
+    const morning = [top, other]
+    expect(bestOf(morning)?.id).toBe(top.id)
+    for (const has of [isShortSurge, isHeavyVolume, isWideRange]) expect([has(top, morning), has(other, morning)]).toEqual([true, false])
+    expect(likelyHighPct(top)).not.toBe(top.highMidPct)
+    expect(likelyHighPct(other)).toBe(other.highMidPct)
+    expect(comparisonOf(morning, 3).listed.settled).toBe(1)
+  })
+
+  it('waits for the order until the open, then says it did not load', () => {
+    const trained = '2027-01-02T08:00:00Z'
+    expect(orderStateOf(waiting, `${DAY}T13:25:00Z`, trained)).toBe('waiting')
+    expect(orderStateOf(waiting, `${DAY}T14:29:59Z`, trained)).toBe('waiting')
+    expect(orderStateOf(waiting, `${DAY}T14:30:00Z`, trained)).toBe('missed')
+    expect(orderStateOf(waiting, '2027-01-06T13:00:00Z', trained)).toBe('missed')
+    expect(orderStateOf([...waiting.slice(1), ordered(1, 1)], `${DAY}T14:26:00Z`, trained)).toBe('ordered')
+  })
+  it('expects no order before a model was trained, nor on a morning from before the training', () => {
+    expect(orderStateOf(waiting, `${DAY}T13:25:00Z`, null)).toBe('none')
+    expect(orderStateOf(waiting, '2027-01-09T13:25:00Z', `${DAY}T20:00:00Z`)).toBe('none')
+    expect(orderStateOf([], `${DAY}T13:25:00Z`, '2027-01-02T08:00:00Z')).toBe('none')
+  })
+  it('says how the morning is ranked in each state', () => {
+    const full = morning(30)
+    expect(orderLine(full, 'waiting')).toBe('Ranked by the pre-market move for now. The 9:25 order replaces it just before the open.')
+    expect(orderLine(full, 'ordered')).toBe('Ranked at 9:25 by chance, pre-market move and volume together.')
+    expect(ORDERED_LINE).toBe(orderLine(full, 'ordered'))
+    expect(orderLine(full, 'missed')).toBe('The 9:25 order did not load today. Ranked by the pre-market move.')
+    expect(orderLine(full, 'missed', false)).toBe('The 9:25 order did not load that morning. Ranked by the pre-market move.')
+    expect(orderLine(full, 'none')).toBe(PREMARKET_ORDER_LINE)
+  })
+  it("does not say the pre-market move ranked a morning that is in the model's order", () => {
+    const fallback = morning(10)
+    expect(orderLine(fallback, 'waiting')).toBe(`${FALLBACK_LINE} The 9:25 order replaces it just before the open.`)
+    expect(orderLine(fallback, 'missed')).toBe(`The 9:25 order did not load today. ${FALLBACK_LINE}`)
+    expect(orderLine(fallback, 'ordered')).toBe(ORDERED_LINE)
+  })
+
+  it('counts the three orders on the same mornings: settled, with a 9:25 order, ranked by the pre-market move', () => {
+    const big = { high: 2.6 } // +30% above the 2.00 open
+    const small = { status: 'miss' as const, resultPct: -4, high: 2.06 }
+    const morning = [
+      ordered(1, 4, { modelRank: 2, ...small }),
+      ordered(2, 1, { modelRank: 9, ...big }),
+      ordered(3, 2, { modelRank: 1, high: 2.12 }),
+      ordered(8, 3, { modelRank: 3, ...big }),
+    ]
+    const without = [at('2027-01-04', 1, 1, 'hit', 5), at('2027-01-04', 2, 2, 'hit', 5)] // no order that morning
+    const fallback = [ordered(1, 1, { ...big })].map((p) => ({ ...p, id: 9, day: '2027-01-06', premarketStatus: 'failed' as const }))
+    expect(threeOrdersOf([...morning, ...morning, ...without, ...fallback])).toEqual({
+      mornings: 1,
+      groups: [
+        {
+          top: 1,
+          ordered: { settled: 1, reached5: 1, reached20: 1 },
+          premarket: { settled: 1, reached5: 0, reached20: 0 },
+          model: { settled: 1, reached5: 1, reached20: 0 },
+        },
+        {
+          top: 3,
+          ordered: { settled: 3, reached5: 3, reached20: 2 },
+          premarket: { settled: 3, reached5: 2, reached20: 1 },
+          model: { settled: 3, reached5: 2, reached20: 1 },
+        },
+      ],
+    })
+  })
+  it('counts a high exactly 5% and exactly 20% above the open as reached', () => {
+    // 2.205 / 2.1 and 1.2 / 1 fall just under 1.05 and 1.2 in floating point
+    const morning = [ordered(1, 1, { open: 2.1, high: 2.205 }), ordered(2, 2, { open: 1, high: 1.2 })]
+    expect(threeOrdersOf(morning)?.groups[1].ordered).toEqual({ settled: 2, reached5: 2, reached20: 1 })
+  })
+  it('has no three orders before the first settled morning with one', () => {
+    expect(threeOrdersOf([])).toBeNull()
+    expect(threeOrdersOf([at('2027-01-04', 1, 1, 'hit', 5)])).toBeNull()
+    expect(threeOrdersOf([ordered(1, 1, { status: 'open', resultPct: null, high: null })])).toBeNull()
+  })
+
+  it('names the first morning of the 9:25 order after the day the pre-market order began', () => {
+    const before = [at('2026-12-02', 1, 1, 'hit', 5)]
+    expect(orderChangedLine([...before, ordered(1, 1)])).toBe(
+      "The order changed on Dec 2, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order. From Jan 5, 2027 a morning is in its 9:25 order when that loaded.",
+    )
+  })
+  it('has the study of its own mornings, which advises nothing', () => {
+    expect(CHANCE_STUDY.ordered).toEqual({
+      title: 'What past mornings showed',
+      label: '232 replayed mornings of 2026 the order had not seen · from the open',
+      lines: [
+        "The first stock's high reached +5% above the open on 84% of mornings, +10% on 65% and +20% on 44%.",
+        "On the same mornings the pre-market order's first stock: 80%, 62% and 37%. The model's own: 80%, 68% and 40%.",
+        "The top 3 reached +5% on 80% of picks and +20% on 36%. The pre-market order's: 73% and 30%. The model's: 77% and 36%.",
+        "Its lead over the model's own order can still be luck, and on the last 39 of those mornings the pre-market order's first stock reached +5% more often (92% against 82%).",
+        'Out at +5%, or at the close without it: about zero after costs in all three orders. Past days, not a forecast; the record below is the real test.',
+      ],
+    })
+  })
+})
+
 describe('modelOrderOf and modelRecordOf', () => {
   it("places a pick by its stored model rank, or by its rank on a morning listed in the model's order", () => {
     expect(modelOrderOf({ ...pick(9, 'open', null, 2), modelRank: 3, premarketStatus: 'priced' })).toBe(3)
@@ -504,7 +648,7 @@ describe('modelLine', () => {
 describe('copy', () => {
   it('is the fixed text', () => {
     expect(CHANCE_LINE).toBe(
-      "The model's top 30 by chance, ranked by how far each traded above or below yesterday's close before the open (about 8:25 ET). Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered.",
+      "The model's top 30 by chance, ranked by how far each traded above or below yesterday's close (about 8:25 ET), then again at 9:25 ET by chance, pre-market move and volume together. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered.",
     )
     expect(STUDY_LINE).toBe(
       "Ranked by the pre-market move, in a 58-morning test (Sep 9 – Nov 30, 2026) the top 5 reached +5% on 75% of picks (the model's order: 69%); average after costs −1.28% a pick (−2.65%).",
@@ -513,7 +657,12 @@ describe('copy', () => {
     expect(MODEL_ORDER_LINE).toBe("Ranked by the model's chance.")
     expect(EMPTY_LINE).toBe('The first list appears the morning after the next training run.')
     expect(LIKELY_HIGH_NOTE).toBe(
-      "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For +5% Chance's first stock it also counts the pre-market move, which came closer to the real high on 58 test mornings.",
+      "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For the #1 by the pre-market move it also counts that move, which came closer to the real high on 58 test mornings.",
+    )
+  })
+  it("says the Model top 10 page's 30 stocks are the ones +5% Chance ranks again before the open", () => {
+    expect(MODEL_PAGE_LINE).toBe(
+      "The same model's top 10 by its own chance of reaching +5% above the open: the same 30 stocks +5% Chance ranks again before the open. Results assume buying at the open and selling at +5% or at the close. A paper list: nothing is ordered.",
     )
   })
   it('says a morning ranked by the pre-market move is the top 10 of the 30', () => {
@@ -570,12 +719,12 @@ describe('bestRecordOf', () => {
     expect(bestRecordOf([notBest('2026-12-08')])).toEqual({ settled: 0, reached10: 0, reached15: 0, reached20: 0 })
   })
   it('says what Best is and what the replay found', () => {
-    expect(BEST_LINE).toContain("the #1 here when it is also in the model's top 5 and was up 20% or more before the open")
+    expect(BEST_LINE).toContain("the #1 by the pre-market move (about 8:25 ET) when it is also in the model's top 5 and was up 20% or more then")
     expect(BEST_LINE).toContain('74%')
     // the replay sentence is shared with the movers page's pill (lib/movers MOVER_BEST_LINE)
     expect(BEST_HISTORY).toContain('74% of picks, +15% on 63% and +20% on 49%')
     expect(BEST_LINE).toBe(
-      `Best: the #1 here when it is also in the model's top 5 and was up 20% or more before the open. ${BEST_HISTORY} The rule was found after looking at that data, so this live record is the real test.`,
+      `Best: the #1 by the pre-market move (about 8:25 ET) when it is also in the model's top 5 and was up 20% or more then. ${BEST_HISTORY} The rule was found after looking at that data, so this live record is the real test.`,
     )
   })
 })
@@ -691,13 +840,13 @@ describe('strongRecordOf', () => {
     expect(strongRecordOf([weak('2026-12-08')])).toEqual({ settled: 0, reached10: 0, reached15: 0, reached20: 0 })
   })
   it('says what Strong is and what the check found', () => {
-    expect(STRONG_LINE).toContain("any stock here in the model's top 10 that was up 20% or more before the open")
+    expect(STRONG_LINE).toContain("any stock here in the model's top 10 that was up 20% or more at about 8:25 ET")
     expect(STRONG_LINE).toContain('43%')
     // the check's sentences are shared with the movers page's pill (lib/movers MOVER_STRONG_LINE)
     expect(STRONG_HISTORY).toContain('+10% above the open on 66%, +15% on 53% and +20% on 43%')
     expect(STRONG_HISTORY).toContain('Past days, not a forecast.')
     expect(STRONG_LINE).toBe(
-      `Strong: any stock here in the model's top 10 that was up 20% or more before the open (Best is the strictest of them). ${STRONG_HISTORY}`,
+      `Strong: any stock here in the model's top 10 that was up 20% or more at about 8:25 ET (Best is the strictest of them). ${STRONG_HISTORY}`,
     )
   })
 })
@@ -783,7 +932,7 @@ describe('shortSurgeRecordOf', () => {
   })
   it('says what Short surge is and what the check found, as fixed text', () => {
     expect(SHORT_SURGE_LINE).toBe(
-      "Short surge: a top-3 stock whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast.",
+      "Short surge: a top-3 stock by the pre-market move whose short-sale share of yesterday's volume (FINRA) was 12 or more points above its own 20-day average. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 78%, those without on 66%; on the 45 mornings after, 87% vs 79%. Past days, not a forecast.",
     )
   })
 })
@@ -886,10 +1035,10 @@ describe('the pre-market volume and range rules', () => {
 
   it('say what each pill is and what the check found, as the spec\'s fixed text', () => {
     expect(HEAVY_VOLUME_LINE).toBe(
-      'Heavy volume: a top-3 stock whose pre-market dollars traded by 8:00 were at least 3.5 times its usual full-day dollars (median of the last 20 sessions). Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 79%, those without on 60%; on the 45 mornings after, 86% vs 73%. Most top-3 stocks carry it now. Past days, not a forecast.',
+      'Heavy volume: a top-3 stock by the pre-market move whose pre-market dollars traded by 8:00 were at least 3.5 times its usual full-day dollars (median of the last 20 sessions). Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 79%, those without on 60%; on the 45 mornings after, 86% vs 73%. Most top-3 stocks carry it now. Past days, not a forecast.',
     )
     expect(WIDE_RANGE_LINE).toBe(
-      'Wide range: a top-3 stock whose pre-market range by 8:00 (highest high to lowest low) was at least 27% of its average pre-market price. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 81%, those without on 62%; on the 45 mornings after, 87% vs 75%. Past days, not a forecast.',
+      'Wide range: a top-3 stock by the pre-market move whose pre-market range by 8:00 (highest high to lowest low) was at least 27% of its average pre-market price. Set on 2021 to 2023 and checked on 2024 to Oct 2026 before it was built: top-3 stocks with it reached +5% above the open on 81%, those without on 62%; on the 45 mornings after, 87% vs 75%. Past days, not a forecast.',
     )
   })
 })

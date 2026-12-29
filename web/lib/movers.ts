@@ -170,7 +170,7 @@ export type MoverPick = PillPick & { day: string; symbol: string }
 export const PILL_LABEL: Record<MoverPill, string> = { best: 'Best', strong: 'Strong' }
 
 /** The Best pill's tooltip on this page: +5% Chance's rule (lib/chance BEST_LINE), named as that list's, and its replay. */
-export const MOVER_BEST_LINE = `Best: the #1 on the morning's +5% Chance list when it is also in the model's top 5 and was up 20% or more before the open on that list. ${BEST_HISTORY} The rule was found after looking at that data. Past days, not a forecast.`
+export const MOVER_BEST_LINE = `Best: the #1 by the pre-market move on the morning's +5% Chance list when it is also in the model's top 5 and was up 20% or more before the open on that list. ${BEST_HISTORY} The rule was found after looking at that data. Past days, not a forecast.`
 
 /** The Strong pill's tooltip on this page: +5% Chance's rule (lib/chance STRONG_LINE), named as that list's, and its check. */
 export const MOVER_STRONG_LINE = `Strong: a stock on the morning's +5% Chance list in the model's top 10 that was up 20% or more before the open on that list (Best is the strictest of them). ${STRONG_HISTORY}`

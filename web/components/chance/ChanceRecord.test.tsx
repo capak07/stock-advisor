@@ -13,6 +13,7 @@ import {
   type ChanceTally,
   type ChanceTest,
   type ShortSurgeTally,
+  type ThreeOrders,
 } from '@/lib/chance'
 
 const test = (over: Partial<ChanceTest> = {}): ChanceTest => ({
@@ -189,7 +190,7 @@ describe('ChanceRecord', () => {
     expect(html).toContain(changed.replaceAll("'", '&#x27;'))
   })
 
-  it("folds the top 3 and 5 as listed against the model's on the same mornings, closed", () => {
+  it("folds the pre-market order's top 3 and 5 against the model's on the same mornings, closed", () => {
     const comparisons = [
       compare(3, 2, { settled: 6, hits: 4, dollars: 3, dollarsNet: -1.5 }, { settled: 6, hits: 2, dollars: -9, dollarsNet: -14 }),
       compare(5, 2, { settled: 10, hits: 6 }, { settled: 10, hits: 5 }),
@@ -197,12 +198,12 @@ describe('ChanceRecord', () => {
     const html = renderToStaticMarkup(<ChanceRecord comparisons={comparisons} changed={null} records={[tally()]} model={model} />)
     expect(html).toContain('<details class="ch-fold ch-compare">') // closed: no open attribute
     const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'))
-    expect(summary).toContain('Against the model&#x27;s own order')
+    expect(summary).toContain('The pre-market order against the model&#x27;s own')
     expect(summary).toContain('the same 2 mornings ranked by the pre-market move')
     expect(headsOf(html, 'chance-compare-table')).toEqual(['Order', 'Reached +5%', 'Reached likely high', 'Before costs', 'After the spread'])
-    expect(cellsOf(html, 'chance-compare-listed-3')).toEqual(['Top 3 as listed', '4 of 6', '1 of 6', '+US$3.00', '−US$1.50'])
+    expect(cellsOf(html, 'chance-compare-listed-3')).toEqual(['Pre-market top 3', '4 of 6', '1 of 6', '+US$3.00', '−US$1.50'])
     expect(cellsOf(html, 'chance-compare-model-3')).toEqual(["Model's top 3", '2 of 6', '1 of 6', '−US$9.00', '−US$14.00'])
-    expect(cellsOf(html, 'chance-compare-listed-5')[0]).toBe('Top 5 as listed')
+    expect(cellsOf(html, 'chance-compare-listed-5')[0]).toBe('Pre-market top 5')
     expect(cellsOf(html, 'chance-compare-listed-5')[1]).toBe('6 of 10')
     expect(cellsOf(html, 'chance-compare-model-5')[1]).toBe('5 of 10')
   })
@@ -227,7 +228,36 @@ describe('ChanceRecord', () => {
     const html = renderToStaticMarkup(<ChanceRecord comparisons={none} changed={null} records={[tally()]} model={model} />)
     expect(html).toContain('No settled morning ranked by the pre-market move yet.')
     expect(html).not.toContain('<details')
-    expect(html).not.toContain('as listed')
+    expect(html).not.toContain('Pre-market top')
+  })
+})
+
+describe('the three orders (2026-12-29)', () => {
+  const three = (mornings: number): ThreeOrders => ({
+    mornings,
+    groups: [
+      { top: 1, ordered: { settled: 2, reached5: 2, reached20: 1 }, premarket: { settled: 2, reached5: 1, reached20: 0 }, model: { settled: 1, reached5: 1, reached20: 1 } },
+      { top: 3, ordered: { settled: 6, reached5: 5, reached20: 2 }, premarket: { settled: 6, reached5: 4, reached20: 1 }, model: { settled: 5, reached5: 3, reached20: 2 } },
+    ],
+  })
+  const render = (orders?: ThreeOrders | null) =>
+    renderToStaticMarkup(<ChanceRecord comparisons={[]} changed={null} records={[tally()]} model={null} threeOrders={orders} />)
+
+  it('folds the 9:25 order beside the two others on the same mornings: +5% and +20%, the top stock then the top 3', () => {
+    const html = render(three(2))
+    expect(html).toContain('<details class="ch-fold ch-compare">') // closed
+    expect(html.replace(/<[^>]+>/g, '')).toContain('The 9:25 order against the two others · the same 2 mornings')
+    expect(headsOf(html, 'chance-orders-table')).toEqual(['Order', 'Reached +5%', 'Reached +20%'])
+    expect(cellsOf(html, 'chance-orders-ordered-1')).toEqual(['9:25 top stock', '2 of 2', '1 of 2'])
+    expect(cellsOf(html, 'chance-orders-premarket-1')).toEqual(['Pre-market top stock', '1 of 2', '0 of 2'])
+    expect(cellsOf(html, 'chance-orders-model-1')).toEqual(["Model's top stock", '1 of 1', '1 of 1'])
+    expect(cellsOf(html, 'chance-orders-ordered-3')).toEqual(['9:25 top 3', '5 of 6', '2 of 6'])
+    expect(cellsOf(html, 'chance-orders-premarket-3')).toEqual(['Pre-market top 3', '4 of 6', '1 of 6'])
+    expect(cellsOf(html, 'chance-orders-model-3')).toEqual(["Model's top 3", '3 of 5', '2 of 5'])
+  })
+  it('says one morning in the singular, and nothing before the first or on the Model top 10 page', () => {
+    expect(render(three(1)).replace(/<[^>]+>/g, '')).toContain('the same 1 morning')
+    for (const none of [render(null), render()]) expect(none).not.toContain('chance-orders')
   })
 })
 

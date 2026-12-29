@@ -30,9 +30,12 @@ import {
   orderLine,
   reachedLikelyHigh,
   recordOf,
+  shownRank,
+  shownReading,
   topLine,
   type ChanceOrder,
   type ChancePick,
+  type OrderState,
 } from '@/lib/chance'
 import { fmtMoney, fmtPct, fmtPrice } from '@/lib/format'
 import { nowStatus, tradedSince } from '@/lib/spikes-now'
@@ -46,7 +49,7 @@ const SHOWN = 10
 /** The faint lines drawn after these ranks, matching the record's top 3 and top 5. */
 const CUTS = [3, 5]
 
-const placeOf = (order: ChanceOrder) => (order === 'model' ? modelOrderOf : (p: ChancePick) => p.rank)
+const placeOf = (order: ChanceOrder) => (order === 'model' ? modelOrderOf : shownRank)
 
 /** A morning's top 10 in `order`, each with its place in it. */
 const shownOf = (picks: ChancePick[], order: ChanceOrder) => {
@@ -183,7 +186,7 @@ function Row({
       </td>
       <td role="cell" className="ch-pre r" data-testid="chance-premarket">
         <K>Pre-market</K>
-        <Premarket p={p} />
+        <Premarket p={order === 'listed' ? shownReading(p) : p} />
       </td>
       <td role="cell" className="ch-chance r">
         <K>Chance of +5%</K>
@@ -306,19 +309,19 @@ function PickTable({
   )
 }
 
-/** How the morning was ranked (lib/chance orderLine); in the model's order, always by its chance. */
-const OrderLine = ({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }) => (
+/** How the morning is ranked (lib/chance orderLine); in the model's order, always by its chance. */
+const OrderLine = ({ picks, order, state, today }: { picks: ChancePick[]; order: ChanceOrder; state: OrderState; today: boolean }) => (
   <p className="sub ch-order" data-testid="chance-order-line">
-    {order === 'model' ? MODEL_TOP_LINE : orderLine(picks)}
+    {order === 'model' ? MODEL_TOP_LINE : orderLine(picks, state, today)}
   </p>
 )
 
 /**
  * What past mornings showed for the page's first stock (owner 2026-12-28): its own box between the order line and the
- * newest list, never part of the table (lib/chance CHANCE_STUDY, by the page's order). Past days, not a forecast.
+ * newest list, never part of the table (lib/chance CHANCE_STUDY, by the order shown). Past days, not a forecast.
  */
-function Study({ order }: { order: ChanceOrder }) {
-  const study = CHANCE_STUDY[order]
+function Study({ of }: { of: keyof typeof CHANCE_STUDY }) {
+  const study = CHANCE_STUDY[of]
   return (
     <aside className="fl-study ch-study" aria-labelledby="chance-study-h" data-testid="chance-study">
       <div className="fl-study-head">
@@ -345,18 +348,24 @@ function Study({ order }: { order: ChanceOrder }) {
  * view (from the open when the page opened before it) and on Refresh, never stored (components/useLiveNow). With
  * `note`, the likely-high note follows (the page shows it once). With `order` 'model' (the Model top 10 page), the
  * top 10 is the model's own by chance, each with its place on +5% Chance ("Listed #9 of 30") under the chance.
+ * `state` is where the morning's 9:25 order stands (lib/chance orderStateOf) and `today` whether the morning is today's:
+ * with the order, the ranks, the pre-market column and the study box are that order's.
  * Display only: nothing is ordered.
  */
 export function ChanceList({
   day,
   picks,
   order = 'listed',
+  state = 'none',
+  today = true,
   refresh,
   note = false,
 }: {
   day: string
   picks: ChancePick[]
   order?: ChanceOrder
+  state?: OrderState
+  today?: boolean
   refresh?: RefreshNow
   note?: boolean
 }) {
@@ -386,13 +395,13 @@ export function ChanceList({
           )}
         </div>
       </div>
-      <OrderLine picks={picks} order={order} />
+      <OrderLine picks={picks} order={order} state={state} today={today} />
       {result && (
         <p className="sub ch-now-status" data-testid="chance-now-status" role="status">
           {nowStatus(result)}
         </p>
       )}
-      <Study order={order} />
+      <Study of={order === 'listed' && state === 'ordered' ? 'ordered' : order} />
       <PickTable picks={picks} order={order} labelledBy={id} now={live ? { quotes, asked, day } : null} />
       {note && (
         <p className="sub ch-note" data-testid="chance-note">
@@ -409,7 +418,17 @@ export function ChanceList({
  * their total after the estimated spread on US$100 each; open, its order line and the same table as the newest list.
  * Display only: nothing is ordered.
  */
-export function ChanceFold({ day, picks, order = 'listed' }: { day: string; picks: ChancePick[]; order?: ChanceOrder }) {
+export function ChanceFold({
+  day,
+  picks,
+  order = 'listed',
+  state = 'none',
+}: {
+  day: string
+  picks: ChancePick[]
+  order?: ChanceOrder
+  state?: OrderState
+}) {
   const id = `chance-${day}-h`
   const top = order === 'model' ? modelRecordOf(picks, 3) : recordOf(picks, 3)
   const line = topLine(top)
@@ -446,7 +465,7 @@ export function ChanceFold({ day, picks, order = 'listed' }: { day: string; pick
         )}
       </summary>
       <div className="ch-fold-body">
-        <OrderLine picks={picks} order={order} />
+        <OrderLine picks={picks} order={order} state={state} today={false} />
         <PickTable picks={picks} order={order} labelledBy={id} />
       </div>
     </details>

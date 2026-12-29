@@ -11,6 +11,7 @@ import {
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   MODEL_TOP_LINE,
+  ORDERED_LINE,
   PREMARKET_ORDER_LINE,
   RUNNER_LINE,
   SHORT_SURGE_LINE,
@@ -148,6 +149,60 @@ describe('ChanceList', () => {
     expect(html).not.toContain('Model #20 of 30')
     expect(html).toContain(esc(PREMARKET_ORDER_LINE))
     expect(html).not.toContain(FALLBACK_LINE)
+  })
+
+  describe('with the 9:25 order', () => {
+    /** The morning turned round by the 9:25 order: ZQ30 first at US$2.40 (+20%), ZQ1 last. */
+    const ordered = (): ChancePick[] =>
+      morning().map((p) => ({ ...p, orderRank: 31 - p.rank, orderPrice: 2.4, orderMove: 0.2, orderAt: '2026-12-01T14:25:00Z' }))
+
+    it('shows the top 10 by it, with the 9:25 price, move and time', () => {
+      const picks = ordered()
+      const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} state="ordered" />)
+      const rows = rowsOf(html)
+      expect(rows).toHaveLength(10)
+      rows.forEach((row, i) => {
+        expect(row).toContain(`>${picks[29 - i].symbol}<`)
+        expect(row).toContain(`<td role="cell" class="ch-rk num">${i + 1}</td>`)
+        expect(row).toContain('US$2.40 · 9:25 AM')
+      })
+      expect(html).toContain(ORDERED_LINE)
+      expect(html).not.toContain('8:25 AM')
+    })
+    it("shows its own study box, and the pre-market order's until then", () => {
+      const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} state="ordered" />)
+      for (const line of CHANCE_STUDY.ordered.lines) expect(html).toContain(esc(line))
+      expect(html).not.toContain(esc(CHANCE_STUDY.listed.lines[0]))
+      expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} state="waiting" />)).toContain(esc(CHANCE_STUDY.listed.lines[0]))
+    })
+    it('says the list waits for it, and that it did not load, today or on an earlier morning', () => {
+      const line = (state: 'waiting' | 'missed', today?: boolean) =>
+        renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} state={state} today={today} />)
+      expect(line('waiting')).toContain('Ranked by the pre-market move for now. The 9:25 order replaces it just before the open.')
+      expect(line('missed')).toContain('The 9:25 order did not load today. Ranked by the pre-market move.')
+      expect(line('missed', false)).toContain('The 9:25 order did not load that morning.')
+      expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={morning()} state="missed" />)).toContain('did not load that morning.')
+    })
+    it('folds an earlier morning by it', () => {
+      const settled = ordered().map((p): ChancePick => ({ ...p, open: 2, high: 2.3, close: 2.05, ...(p.rank >= 28 ? { status: 'hit', resultPct: 5 } : { status: 'miss', resultPct: -5 }) }))
+      const html = renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={settled} state="ordered" />)
+      expect(html).toContain('Top 3: <b>3 of 3</b> reached +5%')
+      expect(html).toContain(ORDERED_LINE)
+    })
+    it("keeps the Best pill on the pre-market #1, wherever the 9:25 order puts it", () => {
+      const picks = ordered().map((p) => (p.rank === 1 ? { ...p, modelRank: 3, premarketMove: 0.3, orderRank: 7 } : p.rank === 24 ? { ...p, orderRank: 30 } : p))
+      const rows = rowsOf(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} state="ordered" />))
+      expect(rows.map((row) => row.includes('data-testid="chance-best"'))).toEqual(rows.map((_, i) => i === 6))
+    })
+    it('leaves the Model top 10 page as it was, but for the rank shown on +5% Chance', () => {
+      const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} order="model" />)
+      const rows = rowsOf(html)
+      expect(rows[0]).toContain('Listed #1 of 30') // the model's #1 is the 9:25 order's too, though #30 by the move
+      expect(html).toContain('8:25 AM')
+      expect(html).not.toContain('9:25 AM')
+      expect(html).toContain(esc(MODEL_TOP_LINE))
+      expect(html).toContain(esc(CHANCE_STUDY.model.lines[0]))
+    })
   })
 
   it('colours the pre-market move by its sign', () => {

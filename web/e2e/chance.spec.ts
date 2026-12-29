@@ -8,6 +8,7 @@ import {
   MODEL_ORDER_LINE,
   MODEL_PAGE_LINE,
   MODEL_TOP_LINE,
+  ORDERED_LINE,
   HEAVY_VOLUME_LINE,
   PREMARKET_ORDER_LINE,
   SHORT_SURGE_LINE,
@@ -15,9 +16,10 @@ import {
   WIDE_RANGE_LINE,
   type ChanceStatus,
 } from '../lib/chance'
+import { E2E_NOW_COOKIE } from '../lib/clock'
 import { longDay } from '../lib/dates'
 import type { PremarketStatus } from '../lib/premarket'
-import { daysAgo, lastWeekday, nyAt, resetData, seedPlus5Model, seedPlus5Pick, seedRun, today } from './db'
+import { daysAgo, lastWeekday, nyAt, resetData, seedPlus5Model, seedPlus5OrderModel, seedPlus5Pick, seedRun, sql, today } from './db'
 
 const lists = (page: Page) => page.getByTestId('chance-list')
 const folds = (page: Page) => page.getByTestId('chance-earlier')
@@ -30,7 +32,7 @@ const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId)
  * ZQ2 (no trades). A fallback morning: rank = model rank, all but the first 3 failed. `status` gives each rank's
  * settled outcome; `moveOf` each priced rank's move (a fraction); `shortDevOf` each rank's short-sale share above its
  * 20-session average (a fraction; none by default); `pmOf` each rank's pre-market volume ratio and range (none by
- * default).
+ * default); `orderOf` each rank's place in the 9:25 order, at US$1.80 (+32.4%) at 9:25 AM (no order by default).
  */
 async function seedMorning(
   day: string,
@@ -41,6 +43,7 @@ async function seedMorning(
     moveOf = (rank) => 0.133 - rank / 100,
     shortDevOf = () => null,
     pmOf = () => ({ volRatio: null, pmRange: null }),
+    orderOf = () => null,
   }: {
     fallback?: boolean
     status?: (rank: number) => ChanceStatus
@@ -48,6 +51,7 @@ async function seedMorning(
     moveOf?: (rank: number) => number
     shortDevOf?: (rank: number) => number | null
     pmOf?: (rank: number) => { volRatio: number | null; pmRange: number | null }
+    orderOf?: (rank: number) => number | null
   } = {},
 ) {
   for (let rank = 1; rank <= 30; rank++) {
@@ -55,6 +59,7 @@ async function seedMorning(
     const priced = premarketStatus === 'priced'
     const shortDev = shortDevOf(rank)
     const { volRatio, pmRange } = pmOf(rank)
+    const orderRank = orderOf(rank)
     await seedPlus5Pick({
       day,
       rank,
@@ -72,6 +77,10 @@ async function seedMorning(
       pmDollars: volRatio === null ? null : 250000,
       volRatio,
       pmRange,
+      orderRank,
+      orderPrice: orderRank === null ? null : 1.8,
+      orderMove: orderRank === null ? null : 0.324,
+      orderAt: orderRank === null ? null : nyAt(day, '09:25').toISOString(),
     })
   }
 }
@@ -336,17 +345,108 @@ test('the record compares the two orders on the mornings ranked by the pre-marke
   )
   const compare = record.locator('details.ch-compare')
   await expect(record.getByTestId('chance-compare-mornings')).toHaveText(
-    "Against the model's own order · the same 1 morning ranked by the pre-market move",
+    "The pre-market order against the model's own · the same 1 morning ranked by the pre-market move",
   )
   await expect(compare.locator('table')).toBeHidden() // folded
   await compare.locator('summary').click()
   await expect(compare.locator('table')).toBeVisible()
-  await expect(cell(page, 'chance-compare-listed-3', 0)).toHaveText('Top 3 as listed')
+  await expect(cell(page, 'chance-compare-listed-3', 0)).toHaveText('Pre-market top 3')
   await expect(cell(page, 'chance-compare-listed-3', 1)).toContainText('3 of 3')
   await expect(cell(page, 'chance-compare-model-3', 0)).toHaveText("Model's top 3")
   await expect(cell(page, 'chance-compare-model-3', 1)).toContainText('0 of 3')
   await expect(cell(page, 'chance-compare-listed-5', 1)).toContainText('3 of 5')
   await expect(cell(page, 'chance-compare-model-5', 1)).toContainText('0 of 5')
+})
+
+test('a morning in its 9:25 order shows that order, its prices and its study, and the record sets the three orders side by side', async ({ page }) => {
+  await seedPlus5Model()
+  await seedPlus5OrderModel()
+  // the 9:25 order turns both mornings round: ZQ30 first, ZQ1 last. Yesterday ZQ28 to ZQ30 reached +5%, the rest did not
+  const turned = { orderOf: (rank: number) => 31 - rank, modelOf: (rank: number) => rank }
+  await seedMorning(today(), turned)
+  await seedMorning(lastWeekday(), { ...turned, status: (rank) => (rank >= 28 ? 'hit' : 'miss') })
+  await page.goto('/chance')
+
+  const newest = lists(page)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText(ORDERED_LINE)
+  await expect(newest.getByTestId('chance-study').getByRole('listitem')).toHaveText([...CHANCE_STUDY.ordered.lines])
+  const rows = newest.getByTestId('chance-pick')
+  expect(await rows.locator('a.sym').allTextContents()).toEqual(Array.from({ length: 10 }, (_, i) => `ZQ${30 - i}`))
+  await expect(rows.first().getByTestId('chance-premarket')).toContainText('+32.4%')
+  await expect(rows.first().getByTestId('chance-premarket')).toContainText('US$1.80 · 9:25 AM')
+  await expect(folds(page).locator('summary')).toContainText('Top 3: 3 of 3 reached +5%')
+  await expect(cell(page, 'chance-record-1', 1)).toContainText('1 of 1')
+
+  const orders = page.locator('details.ch-compare').first()
+  await expect(orders.getByTestId('chance-orders-mornings')).toHaveText('The 9:25 order against the two others · the same 1 morning')
+  await expect(orders.locator('table')).toBeHidden() // folded
+  await orders.locator('summary').click()
+  await expect(cell(page, 'chance-orders-ordered-3', 0)).toHaveText('9:25 top 3')
+  await expect(cell(page, 'chance-orders-ordered-3', 1)).toContainText('3 of 3')
+  await expect(cell(page, 'chance-orders-premarket-3', 1)).toContainText('0 of 3')
+  await expect(cell(page, 'chance-orders-model-3', 1)).toContainText('0 of 3')
+  for (const width of [1080, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `at ${width}px`).toBe(0)
+  }
+
+  // the Model top 10 page keeps its order and the 8:25 reading, and names the rank shown on +5% Chance
+  await page.goto('/chance-model')
+  await expect(rows.first().locator('.sym')).toHaveText('ZQ1')
+  await expect(rows.first().getByTestId('chance-listed-rank')).toHaveText('Listed #30 of 30')
+  await expect(rows.first().getByTestId('chance-premarket')).toContainText('8:25 AM')
+  await expect(page.getByTestId('chance-orders-mornings')).toHaveCount(0)
+})
+
+test('a morning that did not get its 9:25 order keeps the pre-market order and says so', async ({ page }) => {
+  await seedPlus5Model()
+  await seedPlus5OrderModel(nyAt(daysAgo(12), '05:00').toISOString())
+  await seedMorning(lastWeekday())
+  await page.goto('/chance')
+  const newest = lists(page)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText('The 9:25 order did not load that morning. Ranked by the pre-market move.')
+  await expect(newest.getByTestId('chance-pick').first().locator('.sym')).toHaveText('ZQ1')
+  await expect(newest.getByTestId('chance-premarket').first()).toContainText('8:25 AM')
+})
+
+/** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts). */
+const pinServerClock = (page: Page, at: Date) =>
+  page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
+
+/** Mon 2026-11-23 at 9:20 AM, open on the page: the morning's 30 stored, its 9:25 order still to come. */
+async function openWaiting(page: Page) {
+  await seedPlus5Model()
+  await seedPlus5OrderModel('2026-11-21T10:00:00Z')
+  await seedMorning('2026-11-23')
+  await pinServerClock(page, nyAt('2026-11-23', '09:20'))
+  await page.clock.install({ time: nyAt('2026-11-23', '09:20') })
+  await page.goto('/chance')
+  const newest = lists(page)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText(
+    'Ranked by the pre-market move for now. The 9:25 order replaces it just before the open.',
+  )
+  await expect(newest.getByTestId('chance-pick').first().locator('.sym')).toHaveText('ZQ1')
+  return newest
+}
+
+test('an open page changes to the 9:25 order by itself once it is stored', async ({ page }) => {
+  const newest = await openWaiting(page)
+  const at = nyAt('2026-11-23', '09:25').toISOString()
+  await sql`update plus5_picks set order_rank = 31 - rank, order_price = 1.8, order_move = 0.324, order_at = ${at}
+            where day = '2026-11-23'`
+  await pinServerClock(page, nyAt('2026-11-23', '09:26'))
+  await page.clock.runFor(6 * 60_000 + 6_000)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText(ORDERED_LINE)
+  await expect(newest.getByTestId('chance-pick').first().locator('.sym')).toHaveText('ZQ30')
+  await expect(newest.getByTestId('chance-premarket').first()).toContainText('US$1.80 · 9:25 AM')
+})
+
+test('an open page says at the open that the 9:25 order did not load', async ({ page }) => {
+  const newest = await openWaiting(page)
+  await pinServerClock(page, nyAt('2026-11-23', '09:30'))
+  await page.clock.runFor(10 * 60_000 + 6_000)
+  await expect(newest.getByTestId('chance-order-line')).toHaveText('The 9:25 order did not load today. Ranked by the pre-market move.')
+  await expect(newest.getByTestId('chance-pick').first().locator('.sym')).toHaveText('ZQ1')
 })
 
 test("Best: the #1 in the model's top 5 and up 20%+ before the open gets a pill, earlier mornings too, with its record", async ({ page }) => {
@@ -369,7 +469,7 @@ test("Best: the #1 in the model's top 5 and up 20%+ before the open gets a pill,
   await expect(fold.getByTestId('chance-best')).toBeVisible()
 
   await expect(page.getByTestId('chance-best-record')).toHaveText('Best: 1 settled · high +10% on 1 · +15% on 0 · +20% on 0')
-  await expect(page.getByTestId('chance-best-line')).toContainText("the #1 here when it is also in the model's top 5")
+  await expect(page.getByTestId('chance-best-line')).toContainText("the #1 by the pre-market move (about 8:25 ET) when it is also in the model's top 5")
 
   await page.goto('/chance-model')
   await expect(page.getByTestId('chance-list')).toHaveCount(1)

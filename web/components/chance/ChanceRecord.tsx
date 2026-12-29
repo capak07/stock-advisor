@@ -14,9 +14,11 @@ import {
   type ChanceModel,
   type ChanceOrder,
   type ChanceTally,
+  type OrderTally,
   type PillTally,
   type ShortSurgeTally,
   type StrongTally,
+  type ThreeOrders,
 } from '@/lib/chance'
 import { fmtMoney } from '@/lib/format'
 
@@ -65,29 +67,43 @@ function Row({ t, label, testId }: { t: ChanceTally; label: string; testId: stri
   )
 }
 
+const RECORD_HEADS = ['Reached +5%', 'Reached likely high', 'Before costs', 'After the spread']
+
 /**
- * The record's table: `first` names its first column for screen readers (visually blank). The explicit roles keep
- * its semantics once the phone layout turns its rows into grids; each row's label is its row header.
+ * The record's table: `first` names its first column for screen readers (visually blank), `heads` the others. The
+ * explicit roles keep its semantics once the phone layout turns its rows into grids; each row's label is its row header.
  */
-function Table({ id, first, label, children }: { id: string; first: string; label: string; children: ReactNode }) {
+function Table({
+  id,
+  first,
+  label,
+  heads = RECORD_HEADS,
+  children,
+}: {
+  id: string
+  first: string
+  label: string
+  heads?: string[]
+  children: ReactNode
+}) {
   return (
     <table role="table" className="ch-rec" id={id} aria-label={label}>
       <colgroup>
         <col className="ch-rec-grp" />
-        <col />
-        <col />
-        <col />
-        <col />
+        {heads.map((head) => (
+          <col key={head} />
+        ))}
       </colgroup>
       <thead role="rowgroup">
         <tr role="row">
           <th role="columnheader">
             <span className="sr-only">{first}</span>
           </th>
-          <th role="columnheader">Reached +5%</th>
-          <th role="columnheader">Reached likely high</th>
-          <th role="columnheader">Before costs</th>
-          <th role="columnheader">After the spread</th>
+          {heads.map((head) => (
+            <th key={head} role="columnheader">
+              {head}
+            </th>
+          ))}
         </tr>
       </thead>
       <tbody role="rowgroup">{children}</tbody>
@@ -96,9 +112,9 @@ function Table({ id, first, label, children }: { id: string; first: string; labe
 }
 
 /**
- * The two orders on the same mornings (those ranked by the pre-market move), folded and closed: the page's own order
- * first (on +5% Chance each top N as listed, then the model's top N; on Model top 10 the model's, then the pre-market
- * order's). Until such a morning has settled picks, one line says so.
+ * The pre-market order and the model's on the same mornings (those ranked by the pre-market move, whatever the 9:25
+ * order did after), folded and closed: the pre-market top N first on +5% Chance, the model's on Model top 10. Until such
+ * a morning has settled picks, one line says so.
  */
 function Comparison({ comparisons, order }: { comparisons: ChanceComparison[]; order: ChanceOrder }) {
   if (comparisons.length === 0) return null
@@ -115,7 +131,7 @@ function Comparison({ comparisons, order }: { comparisons: ChanceComparison[]; o
       <summary>
         <ChevronRight className="chev" aria-hidden />
         <span data-testid="chance-compare-mornings">
-          {order === 'model' ? 'Against the pre-market order ' : "Against the model's own order "}
+          {order === 'model' ? 'Against the pre-market order ' : "The pre-market order against the model's own "}
           <span className="sub">{`· the same ${mornings} morning${mornings === 1 ? '' : 's'} ranked by the pre-market move`}</span>
         </span>
       </summary>
@@ -126,7 +142,7 @@ function Comparison({ comparisons, order }: { comparisons: ChanceComparison[]; o
               <Row
                 key={`listed-${c.listed.top}`}
                 t={c.listed}
-                label={order === 'model' ? `Pre-market top ${c.listed.top}` : `Top ${c.listed.top} as listed`}
+                label={`Pre-market top ${c.listed.top}`}
                 testId={`chance-compare-listed-${c.listed.top}`}
               />
             )
@@ -141,10 +157,66 @@ function Comparison({ comparisons, order }: { comparisons: ChanceComparison[]; o
   )
 }
 
+const ORDERS = [
+  { key: 'ordered', name: '9:25' },
+  { key: 'premarket', name: 'Pre-market' },
+  { key: 'model', name: "Model's" },
+] as const
+
+/** One order's row: how many of its picks reached +5% and +20% above the open. */
+function OrderRow({ t, label, testId }: { t: OrderTally; label: string; testId: string }) {
+  return (
+    <tr role="row" data-testid={testId}>
+      <td role="rowheader">{label}</td>
+      <td role="cell">
+        <K>Reached +5%</K>
+        <span className="num">{t.reached5}</span> <span className="ch-of">{`of ${t.settled}`}</span>
+      </td>
+      <td role="cell">
+        <K>Reached +20%</K>
+        <span className="num">{t.reached20}</span> <span className="ch-of">{`of ${t.settled}`}</span>
+      </td>
+    </tr>
+  )
+}
+
 /**
- * The record of the settled picks by the rank stored at listing (the top stock alone, as "Top stock" (owner
+ * The 9:25 order beside the pre-market order and the model's (lib/chance threeOrdersOf), folded and closed: each one's
+ * top stock, then each one's top 3, on the same mornings.
+ */
+function Orders({ orders }: { orders: ThreeOrders }) {
+  return (
+    <details className="ch-fold ch-compare">
+      <summary>
+        <ChevronRight className="chev" aria-hidden />
+        <span data-testid="chance-orders-mornings">
+          {'The 9:25 order against the two others '}
+          <span className="sub">{`· the same ${orders.mornings} morning${orders.mornings === 1 ? '' : 's'}`}</span>
+        </span>
+      </summary>
+      <div className="ch-fold-body">
+        <Table id="chance-orders-table" first="Order" label="The three orders on the same mornings" heads={['Reached +5%', 'Reached +20%']}>
+          {orders.groups.flatMap((group) =>
+            ORDERS.map(({ key, name }) => (
+              <OrderRow
+                key={`${key}-${group.top}`}
+                t={group[key]}
+                label={`${name} ${group.top === 1 ? 'top stock' : `top ${group.top}`}`}
+                testId={`chance-orders-${key}-${group.top}`}
+              />
+            )),
+          )}
+        </Table>
+      </div>
+    </details>
+  )
+}
+
+/**
+ * The record of the settled picks by the rank shown that day (the top stock alone, as "Top stock" (owner
  * 2026-12-08), and the top 3, 5 and 10, every morning since the first list), as a small table: how many reached +5% and their likely high, and the US$100-a-pick totals before and
- * after the estimated spread. Under it, folded, the pre-market order against the model's on the same mornings; then
+ * after the estimated spread. Under it, folded, the 9:25 order against the two it was made from (`threeOrders`, once a
+ * morning with one has settled), then the pre-market order against the model's, each on the same mornings; then
  * the small print: the day the order changed (`changed`), the newest weekly test's line (the model's order), the
  * fixed study line and the model's age (trained on, data to) when a model exists. With `order` 'model' (the Model top
  * 10 page) the records are the model's own top N and the comparison is against the pre-market order. Paper: nothing
@@ -156,6 +228,7 @@ export function ChanceRecord({
   changed,
   model,
   order = 'listed',
+  threeOrders,
   best,
   strong,
   shortSurge,
@@ -167,6 +240,8 @@ export function ChanceRecord({
   changed: string | null
   model: ChanceModel | null
   order?: ChanceOrder
+  /** The 9:25 order against the others (lib/chance threeOrdersOf); the Model top 10 page passes none. */
+  threeOrders?: ThreeOrders | null
   /** +5% Chance's Best picks (lib/chance bestRecordOf); the Model top 10 page passes none. */
   best?: BestTally
   /** +5% Chance's Strong stocks (lib/chance strongRecordOf); the Model top 10 page passes none. */
@@ -225,6 +300,7 @@ export function ChanceRecord({
             : `Wide range: ${wideRange.settled} settled · high +5% on ${wideRange.reached5} · +10% on ${wideRange.reached10}`}
         </p>
       )}
+      {threeOrders && <Orders orders={threeOrders} />}
       <Comparison comparisons={comparisons} order={order} />
       <div className="ch-small">
         {changed && (

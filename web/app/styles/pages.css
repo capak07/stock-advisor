@@ -458,6 +458,7 @@ a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .ch-head-r { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ch-now-status { margin: -4px 0 10px; }
 .ch-order { margin: 0 0 10px; font-size: 12.5px; }
+.ch-score { margin: -4px 0 10px; font-size: 12.5px; text-wrap-style: pretty; }
 .ch-table td { vertical-align: top; padding-top: 10px; padding-bottom: 10px; white-space: normal; }
 .ch-table td .num { white-space: nowrap; }
 /* The heads may wrap ("Chance of" / "+5%") so the columns need less room; the longhand keeps .num nowrap. */

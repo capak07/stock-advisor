@@ -16,6 +16,7 @@ import {
   RUNNER_LINE,
   SHORT_SURGE_LINE,
   WIDE_RANGE_LINE,
+  scoreLine,
   type ChancePick,
 } from '@/lib/chance'
 
@@ -50,6 +51,7 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   orderRank: null,
   orderPrice: null,
   orderMove: null,
+  orderScore: null,
   orderAt: null,
   orderReplayed: false,
   ...over,
@@ -169,6 +171,21 @@ describe('ChanceList', () => {
       })
       expect(html).toContain(ORDERED_LINE)
       expect(html).not.toContain('8:25 AM')
+    })
+    it("shows the first stock's 9:25 score and what past mornings at that level showed, on +5% Chance only", () => {
+      const picks = ordered().map((p) => ({ ...p, orderScore: p.orderRank === 1 ? 26.04 : 14 }))
+      const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} state="ordered" />)
+      expect(html).toContain('data-testid="chance-score-line"')
+      expect(html).toContain(esc(scoreLine(picks)!))
+      expect(html).toContain('9:25 score is 26.0. On 129 past mornings')
+      // after the order line and before the table
+      expect(html.indexOf('chance-order-line')).toBeLessThan(html.indexOf('chance-score-line'))
+      expect(html.indexOf('chance-score-line')).toBeLessThan(html.indexOf('<table'))
+      expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={picks} state="ordered" />)).toContain(esc(scoreLine(picks)!))
+      // never on the Model top 10 page, and not for an order stored without scores
+      expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} order="model" />)).not.toContain('chance-score-line')
+      expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} state="ordered" />)).not.toContain('chance-score-line')
+      expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} state="waiting" />)).not.toContain('chance-score-line')
     })
     it("shows its own study box, and the pre-market order's until then", () => {
       const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} state="ordered" />)

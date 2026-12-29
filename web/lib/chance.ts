@@ -79,6 +79,11 @@ export interface ChancePick {
   orderAt: string | null
   /** Whether the morning was put in this order afterwards; the page showed another one before the open. */
   orderReplayed: boolean
+  /**
+   * What the 9:25 order ranks by: its model's estimate of the day's high above the open, in percent (0 to 50); null
+   * without an order.
+   */
+  orderScore: number | null
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -344,6 +349,56 @@ export function orderLine(picks: ChancePick[], state: OrderState = 'none', today
     return `The 9:25 order did not load ${today ? 'today' : 'that morning'}. ${byMove ? 'Ranked by the pre-market move.' : FALLBACK_LINE}`
   if (byMove) return PREMARKET_ORDER_LINE
   return picks.some((p) => p.premarketStatus !== null) ? FALLBACK_LINE : MODEL_ORDER_LINE
+}
+
+/** A band of the first stock's 9:25 score, with how the first stock's past mornings in it went. */
+export interface ScoreLevel {
+  /** The band's lowest score, as shown (one decimal); the next band's `from` ends it. */
+  from: number
+  /** How the band reads after "with a score ". */
+  phrase: string
+  mornings: number
+  /** The percent of those mornings whose high reached +5%, +10% and +20% above the open. */
+  reached5: number
+  reached10: number
+  reached20: number
+}
+
+/**
+ * How the 9:25 order's first stock did by its score (owner 2026-12-29): the 1,195 replayed mornings of Jan 4, 2022 to
+ * Oct 8, 2026, each year ranked by a model of the mornings before it; the day's high above the open. The bands are the
+ * 2026-12-29 study's (18.9 and 21.8 were the 2022 to 2024 median and upper quartile of the first stock's score) and
+ * read alike in 2022 to 2024 and in 2025 to 2026. Display only: nothing here advises a trade.
+ */
+export const SCORE_LEVELS: readonly ScoreLevel[] = [
+  { from: -Infinity, phrase: 'under 15', mornings: 149, reached5: 66, reached10: 43, reached20: 15 },
+  { from: 15, phrase: 'of 15 to 18.8', mornings: 322, reached5: 72, reached10: 52, reached20: 30 },
+  { from: 18.9, phrase: 'of 18.9 to 21.7', mornings: 320, reached5: 83, reached10: 64, reached20: 44 },
+  { from: 21.8, phrase: 'of 21.8 to 24.9', mornings: 275, reached5: 85, reached10: 68, reached20: 44 },
+  { from: 25, phrase: 'of 25 or more', mornings: 129, reached5: 88, reached10: 78, reached20: 53 },
+]
+
+/** What the score is and where its past mornings come from: the score line's tooltip. */
+export const SCORE_NOTE =
+  "The score is what the 9:25 order ranks by: its estimate of the day's high above the open, from the chance, the pre-market move and volume. The past mornings are 1,195 replayed mornings, Jan 2022 to Oct 2026, each ranked by a model of the mornings before it. A newly trained model can shift the scores a little."
+
+const oneDecimal = (value: number) => Math.round(value * 10) / 10
+
+/** The band a score falls in, by the figure shown (one decimal). */
+export function scoreLevelOf(score: number): ScoreLevel {
+  const shown = oneDecimal(score)
+  return SCORE_LEVELS.findLast((level) => shown >= level.from) ?? SCORE_LEVELS[0]
+}
+
+/**
+ * The first stock's 9:25 score and what past mornings at that level showed (owner 2026-12-29); null on a morning
+ * without the 9:25 order, or whose order was stored without a score.
+ */
+export function scoreLine(picks: ChancePick[]): string | null {
+  const score = picks.find((p) => p.orderRank === 1)?.orderScore ?? null
+  if (score === null) return null
+  const level = scoreLevelOf(score)
+  return `The first stock's 9:25 score is ${oneDecimal(score).toFixed(1)}. On ${level.mornings} past mornings (2022 to Oct 2026) with a score ${level.phrase}, the first stock's high reached +5% above the open on ${level.reached5}%, +10% on ${level.reached10}% and +20% on ${level.reached20}%. Past days, not a forecast.`
 }
 
 /** A folded morning's line, in parts so the count can stand out: "Top 3: " "2 of 3" " reached +5%". */

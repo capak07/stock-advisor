@@ -12,6 +12,7 @@ import {
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
   RUNNER_LINE,
+  SCORE_NOTE,
   SHORT_SURGE_LINE,
   STRONG_LINE,
   WIDE_RANGE_LINE,
@@ -30,6 +31,7 @@ import {
   orderLine,
   reachedLikelyHigh,
   recordOf,
+  scoreLine,
   shownRank,
   shownReading,
   topLine,
@@ -317,6 +319,21 @@ const OrderLine = ({ picks, order, state, today }: { picks: ChancePick[]; order:
 )
 
 /**
+ * The first stock's 9:25 score and what past mornings at that level showed (owner 2026-12-29, lib/chance scoreLine):
+ * under the order line of a +5% Chance morning in its 9:25 order; never on the Model top 10 page, which keeps its own
+ * order. Display only.
+ */
+function ScoreLine({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }) {
+  const line = order === 'listed' ? scoreLine(picks) : null
+  if (line === null) return null
+  return (
+    <p className="sub ch-score" title={SCORE_NOTE} data-testid="chance-score-line">
+      {line}
+    </p>
+  )
+}
+
+/**
  * What past mornings showed for the page's first stock (owner 2026-12-28): its own box between the order line and the
  * newest list, never part of the table (lib/chance CHANCE_STUDY, by the order shown). Past days, not a forecast.
  */
@@ -349,7 +366,8 @@ function Study({ of }: { of: keyof typeof CHANCE_STUDY }) {
  * `note`, the likely-high note follows (the page shows it once). With `order` 'model' (the Model top 10 page), the
  * top 10 is the model's own by chance, each with its place on +5% Chance ("Listed #9 of 30") under the chance.
  * `state` is where the morning's 9:25 order stands (lib/chance orderStateOf) and `today` whether the morning is today's:
- * with the order, the ranks, the pre-market column and the study box are that order's.
+ * with the order, the ranks, the pre-market column and the study box are that order's, and a line under the order
+ * line gives the first stock's 9:25 score with what past mornings at that level showed.
  * Display only: nothing is ordered.
  */
 export function ChanceList({
@@ -396,6 +414,7 @@ export function ChanceList({
         </div>
       </div>
       <OrderLine picks={picks} order={order} state={state} today={today} />
+      <ScoreLine picks={picks} order={order} />
       {result && (
         <p className="sub ch-now-status" data-testid="chance-now-status" role="status">
           {nowStatus(result)}
@@ -466,6 +485,7 @@ export function ChanceFold({
       </summary>
       <div className="ch-fold-body">
         <OrderLine picks={picks} order={order} state={state} today={false} />
+        <ScoreLine picks={picks} order={order} />
         <PickTable picks={picks} order={order} labelledBy={id} />
       </div>
     </details>

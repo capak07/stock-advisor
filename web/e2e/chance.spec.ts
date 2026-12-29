@@ -33,7 +33,8 @@ const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId)
  * ZQ2 (no trades). A fallback morning: rank = model rank, all but the first 3 failed. `status` gives each rank's
  * settled outcome; `moveOf` each priced rank's move (a fraction); `shortDevOf` each rank's short-sale share above its
  * 20-session average (a fraction; none by default); `pmOf` each rank's pre-market volume ratio and range (none by
- * default); `orderOf` each rank's place in the 9:25 order, at US$1.80 (+32.4%) at 9:25 AM (no order by default).
+ * default); `orderOf` each rank's place in the 9:25 order, at US$1.80 (+32.4%) at 9:25 AM, the first with a score of
+ * 29.5 and half a point less each place down (no order by default).
  */
 async function seedMorning(
   day: string,
@@ -85,6 +86,7 @@ async function seedMorning(
       orderMove: orderRank === null ? null : 0.324,
       orderAt: orderRank === null ? null : nyAt(day, '09:25').toISOString(),
       orderReplayed,
+      orderScore: orderRank === null ? null : 30 - orderRank / 2,
     })
   }
 }
@@ -389,6 +391,9 @@ test('a morning in its 9:25 order shows that order, its prices and its study, an
   const newest = lists(page)
   await expect(newest.getByTestId('chance-order-line')).toHaveText(ORDERED_LINE)
   await expect(newest.getByTestId('chance-study').getByRole('listitem')).toHaveText([...CHANCE_STUDY.ordered.lines])
+  await expect(newest.getByTestId('chance-score-line')).toHaveText(
+    "The first stock's 9:25 score is 29.5. On 129 past mornings (2022 to Oct 2026) with a score of 25 or more, the first stock's high reached +5% above the open on 88%, +10% on 78% and +20% on 53%. Past days, not a forecast.",
+  )
   const rows = newest.getByTestId('chance-pick')
   expect(await rows.locator('a.sym').allTextContents()).toEqual(Array.from({ length: 10 }, (_, i) => `ZQ${30 - i}`))
   await expect(rows.first().getByTestId('chance-premarket')).toContainText('+32.4%')

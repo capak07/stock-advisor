@@ -44,6 +44,10 @@ import {
   orderChangedLine,
   orderLine,
   orderStateOf,
+  SCORE_LEVELS,
+  SCORE_NOTE,
+  scoreLevelOf,
+  scoreLine,
   rankedByPremarket,
   recordOf,
   reachedLikelyHigh,
@@ -98,6 +102,7 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     orderMove: null,
     orderAt: null,
     orderReplayed: false,
+    orderScore: null,
   }
 }
 
@@ -553,6 +558,41 @@ describe('the 9:25 order (2026-12-29)', () => {
     expect(REPLAYED_LINE).toBe(
       'Put in the 9:25 order afterwards, by a model trained only on earlier mornings. That morning the page showed another order.',
     )
+  })
+  it("gives the first stock's 9:25 score with what past mornings at that level showed", () => {
+    const list = [ordered(1, 2, { orderScore: 30 }), ordered(2, 1, { orderScore: 22.24 })]
+    expect(scoreLine(list)).toBe(
+      "The first stock's 9:25 score is 22.2. On 275 past mornings (2022 to Oct 2026) with a score of 21.8 to 24.9, the first stock's high reached +5% above the open on 85%, +10% on 68% and +20% on 44%. Past days, not a forecast.",
+    )
+    expect(scoreLine([ordered(1, 1, { orderScore: 12 })])).toContain('On 149 past mornings (2022 to Oct 2026) with a score under 15, ')
+    expect(scoreLine([ordered(1, 1, { orderScore: 31.26 })])).toContain("score is 31.3. On 129 past mornings (2022 to Oct 2026) with a score of 25 or more, the first stock's high reached +5% above the open on 88%, +10% on 78% and +20% on 53%.")
+  })
+  it('has no score line without an order, or on a morning whose order has no score', () => {
+    expect(scoreLine(waiting)).toBeNull()
+    expect(scoreLine([ordered(1, 1), ordered(2, 2, { orderScore: 25 })])).toBeNull()
+    expect(scoreLine([])).toBeNull()
+  })
+  it('puts a score in the level of the figure shown, one decimal', () => {
+    const phrases = [9, 14.94, 14.96, 18.84, 18.86, 21.74, 21.76, 24.94, 24.96, 40].map((score) => scoreLevelOf(score).phrase)
+    expect(phrases).toEqual([
+      'under 15',
+      'under 15',
+      'of 15 to 18.8',
+      'of 15 to 18.8',
+      'of 18.9 to 21.7',
+      'of 18.9 to 21.7',
+      'of 21.8 to 24.9',
+      'of 21.8 to 24.9',
+      'of 25 or more',
+      'of 25 or more',
+    ])
+  })
+  it('keeps the score levels in order over the 1,195 studied mornings, and advises nothing', () => {
+    expect(SCORE_LEVELS.map((l) => l.from)).toEqual([-Infinity, 15, 18.9, 21.8, 25])
+    expect(SCORE_LEVELS.reduce((sum, l) => sum + l.mornings, 0)).toBe(1195)
+    for (const l of SCORE_LEVELS) expect(l.reached5 >= l.reached10 && l.reached10 >= l.reached20).toBe(true)
+    expect(SCORE_NOTE).toContain('1,195 replayed mornings')
+    expect(`${SCORE_NOTE} ${scoreLine([ordered(1, 1, { orderScore: 20 })])}`).not.toMatch(/\b(buy|sell|invest|should)\b/i)
   })
   it('counts the mornings of the three orders that were ranked afterwards', () => {
     const replayed = ordered(1, 1, { id: 2, day: '2026-12-02', orderReplayed: true })

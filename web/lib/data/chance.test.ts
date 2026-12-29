@@ -66,11 +66,12 @@ const ROW = {
   order_move: '0.3529',
   order_at: '2026-12-11T14:25:00+00:00',
   order_replayed: true,
+  order_score: '22.2177',
 }
 
 describe('loadChance', () => {
   it("reads each pick's 9:25 order, or null without one, and never the order's stored inputs", async () => {
-    const before = { ...ROW, id: 8, rank: 3, symbol: 'ZNRD', order_rank: null, order_price: null, order_move: null, order_at: null, order_replayed: false }
+    const before = { ...ROW, id: 8, rank: 3, symbol: 'ZNRD', order_rank: null, order_price: null, order_move: null, order_at: null, order_replayed: false, order_score: null }
     const { client, calls } = fakeClient({
       plus5_picks: [
         { data: [ROW, before], error: null },
@@ -80,13 +81,13 @@ describe('loadChance', () => {
     })
     const data = await loadChance(client)
     for (const picks of [data.lists[0].picks, data.settled])
-      expect(picks.map((p) => [p.orderRank, p.orderPrice, p.orderMove, p.orderAt, p.orderReplayed])).toEqual([
-        [1, 1.84, 0.3529, '2026-12-11T14:25:00+00:00', true],
-        [null, null, null, null, false],
+      expect(picks.map((p) => [p.orderRank, p.orderPrice, p.orderMove, p.orderAt, p.orderReplayed, p.orderScore])).toEqual([
+        [1, 1.84, 0.3529, '2026-12-11T14:25:00+00:00', true, 22.2177],
+        [null, null, null, null, false, null],
       ])
     expect(data.orderTrainedAt).toBe('2027-01-02T08:00:00+00:00')
     const selects = calls.filter((c) => c.method === 'select').map((c) => [c.table, String(c.args[0])])
-    expect(selects.filter(([, s]) => s.includes('order_rank, order_price, order_move, order_at, order_replayed'))).toHaveLength(2)
+    expect(selects.filter(([, s]) => s.includes('order_rank, order_price, order_move, order_at, order_replayed, order_score'))).toHaveLength(2)
     expect(selects.some(([, s]) => s.includes('order_inputs') || s.includes('*'))).toBe(false)
     // the first model kept, so a new training does not hide that an earlier morning missed its order; never its text
     expect(calls.filter((c) => c.table === 'plus5_order_models').map((c) => [c.method, ...c.args])).toEqual([

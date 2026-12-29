@@ -2,8 +2,8 @@ import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
 import {
   BREAKOUT_RECORD,
-  RECORD_ALERTS,
   RECORD_EMPTY_LINE,
+  RECORD_TITLE,
   alertsTallyLine,
   dayLabel,
   endPct,
@@ -17,6 +17,7 @@ import {
 import { etClock } from '@/lib/daytrade'
 import { fmtPct, fmtPrice } from '@/lib/format'
 import { tickerHref } from '@/lib/ticker'
+import { FirstMark } from './FirstMark'
 
 /** The columns of an alert's row. */
 const COLS = 5
@@ -26,7 +27,7 @@ function Pct({ value }: { value: number | null }) {
   return <span className={`num ${toneOf(value)}`.trimEnd()}>{fmtPct(value * 100)}</span>
 }
 
-function AlertRow({ a, n }: { a: BreakoutAlert; n: number }) {
+function AlertRow({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean }) {
   const high = highPct(a)
   return (
     <tr role="row" data-testid="bo-record-row">
@@ -37,6 +38,7 @@ function AlertRow({ a, n }: { a: BreakoutAlert; n: number }) {
         <Link className="sym" href={tickerHref(a.symbol, 'stock')}>
           {a.symbol}
         </Link>
+        {first && <FirstMark />}
         <div className="sub">{listsLine(a)}</div>
       </td>
       <td role="cell" className="r">
@@ -59,10 +61,10 @@ function AlertRow({ a, n }: { a: BreakoutAlert; n: number }) {
 }
 
 /**
- * Each earlier day's first alerts (RECORD_ALERTS of them), under the day: when and at what price, how high each went
- * after its alert and its close (or the last price a check saw, before the day is settled), with the tally of the
- * first alerts since the first day, the tally of every alert shown and the five-year replay's line. A list's record,
- * not a strategy's: nothing is ordered.
+ * Every alert of each earlier day, under the day, by its high after the alert, highest first (owner 2026-12-29), the
+ * day's first alert marked: when and at what price, how high each went after its alert and its close (or the last price
+ * a check saw, before the day is settled), with the tally of the first alerts since the first day, the tally of every
+ * alert shown and the five-year replay's line. A list's record, not a strategy's: nothing is ordered.
  */
 export function BreakoutsRecord({ rows }: { rows: RecordRow[] }) {
   const tally = tallyLine(rows)
@@ -70,7 +72,7 @@ export function BreakoutsRecord({ rows }: { rows: RecordRow[] }) {
   return (
     <section className="card card-pad enter" aria-labelledby="bo-record-h" data-testid="bo-record">
       <div className="section-head ch-head">
-        <h2 id="bo-record-h">{`Record: each day’s first ${RECORD_ALERTS} alerts`}</h2>
+        <h2 id="bo-record-h">{RECORD_TITLE}</h2>
       </div>
       {rows.length === 0 ? (
         <p className="sub" data-testid="bo-record-empty">
@@ -93,7 +95,7 @@ export function BreakoutsRecord({ rows }: { rows: RecordRow[] }) {
               </th>
             </tr>
           </thead>
-          {rows.map(({ day, alerts }) => (
+          {rows.map(({ day, first, alerts }) => (
             <tbody role="rowgroup" key={day}>
               <tr role="row" className="bo-rec-day" data-testid="bo-record-day">
                 <th role="rowheader" scope="rowgroup" colSpan={COLS}>
@@ -101,7 +103,7 @@ export function BreakoutsRecord({ rows }: { rows: RecordRow[] }) {
                 </th>
               </tr>
               {alerts.map((a, i) => (
-                <AlertRow key={a.symbol} a={a} n={i + 1} />
+                <AlertRow key={a.symbol} a={a} n={i + 1} first={a.symbol === first.symbol} />
               ))}
             </tbody>
           ))}

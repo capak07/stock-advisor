@@ -1,6 +1,16 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { BREAKOUT_RECORD, NONE_DAY_LINE, NONE_YET_LINE, recordRows, type BreakoutAlert, type BreakoutDay } from '@/lib/breakout-alerts'
+import {
+  ALL_TITLE,
+  BREAKOUT_RECORD,
+  FIRST_ALERT,
+  NONE_DAY_LINE,
+  NONE_YET_LINE,
+  RECORD_TITLE,
+  recordRows,
+  type BreakoutAlert,
+  type BreakoutDay,
+} from '@/lib/breakout-alerts'
 import { BreakoutsRecord } from './BreakoutsRecord'
 import { BreakoutsToday } from './BreakoutsToday'
 
@@ -51,11 +61,18 @@ function part(html: string, testId: string): string {
   return text(html.slice(open, end))
 }
 const links = (html: string) => [...html.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map((m) => m[1])
+/** Each row carrying `testId`: the markup inside it. */
+const rowsOf = (html: string, testId: string) =>
+  html
+    .split(`data-testid="${testId}"`)
+    .slice(1)
+    .map((r) => r.slice(r.indexOf('>') + 1).split('</tr>')[0])
 
 describe('BreakoutsToday', () => {
-  it('shows the first alert large, the next two, the later alerts and the last check', () => {
+  it('shows the first alert large, then every alert by its high since the alert, and the last check', () => {
+    const highs: Record<string, number | null> = { EZGO: 5.9, JUNS: 4.0, CPHI: 7.0, NCI: null }
     const alerts = ['EZGO', 'JUNS', 'CPHI', 'NCI'].map((symbol, i) =>
-      alert({ symbol, seenAt: `2026-12-22T14:${37 + i}:05+00:00` }),
+      alert({ symbol, seenAt: `2026-12-22T14:${37 + i}:05+00:00`, highAfter: highs[symbol] }),
     )
     const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={alerts} live />)
     expect(part(html, 'bo-first-seen')).toContain('US$2.95 at 9:37 AM · open US$2.46 · US$8.0M traded')
@@ -64,10 +81,16 @@ describe('BreakoutsToday', () => {
     expect(text(html)).toContain('US$5.90 at 12:45 PM')
     expect(text(html)).toContain('+19.9% from the open')
     expect(part(html, 'bo-first-end')).toContain('+80.0%')
-    expect(links(html)).toEqual(['EZGO', 'JUNS', 'CPHI', 'NCI'])
-    expect(html.indexOf('data-testid="bo-next"')).toBeLessThan(html.indexOf('>JUNS<'))
-    expect(html.indexOf('data-testid="bo-later"')).toBeLessThan(html.indexOf('>NCI<'))
-    expect(html.indexOf('data-testid="bo-later"')).toBeGreaterThan(html.indexOf('>CPHI<'))
+    // the first alert leads; the table under it has every alert, the first among them, highest since its alert first
+    expect(links(html)).toEqual(['EZGO', 'CPHI', 'EZGO', 'JUNS', 'NCI'])
+    expect(html).toContain(ALL_TITLE)
+    const rows = rowsOf(html, 'bo-row')
+    expect(rows).toHaveLength(4)
+    expect(rows.map((r) => text(r).trim().split(' ')[0])).toEqual(['1', '2', '3', '4'])
+    expect(rows[1]).toContain(`data-testid="bo-first-mark">${FIRST_ALERT}<`)
+    expect(html.match(/data-testid="bo-first-mark"/g)).toHaveLength(1)
+    expect(html).not.toContain('bo-next')
+    expect(html).not.toContain('bo-later')
     expect(html).toContain('data-testid="bo-live"')
     expect(part(html, 'bo-check')).toContain('Last check 10:41 AM')
   })
@@ -94,7 +117,7 @@ describe('BreakoutsRecord', () => {
     expect(part(html, 'bo-replay')).toContain(BREAKOUT_RECORD.replace("'", '&#x27;'))
   })
 
-  it('lists each earlier day’s first five alerts under the day, ranked, with the tally of all of them', () => {
+  it('lists every alert of each earlier day under the day, highest first, the first alert marked, with the tally of all', () => {
     const data = {
       days: [day({ day: '2026-12-21' })],
       alerts: [1, 2, 3, 4, 5, 6].map((i) =>
@@ -102,6 +125,7 @@ describe('BreakoutsRecord', () => {
           day: '2026-12-21',
           symbol: `S${i}`,
           seenAt: `2026-12-21T14:4${i}:00+00:00`,
+          highAfter: 3.5 + i / 10, // S1 +22% ... S6 +39%
           listed: i !== 2,
           lists: i === 2 ? null : `Movers #${i}`,
           close: 2.5,
@@ -109,12 +133,17 @@ describe('BreakoutsRecord', () => {
       ),
     }
     const html = renderToStaticMarkup(<BreakoutsRecord rows={recordRows(data, '2026-12-22')} />)
-    expect(html).toContain('first 5 alerts')
+    expect(html).toContain(RECORD_TITLE)
+    expect(html).not.toContain('first 5 alerts')
     expect(part(html, 'bo-record-day')).toContain('Mon, Dec 21')
-    expect(html.split('data-testid="bo-record-row"').length - 1).toBe(5)
-    for (const bit of ['S1', 'S5', 'Movers #1', 'Not on a morning list', '9:45 AM']) expect(html).toContain(bit)
-    expect(html).not.toContain('S6')
-    expect(part(html, 'bo-tally-all')).toContain('5 of 5 reached +20%')
+    const rows = rowsOf(html, 'bo-record-row')
+    expect(rows).toHaveLength(6)
+    expect(links(html)).toEqual(['S6', 'S5', 'S4', 'S3', 'S2', 'S1'])
+    expect(rows.map((r) => text(r).trim().split(' ')[0])).toEqual(['1', '2', '3', '4', '5', '6'])
+    expect(rows[5]).toContain(`data-testid="bo-first-mark">${FIRST_ALERT}<`)
+    expect(html.match(/data-testid="bo-first-mark"/g)).toHaveLength(1)
+    for (const bit of ['Movers #1', 'Not on a morning list', '9:45 AM']) expect(html).toContain(bit)
+    expect(part(html, 'bo-tally-all')).toContain('6 of 6 reached +20%')
   })
 
   it('says when the record starts with nothing yet', () => {

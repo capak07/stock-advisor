@@ -1,9 +1,10 @@
 import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
 import {
-  NEXT,
+  ALL_TITLE,
   NONE_DAY_LINE,
   NONE_YET_LINE,
+  byHigh,
   checkLine,
   dayLabel,
   endLabel,
@@ -17,6 +18,7 @@ import {
 import { etClock } from '@/lib/daytrade'
 import { fmtPct, fmtPrice, fmtUsdShort } from '@/lib/format'
 import { tickerHref } from '@/lib/ticker'
+import { FirstMark } from './FirstMark'
 
 const usd = (n: number) => fmtPrice(n, 'USD')
 
@@ -67,7 +69,7 @@ function First({ a }: { a: BreakoutAlert }) {
   )
 }
 
-function Row({ a, n }: { a: BreakoutAlert; n: number }) {
+function Row({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean }) {
   return (
     <tr role="row" data-testid="bo-row">
       <td role="cell" className="ch-rk num">
@@ -77,6 +79,7 @@ function Row({ a, n }: { a: BreakoutAlert; n: number }) {
         <Link className="sym" href={tickerHref(a.symbol, 'stock')}>
           {a.symbol}
         </Link>
+        {first && <FirstMark />}
         <div className="sub">{listsLine(a)}</div>
       </td>
       <td role="cell" className="r">
@@ -100,7 +103,8 @@ function Row({ a, n }: { a: BreakoutAlert; n: number }) {
   )
 }
 
-function AlertTable({ alerts, from, labelledBy, testId }: { alerts: BreakoutAlert[]; from: number; labelledBy: string; testId: string }) {
+/** Alerts in the order given, numbered from 1; `first` (the day's first alert) carries its mark. */
+function AlertTable({ alerts, first, labelledBy, testId }: { alerts: BreakoutAlert[]; first: BreakoutAlert; labelledBy: string; testId: string }) {
   return (
     <table role="table" className="data-table ch-table sw-table" aria-labelledby={labelledBy} data-testid={testId}>
       <thead role="rowgroup">
@@ -123,7 +127,7 @@ function AlertTable({ alerts, from, labelledBy, testId }: { alerts: BreakoutAler
       </thead>
       <tbody role="rowgroup">
         {alerts.map((a, i) => (
-          <Row key={a.symbol} a={a} n={from + i} />
+          <Row key={a.symbol} a={a} n={i + 1} first={a.symbol === first.symbol} />
         ))}
       </tbody>
     </table>
@@ -131,13 +135,12 @@ function AlertTable({ alerts, from, labelledBy, testId }: { alerts: BreakoutAler
 }
 
 /**
- * The newest checked day: its first alert large, the next NEXT below it, the later alerts in a table, and the last
- * check's line. `live` marks a day whose checks go on (the page re-reads itself every minute then).
+ * The newest checked day: its first alert large (`alerts` comes in time order), then every alert of the day, the first
+ * among them, by its high since the alert (owner 2026-12-29), and the last check's line. `live` marks a day whose
+ * checks go on (the page re-reads itself every minute then).
  */
 export function BreakoutsToday({ day, alerts, live }: { day: BreakoutDay; alerts: BreakoutAlert[]; live: boolean }) {
-  const [first, ...rest] = alerts
-  const next = rest.slice(0, NEXT)
-  const later = rest.slice(NEXT)
+  const [first] = alerts
   return (
     <section className="card card-pad enter" aria-labelledby="bo-day-h" data-testid="bo-day">
       <div className="section-head ch-head">
@@ -156,20 +159,12 @@ export function BreakoutsToday({ day, alerts, live }: { day: BreakoutDay; alerts
       ) : (
         <>
           <First a={first} />
-          {next.length > 0 && (
+          {alerts.length > 1 && (
             <div className="xf-part">
               <div className="section-head ch-head">
-                <h3 id="bo-next-h">Next</h3>
+                <h3 id="bo-all-h">{ALL_TITLE}</h3>
               </div>
-              <AlertTable alerts={next} from={2} labelledBy="bo-next-h" testId="bo-next" />
-            </div>
-          )}
-          {later.length > 0 && (
-            <div className="xf-part">
-              <div className="section-head ch-head">
-                <h3 id="bo-later-h">Later alerts</h3>
-              </div>
-              <AlertTable alerts={later} from={2 + NEXT} labelledBy="bo-later-h" testId="bo-later" />
+              <AlertTable alerts={byHigh(alerts)} first={first} labelledBy="bo-all-h" testId="bo-all" />
             </div>
           )}
         </>

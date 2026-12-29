@@ -4,7 +4,9 @@
  * Spike watch, Pre-market movers, the night before's after-hours flags) alerts at 20% or more above its open with
  * US$300K traded; any other stock at 30% or more above its open and 25% over the last close with US$1M traded, at
  * US$0.30 or more. Each stock alerts once a day, at the price the check saw; the results count from that price. The
- * page leads with the day's first alert. Display only: rule matches, not picks; nothing is ordered.
+ * page leads with the day's first alert, then lists every alert of the day by its high since the alert, highest first
+ * (owner 2026-12-29); the record lists every alert of each earlier day the same way. Display only: rule matches, not
+ * picks; nothing is ordered.
  */
 import { etClock, nyTime } from './daytrade'
 import { shortDay } from './dates'
@@ -66,18 +68,21 @@ export const EMPTY_LINE = 'The first check comes at 9:30 AM New York time on the
 export const NONE_YET_LINE = 'No breakout yet.'
 export const NONE_DAY_LINE = 'No stock broke out.'
 export const RECORD_EMPTY_LINE = 'The record starts once a day with a breakout has passed.'
-/** The big first alert, then these many more as its runners-up. */
-export const NEXT = 2
+/** Over the day's table: every alert, the first one among them. */
+export const ALL_TITLE = 'Every alert, highest since its alert first'
+export const RECORD_TITLE = 'Record: each day’s alerts, highest first'
+/** The mark on the day's first alert in a table sorted by the high. */
+export const FIRST_ALERT = 'First alert'
+export const FIRST_ALERT_LINE = 'The first stock to break out that day: the one emailed.'
 /** The record shows this many days. */
 export const RECORD_DAYS = 30
-/** And this many alerts of each day, the first ones. */
-export const RECORD_ALERTS = 5
 /** A high after the alert of +20% or more (a float's 0.19999... counts). */
 const UP20 = 0.2 - 1e-9
 export const NOTES = [
   'Each check reads Yahoo’s last price and the day’s volume for half the list stocks (each list stock every two minutes), every stock Alpaca lists as up 25% or more, and every stock already alerted.',
   'An alert’s time and price are the check’s: what could be acted on. “First bar close” says when a one-minute bar first closed over the level, when that was earlier.',
   'High since alert counts the one-minute highs from the minute after the alert. The next morning each day is read again from Alpaca’s consolidated one-minute bars, and the close is filled in.',
+  'The alerts are listed by the high since the alert, highest first; an alert with no reading yet comes last. “First alert” marks the day’s first one.',
   'Each stock alerts once a day; a later, higher move by the same stock is not a new alert.',
   'The morning job checks from 9:30 AM to 12:38 PM and the afternoon job from 12:38 PM to the close, so a stock that breaks out in the minutes between can be seen a few minutes late.',
   'Rule matches, not recommendations. Past days, not a forecast. Nothing is ordered.',
@@ -100,6 +105,21 @@ export const alertsOf = (data: BreakoutsData, day: string): BreakoutAlert[] =>
 
 /** The high after the alert over the alert price, minus one; null before any reading. */
 export const highPct = (a: BreakoutAlert): number | null => (a.highAfter === null ? null : a.highAfter / a.alertPrice - 1)
+
+/** Alerts by the high since the alert as a percent of the alert price, highest first; an alert with no reading yet
+ * comes last, and equal highs stay in the page's time order. A new list: the one given is left as it was. */
+export function byHigh(alerts: readonly BreakoutAlert[]): BreakoutAlert[] {
+  return [...alerts].sort((a, b) => {
+    const ha = highPct(a)
+    const hb = highPct(b)
+    if (ha !== hb) {
+      if (ha === null) return 1
+      if (hb === null) return -1
+      return hb - ha
+    }
+    return alertOrder(a, b)
+  })
+}
 
 /** The close (settled) or else the last price a check saw, over the alert price, minus one. */
 export function endPct(a: BreakoutAlert): number | null {
@@ -147,18 +167,19 @@ export function isLiveNow(now: string): boolean {
 
 export interface RecordRow {
   day: string
+  /** The day's first alert by time. */
   first: BreakoutAlert
-  /** The day's first RECORD_ALERTS alerts in the page's order, `first` among them. */
+  /** Every alert of the day by its high since the alert (byHigh), `first` among them. */
   alerts: BreakoutAlert[]
 }
 
-/** The days before `today` with a breakout, newest first, each with its first alerts (at most RECORD_DAYS days). */
+/** The days before `today` with a breakout, newest first, each with every alert by its high (at most RECORD_DAYS days). */
 export function recordRows(data: BreakoutsData, today: string): RecordRow[] {
   const rows: RecordRow[] = []
   for (const d of data.days) {
     if (d.day >= today) continue
-    const alerts = alertsOf(data, d.day).slice(0, RECORD_ALERTS)
-    if (alerts.length > 0) rows.push({ day: d.day, first: alerts[0], alerts })
+    const alerts = alertsOf(data, d.day)
+    if (alerts.length > 0) rows.push({ day: d.day, first: alerts[0], alerts: byHigh(alerts) })
     if (rows.length === RECORD_DAYS) break
   }
   return rows
@@ -194,13 +215,13 @@ export function tallyLine(rows: readonly RecordRow[]): string | null {
   return `Since ${since}, the first alert’s high reached +20% on ${t.up20} of ${plural(t.days, 'day')}${mid}.`
 }
 
-/** "Each day’s first 5 alerts: 11 of 25 reached +20% after the alert; median high +15%." (every alert the record
- * shows, with a high read). */
+/** "Every alert: 31 of 95 reached +20% after the alert; median high +10%." (every alert the record shows, with a
+ * high read). */
 export function alertsTallyLine(rows: readonly RecordRow[]): string | null {
   const highs = rows.flatMap((r) => r.alerts.map(highPct)).filter((h): h is number => h !== null)
   if (highs.length === 0) return null
   const mid = median(highs)
-  return `Each day’s first ${RECORD_ALERTS} alerts: ${highs.filter((h) => h >= UP20).length} of ${highs.length} reached +20% after the alert${mid === null ? '' : `; median high ${wholePct(mid)}`}.`
+  return `Every alert: ${highs.filter((h) => h >= UP20).length} of ${highs.length} reached +20% after the alert${mid === null ? '' : `; median high ${wholePct(mid)}`}.`
 }
 
 /** Migration 0040 not applied yet: a "missing table" error naming the Breakouts tables. */

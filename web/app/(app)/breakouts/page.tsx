@@ -50,8 +50,8 @@ function LineCard({ line, testId }: { line: string; testId: string }) {
 }
 
 /**
- * Breakouts (owner 2026-12-22, lib/breakout-alerts.ts): the newest checked day with its first alert large, the next two
- * and the later alerts, then the record of each earlier day's first five alerts. While the day's checks go on the page
+ * Breakouts (owner 2026-12-22, lib/breakout-alerts.ts): the newest checked day with its first alert large and every
+ * alert by its high since the alert, then the record of every alert of each earlier day the same way. While the day's checks go on the page
  * re-reads itself every minute (AutoRefresh). Before migration 0040 is applied it says Breakouts are not set up yet;
  * with nothing stored, when the first check comes; if the alerts cannot be read, it says so instead of failing.
  * Display only: rule matches, not picks; nothing is ordered.

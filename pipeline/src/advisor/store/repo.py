@@ -1468,6 +1468,57 @@ def plus5_picks_on(conn: psycopg.Connection, day: date) -> list[dict]:
     return conn.execute("select * from plus5_picks where day = %s order by rank", (day,)).fetchall()
 
 
+def insert_plus5_order_model(conn: psycopg.Connection, row: Mapping[str, Any]) -> int:
+    """Store a trained 9:25 order model with its settings and backtest. Returns its id."""
+    r = conn.execute(
+        "insert into plus5_order_models (data_to, settings, model, backtest) values (%s, %s, %s, %s) returning id",
+        (row["data_to"], Jsonb(row["settings"]), row["model"], Jsonb(row["backtest"])),
+    ).fetchone()
+    return r["id"]
+
+
+def latest_plus5_order_model(conn: psycopg.Connection) -> dict | None:
+    """The newest 9:25 order model; None before one is trained."""
+    return conn.execute("select * from plus5_order_models order by trained_at desc, id desc limit 1").fetchone()
+
+
+def prune_plus5_order_models(conn: psycopg.Connection, keep: int) -> int:
+    """Keep the newest `keep` 9:25 order models (by trained_at, then id); delete the rest. Returns how many went."""
+    return conn.execute(
+        "delete from plus5_order_models where id not in ("
+        " select id from plus5_order_models order by trained_at desc, id desc limit %s)",
+        (keep,),
+    ).rowcount
+
+
+def set_plus5_order(conn: psycopg.Connection, day: date, rows: Sequence[Mapping[str, Any]]) -> int:
+    """Store `day`'s 9:25 order: each pick (by id) with its place, score and reading, all of them or none.
+
+    A day keeps the first order it gets. Returns how many picks were given a place: 0 when the day had an order.
+    """
+    with conn.transaction():
+        had = conn.execute(
+            "select exists (select 1 from plus5_picks where day = %s and order_rank is not null) as had", (day,),
+        ).fetchone()["had"]
+        if had or not rows:
+            return 0
+        with conn.cursor() as cur:
+            cur.executemany(
+                "update plus5_picks set order_rank = %s, order_score = %s, order_price = %s, order_move = %s,"
+                " order_at = %s where id = %s and day = %s",
+                [(r["order_rank"], r["order_score"], r["order_price"], r["order_move"], r["order_at"], r["id"], day)
+                 for r in rows],
+            )
+            return cur.rowcount
+
+
+def clear_plus5_order_inputs(conn: psycopg.Connection, before: date) -> int:
+    """Empty the stored 9:25 order inputs of picks from days before `before`. Returns how many rows had some."""
+    return conn.execute(
+        "update plus5_picks set order_inputs = null where day < %s and order_inputs is not null", (before,),
+    ).rowcount
+
+
 def email_alerts_sent(conn: psycopg.Connection, day: date, kind: str) -> set[str]:
     """The keys an email alert (`kind`) already sent on `day`."""
     rows = conn.execute("select symbol from email_alerts where day = %s and kind = %s", (day, kind)).fetchall()
@@ -1488,7 +1539,7 @@ def record_email_alerts(conn: psycopg.Connection, day: date, kind: str, keys: Se
 _PLUS5_PICK_COLUMNS = (
     "day", "rank", "symbol", "name", "chance", "high_mid_pct", "prev_close", "prev_change", "spread_pct",
     "model_rank", "premarket_status", "premarket_price", "premarket_move", "premarket_at", "short_ratio", "short_dev",
-    "pm_dollars", "vol_ratio", "pm_range", "sec_news",
+    "pm_dollars", "vol_ratio", "pm_range", "sec_news", "order_inputs",
 )
 # The columns update_plus5_pick may change; its SQL names come only from here.
 PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")
@@ -1497,7 +1548,8 @@ PLUS5_PICK_FIELDS = ("open", "high", "close", "status", "result_pct")
 def insert_plus5_picks(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any]]) -> int:
     """Store a day's picks; a pick whose day and symbol or day and rank is taken is ignored.
 
-    `name` and `prev_change` may be left out (stored as null); `high_mid_pct` is required. Returns how many rows went in.
+    `name` and `prev_change` may be left out (stored as null); `high_mid_pct` is required; `order_inputs` is a dict.
+    Returns how many rows went in.
     """
     inserted = 0
     for row in rows:
@@ -1508,7 +1560,7 @@ def insert_plus5_picks(conn: psycopg.Connection, rows: Sequence[Mapping[str, Any
         inserted += conn.execute(
             f"insert into plus5_picks ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))})"
             " on conflict do nothing",
-            [row[c] for c in cols],
+            [Jsonb(row[c]) if c == "order_inputs" and row[c] is not None else row[c] for c in cols],
         ).rowcount
     return inserted
 

@@ -740,6 +740,20 @@ def test_plus5_models_are_owner_read_pipeline_write(owned_db):
     assert owned_db.execute("select model from plus5_models").fetchone()["model"] == "newer"
 
 
+def test_plus5_order_models_are_owner_read_pipeline_write(owned_db):
+    insert = "insert into plus5_order_models (data_to, settings, model, backtest) values ('2026-12-28', '{}', '[]', '{}')"
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(insert)
+        assert owned_db.execute("update plus5_order_models set model = 'newer'").rowcount == 1
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert owned_db.execute("select count(*) as n from plus5_order_models").fetchone()["n"] == 1
+        assert owned_db.execute("delete from plus5_order_models").rowcount == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(insert)
+    with acting_as(owned_db, "authenticated", STRANGER):
+        assert owned_db.execute("select * from plus5_order_models").fetchall() == []
+
+
 def test_plus5_picks_are_owner_read_pipeline_write(owned_db):
     with acting_as(owned_db, "pipeline_rw"):
         owned_db.execute(PLUS5_PICK)  # status defaults to 'open'

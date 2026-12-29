@@ -157,6 +157,7 @@ export const NOTES = [
   "News: the newest Yahoo Finance headline for the stock published since the previous close, read when a list is built. It is not checked, and it may not be why the stock is moving. The list itself never reads the news.",
   "Results run from the price when a stock first made a list: the highest trade from the first full minute after the list showed it to the 4:00 PM close, pre-market included, with the minute it traded, and the day's close. Under them, the highest trade from the listing to the 9:30 AM open, then the day's high and close from the 9:30 AM open. A stock that split in between is void.",
   "Best and Strong beside a stock are its pills on the morning's +5% Chance list, which is built about 8:25 AM New York time: no stock carries one before then. They are read from that list's own pre-market move, not from the moves shown here.",
+  'Top 3 move marks the three biggest moves on the newest list, whatever their place on the page; a list of three stocks or fewer carries no mark. It follows each new list. In a replay of the 9:00 AM lists these stocks reached +20% above the open more often than the rest of the list, and closed lower more often.',
   'Display only. A list of moves already happening, not a forecast. Nothing is ordered.',
 ] as const
 
@@ -196,6 +197,18 @@ export function pillsOf(picks: readonly MoverPick[]): Record<string, Record<stri
 }
 
 const slotIndex = (slot: string): number => SLOTS.indexOf(slot as MoverSlot)
+
+/** How many of the newest list's biggest moves carry the mark. */
+const TOP_MOVES = 3
+
+export const TOP_MOVE_LABEL = 'Top 3 move'
+
+/**
+ * The mark's tooltip (owner 2026-12-28): the 2026-12-28 replay of the 9:00 AM lists, their three biggest moves against
+ * the rest of the list, by the high from the 9:30 open. Past days, not a forecast.
+ */
+export const TOP_MOVE_LINE =
+  'Top 3 move: one of the three biggest moves on the newest list. In a replay of the 9:00 AM lists, 42% of them reached +20% above the open in 2025 and 2026, against 24% of the rest of the list (34% against 22% in 2022 to 2024), and they closed lower more often. Past days, not a forecast.'
 
 /** The five-minute lists from 8:35 began on this day (owner 2026-12-11); the mornings before it had the five half-hour lists. */
 export const FIVE_MINUTE_FROM = '2026-12-14'
@@ -254,6 +267,19 @@ const byFirstListed = (a: MoverRow, b: MoverRow): number =>
 export const listedRows = (m: MoverMorning): MoverRow[] => {
   const slot = newestBuild(m).slot
   return m.rows.filter((r) => r.lastSlot === slot).sort(byFirstListed)
+}
+
+/**
+ * The symbols that carry the "Top 3 move" mark (owner 2026-12-28): the three biggest moves on the newest list (ties by
+ * the earlier listing), since the page's order no longer shows them (it is by first listing). None on a list of three
+ * stocks or fewer, where every stock would carry it. A stock no longer on the newest list is never marked.
+ */
+export const topMoves = (m: MoverMorning): ReadonlySet<string> => {
+  if (m.builds.length === 0) return new Set()
+  const listed = listedRows(m)
+  if (listed.length <= TOP_MOVES) return new Set()
+  // a stable sort of the first-listed order: equal moves keep the earlier listing first
+  return new Set([...listed].sort((a, b) => b.lastMove - a.lastMove).slice(0, TOP_MOVES).map((r) => r.symbol))
 }
 
 /** The stocks no longer on the newest list, in the order they were first listed. */

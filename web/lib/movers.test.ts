@@ -13,6 +13,8 @@ import {
   PILL_LABEL,
   PILL_LINE,
   SLOTS,
+  TOP_MOVE_LABEL,
+  TOP_MOVE_LINE,
   buildsLine,
   cardTitle,
   firstListed,
@@ -40,6 +42,7 @@ import {
   sinceLabel,
   slotsOf,
   stockSub,
+  topMoves,
   watchNewest,
   type MoverBuild,
   type MoverListKey,
@@ -420,14 +423,14 @@ describe('the record and earlier mornings', () => {
     expect(listedRows(none[0])).toEqual([])
   })
 
-  it('knows a missing table from any other error, and has nine notes', () => {
+  it('knows a missing table from any other error, and has ten notes', () => {
     expect(isMissingMovers({ code: 'PGRST205', message: "Could not find the table 'public.premarket_mover_builds' in the schema cache" })).toBe(
       true,
     )
     expect(isMissingMovers({ code: '42P01', message: 'relation "premarket_movers" does not exist' })).toBe(true)
     expect(isMissingMovers({ code: '42501', message: 'permission denied for table premarket_mover_builds' })).toBe(false)
     expect(isMissingMovers(null)).toBe(false)
-    expect(NOTES).toHaveLength(9)
+    expect(NOTES).toHaveLength(10)
     // one phrase from each note, in its place: a dropped or swapped note fails
     const phrases = [
       'Each list keeps the 30 biggest moves.',
@@ -438,10 +441,45 @@ describe('the record and earlier mornings', () => {
       'The list itself never reads the news.',
       'A stock that split in between is void.',
       "Best and Strong beside a stock are its pills on the morning's +5% Chance list",
+      'Top 3 move marks the three biggest moves on the newest list',
       'Display only. A list of moves already happening, not a forecast.',
     ]
     phrases.forEach((phrase, i) => expect(NOTES[i]).toContain(phrase))
     expect(NOTES[6]).toContain('the highest trade from the listing to the 9:30 AM open')
+  })
+})
+
+describe('topMoves (owner 2026-12-28: the three biggest moves on the newest list)', () => {
+  /** A morning with lists at 7:00 and 8:30; a stock is on the newest (8:30) list unless it says otherwise. */
+  const morning = (rows: MoverRow[]) => morningsOf([build({ slot: '07:00' }), build({ slot: '08:30' })], rows)[0]
+  const five = [
+    row({ symbol: 'ZA', firstSlot: '07:00', firstRank: 1, lastMove: 0.2 }),
+    row({ symbol: 'ZB', firstSlot: '07:00', firstRank: 2, lastMove: 0.9 }),
+    row({ symbol: 'ZC', firstSlot: '07:30', firstRank: 1, lastMove: 0.5 }),
+    row({ symbol: 'ZD', firstSlot: '08:30', firstRank: 1, lastMove: 1.4 }),
+    row({ symbol: 'ZE', firstSlot: '08:30', firstRank: 2, lastMove: 0.3 }),
+  ]
+  it('names the three biggest moves on the newest list, wherever they sit on the page', () => {
+    expect([...topMoves(morning(five))].sort()).toEqual(['ZB', 'ZC', 'ZD'])
+  })
+  it('leaves out a stock no longer on the newest list, however big its last move', () => {
+    const gone = row({ symbol: 'ZG', firstSlot: '07:00', firstRank: 3, lastSlot: '07:00', slots: ['07:00'], lastMove: 3 })
+    expect([...topMoves(morning([...five, gone]))].sort()).toEqual(['ZB', 'ZC', 'ZD'])
+  })
+  it('breaks a tie by the earlier listing', () => {
+    const tied = five.map((r) => (r.symbol === 'ZE' ? { ...r, lastMove: 0.5 } : r))
+    expect([...topMoves(morning(tied))].sort()).toEqual(['ZB', 'ZC', 'ZD'])
+  })
+  it('marks nothing on a list of three stocks or fewer: every stock would carry it', () => {
+    expect(topMoves(morning(five.slice(0, 3))).size).toBe(0)
+    expect(topMoves(morning([])).size).toBe(0)
+    expect(topMoves(morning(five.slice(0, 4))).size).toBe(3)
+  })
+  it('has its fixed label and tooltip', () => {
+    expect(TOP_MOVE_LABEL).toBe('Top 3 move')
+    expect(TOP_MOVE_LINE).toBe(
+      'Top 3 move: one of the three biggest moves on the newest list. In a replay of the 9:00 AM lists, 42% of them reached +20% above the open in 2025 and 2026, against 24% of the rest of the list (34% against 22% in 2022 to 2024), and they closed lower more often. Past days, not a forecast.',
+    )
   })
 })
 

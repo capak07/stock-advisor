@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { E2E_NOW_COOKIE } from '../lib/clock'
-import { EMPTY_LINE, HEAD_LABEL, MOVER_BEST_LINE, MOVER_STRONG_LINE, NOTES, PAGE_LINE, RECORD_LINE } from '../lib/movers'
+import { EMPTY_LINE, HEAD_LABEL, MOVER_BEST_LINE, MOVER_STRONG_LINE, NOTES, PAGE_LINE, RECORD_LINE, TOP_MOVE_LINE } from '../lib/movers'
 import { nyAt, resetData, seedMover, seedMoverBuild, seedPlus5Pick, sql } from './db'
 
 const list = (page: Page) => page.getByTestId('mv-list')
@@ -216,7 +216,7 @@ test('a settled morning shows its results, the record counts from the first-list
   // the notes, folded
   const notes = page.getByTestId('mv-notes')
   await expect(notes.locator('summary')).toHaveText(`Notes${NOTES.length} notes`)
-  await expect(notes.locator('summary')).toContainText('9 notes')
+  await expect(notes.locator('summary')).toContainText('10 notes')
   await expect(notes.getByText(NOTES[0])).toBeHidden()
   await notes.locator('summary').click()
   for (const note of NOTES) await expect(notes.getByText(note)).toBeVisible()
@@ -239,6 +239,25 @@ test("a stock carries its Best or Strong pill from the morning's +5% Chance list
   await expect(row('ZM3').getByTestId('mv-strong')).toHaveAttribute('title', MOVER_STRONG_LINE)
   await expect(row('ZM2').locator('.chip')).toHaveCount(0)
   await expect(list(page).locator('.chip')).toHaveCount(2)
+})
+
+test('the three biggest moves on the newest list carry the Top 3 move mark (owner 2026-12-28)', async ({ page }) => {
+  // one list of five stocks, first listed in the order ZT1..ZT5; the biggest moves are ZT4, ZT2 and ZT5
+  await seedMoverBuild({ slot: '07:00', listed: 5, matched: 5, firstTime: 5 })
+  const moves = [0.2, 0.9, 0.15, 1.4, 0.5]
+  for (const [i, move] of moves.entries()) {
+    await seedMover({ symbol: `ZT${i + 1}`, name: `Zt ${i + 1} Corp`, firstRank: i + 1, firstMove: move, firstPrice: 80 * (1 + move) })
+  }
+  await page.goto('/movers')
+  await expect(rows(page)).toHaveCount(5)
+  // the page keeps the first-listed order; the mark says where the biggest moves are
+  expect(await rows(page).locator('a.sym').allTextContents()).toEqual(['ZT1', 'ZT2', 'ZT3', 'ZT4', 'ZT5'])
+  const row = (symbol: string) => list(page).getByRole('row').filter({ has: page.getByRole('link', { name: symbol, exact: true }) })
+  for (const symbol of ['ZT2', 'ZT4', 'ZT5']) {
+    await expect(row(symbol).getByTestId('mv-top-move')).toHaveText('Top 3 move')
+    await expect(row(symbol).getByTestId('mv-top-move')).toHaveAttribute('title', TOP_MOVE_LINE)
+  }
+  await expect(list(page).getByTestId('mv-top-move')).toHaveCount(3)
 })
 
 test('when the lists cannot be read the page says so', async ({ page }) => {

@@ -8,6 +8,7 @@ import {
   NONE_LISTED_LINE,
   PARTIAL_LINE,
   REPLAY_LINE,
+  TOP_MOVE_LINE,
   morningsOf,
   type MoverBuild,
   type MoverRow,
@@ -311,6 +312,26 @@ describe('MoversList', () => {
     expect(c.split('</tr>')[0]).not.toContain('class="chip')
     const [gone] = rowsOf(html, 'mv-gone-row')
     expect(gone).toContain('data-testid="mv-strong">Strong</span>')
+  })
+
+  it('marks the three biggest moves on the newest list, beside the symbol and after a +5% Chance pill (owner 2026-12-28)', () => {
+    const rows = [
+      row({ symbol: 'ZA', firstRank: 1, lastMove: 0.2 }),
+      row({ symbol: 'ZB', firstRank: 2, lastMove: 0.9, pill: 'strong' }),
+      row({ symbol: 'ZC', firstRank: 3, lastMove: 0.5 }),
+      row({ symbol: 'ZD', firstRank: 4, lastMove: 1.4 }),
+      // no longer on the newest list: never marked, however big its last move
+      row({ symbol: 'ZG', firstSlot: '07:00', lastSlot: '07:30', slots: ['07:00', '07:30'], lastMove: 3 }),
+    ]
+    const html = renderToStaticMarkup(<MoversList morning={{ ...M, rows }} now={AT_840} />).replaceAll('&#x27;', "'")
+    const mark = `<span class="chip mv-top" title="${TOP_MOVE_LINE}" data-testid="mv-top-move">Top 3 move</span>`
+    const [a, b, c, d] = rowsOf(html).map((r) => r.split('</tr>')[0])
+    expect(a).not.toContain('mv-top-move')
+    expect(b).toContain(`data-testid="mv-strong">Strong</span>${mark}`)
+    expect(c).toContain(`>ZC</a>${mark}`)
+    expect(d).toContain(`>ZD</a>${mark}`)
+    expect(rowsOf(html, 'mv-gone-row')[0]).not.toContain('mv-top-move')
+    expect(html.match(/data-testid="mv-top-move"/g)).toHaveLength(3)
   })
 
   it('says when the newest list has no stock, with its lists line and no table', () => {

@@ -14,6 +14,8 @@ import {
   PARTIAL_LINE,
   PILL_LABEL,
   PILL_LINE,
+  TOP_MOVE_LABEL,
+  TOP_MOVE_LINE,
   buildsLine,
   cardTitle,
   firstListed,
@@ -31,6 +33,7 @@ import {
   sourceLine,
   resultCell,
   stockSub,
+  topMoves,
   watchNewest,
   type MoverMorning,
   type MoverPill,
@@ -196,8 +199,16 @@ const Pill = ({ pill }: { pill: MoverPill }) => (
   </span>
 )
 
-/** One stock's row; `place` is its place in the table, from 1 (the order is lib/movers listedRows: by first listing). */
-function Row({ row, place, listed, now }: { row: MoverRow; place: number; listed: boolean; now: Now | null }) {
+/** The mark on the newest list's three biggest moves (owner 2026-12-28, lib/movers topMoves), after any +5% Chance pill. */
+const TopMove = () => (
+  <span className="chip mv-top" title={TOP_MOVE_LINE} data-testid="mv-top-move">
+    {TOP_MOVE_LABEL}
+  </span>
+)
+
+/** One stock's row; `place` is its place in the table, from 1 (the order is lib/movers listedRows: by first listing);
+ * `top` marks one of the newest list's three biggest moves. */
+function Row({ row, place, listed, top, now }: { row: MoverRow; place: number; listed: boolean; top: boolean; now: Now | null }) {
   const first = firstListed(row)
   return (
     <tr role="row" data-testid={listed ? 'mv-row' : 'mv-gone-row'}>
@@ -216,6 +227,7 @@ function Row({ row, place, listed, now }: { row: MoverRow; place: number; listed
           {row.symbol}
         </Link>
         {row.pill && <Pill pill={row.pill} />}
+        {top && <TopMove />}
         {row.name && <div className="sub ch-name">{row.name}</div>}
         <div className="sub" data-testid="mv-sub">
           {stockSub(row)}
@@ -253,7 +265,21 @@ function Row({ row, place, listed, now }: { row: MoverRow; place: number; listed
  * styles (styles/pages.css `.ch-table.sw-table`, `.xf-table` for the First listed column): where it has less room than
  * its columns need, each row becomes a stacked block, each value under its label (K).
  */
-function MoversTable({ shown, listed, labelledBy, now, testId }: { shown: MoverRow[]; listed: boolean; labelledBy: string; now: Now | null; testId?: string }) {
+function MoversTable({
+  shown,
+  listed,
+  labelledBy,
+  now,
+  testId,
+  top,
+}: {
+  shown: MoverRow[]
+  listed: boolean
+  labelledBy: string
+  now: Now | null
+  testId?: string
+  top?: ReadonlySet<string>
+}) {
   return (
     <div className="dt-scroll ch-scroll">
       <table
@@ -284,7 +310,7 @@ function MoversTable({ shown, listed, labelledBy, now, testId }: { shown: MoverR
         </thead>
         <tbody role="rowgroup">
           {shown.map((row, i) => (
-            <Row key={row.symbol} row={row} place={i + 1} listed={listed} now={now} />
+            <Row key={row.symbol} row={row} place={i + 1} listed={listed} top={top?.has(row.symbol) ?? false} now={now} />
           ))}
         </tbody>
       </table>
@@ -305,7 +331,7 @@ function Body({ morning, now, live, labelledBy }: { morning: MoverMorning; now: 
         {`Lists: ${buildsLine(morning, now)}`}
       </p>
       {listed.length > 0 ? (
-        <MoversTable shown={listed} listed labelledBy={labelledBy} now={live} />
+        <MoversTable shown={listed} listed labelledBy={labelledBy} now={live} top={topMoves(morning)} />
       ) : (
         <p className="sub sw-empty" data-testid="mv-none">
           {NONE_LISTED_LINE}

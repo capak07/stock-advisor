@@ -1,5 +1,6 @@
 """Every SQL statement of the After-hours forecast (tables afterhours_forecast_days and afterhours_forecast,
-migration 0028; afterhours_forecast.likely_high, migration 0029).
+migration 0028; afterhours_forecast.likely_high, migration 0029; the kept nights, afterhours_training_nights,
+migration 0045).
 
 Functions take an open autocommit connection; the caller holds the transaction. SQL names come only from the
 column tuples here, never from a caller's keys.
@@ -131,3 +132,32 @@ def check_counts(conn: psycopg.Connection, model_version: str, nights: int = 20)
         "  (select count(*) from top where mover and spiked)::int as movers",
         (model_version, nights),
     ).fetchone()
+
+
+def keep_night(conn: psycopg.Connection, day: date, model_version: str, stocks: int, inputs: bytes) -> bool:
+    """Keep night `day`'s scored stocks (afterhours_keep's packed inputs) once. True when the row went in now; a night
+    already kept stands."""
+    return conn.execute(
+        "insert into afterhours_training_nights (day, model_version, stocks, inputs) values (%s, %s, %s, %s)"
+        " on conflict (day) do nothing",
+        (day, model_version, stocks, inputs),
+    ).rowcount == 1
+
+
+def nights_to_label(conn: psycopg.Connection, through: date) -> list[dict]:
+    """The kept nights on or before `through` neither labelled nor closed yet, with their packed inputs, oldest
+    first."""
+    return conn.execute(
+        "select day, inputs from afterhours_training_nights where labelled_at is null and day <= %s order by day",
+        (through,),
+    ).fetchall()
+
+
+def label_night(conn: psycopg.Connection, day: date, outcomes: bytes | None, answered: int | None) -> bool:
+    """Store a kept night's packed outcomes and how many stocks they label, once; both None closes the night without
+    outcomes (it is never asked for again). True when written now."""
+    return conn.execute(
+        "update afterhours_training_nights set outcomes = %s, answered = %s, labelled_at = now()"
+        " where day = %s and labelled_at is null",
+        (outcomes, answered, day),
+    ).rowcount == 1

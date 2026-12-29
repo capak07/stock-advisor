@@ -1,5 +1,5 @@
 """The After-hours forecast job: build tonight's 4:10 PM list when it is due, else name a missed night once, then
-settle the evenings that are over.
+settle the evenings that are over and label the nights it kept.
 
 Night T is a full US session (a 4:00 PM close; no night on an early close). Its forecast is due from DUE_FROM
 (4:10 PM ET) until BUILD_BY (4:45 PM ET) on T and is built once. The scan starts no earlier than SCAN_FROM (4:11 PM,
@@ -56,10 +56,21 @@ must have caught MORE spikes than the movers' top 10 (a tie fails). The run that
 
 A settle that fails all the same (a database error, a bug) is named under `settle_failed`; it never stops a build.
 
+The kept nights (afterhours_keep, table afterhours_training_nights, migration 0045): once a night is stored, the
+build keeps every stock it scored with its 16 inputs, not only the ones it lists (`kept`, how many), so the model can
+be tested again on more nights. After the settle, each kept night whose evening is over and that has no outcomes yet
+is labelled (`label`): one spark pass over its stocks, and the night is stored as labelled (`labelled`, the nights)
+once the answers label at least keep.LABEL_MIN of them. With fewer it waits for a later run (`label_waiting`, how
+many nights), and GIVE_UP sessions after T it is closed without outcomes (`label_gave_up`). A fetch that fails is
+named under `label_error` and the night waits the same way. Neither step can stop a build or a settle: an error
+from either is named under `keep_failed`, and while migration 0045 is missing both are skipped
+(`keep_skipped`).
+
 Run as `python -m advisor.extended.afterhours` with DATABASE_URL set. It prints one JSON summary line and exits 0
 when nothing is due (a missed night included), when it built or settled, and while the tables are missing
-(`{"skipped": "tables missing: apply migration 0028"}`); 1 on a failed build, a failed settle (`settle_failed`) or
-an unexpected error. Yahoo failing the settle's fetch (`settle_error`) is not a failure: the rows wait, as the
+(`{"skipped": "tables missing: apply migration 0028"}`); 1 on a failed build, a failed settle (`settle_failed`), a
+night not kept or not labelled for an error of ours (`keep_failed`) or an unexpected error. Yahoo failing the
+settle's fetch (`settle_error`) or the labels' (`label_error`) is not a failure: the rows and the night wait, as the
 lists'. Display only: nothing here places an order, sizes a position or sends an alert.
 
 Spec: docs/superpowers/specs/2026-12-09-afterhours-forecast-design.md
@@ -84,6 +95,7 @@ from advisor.collectors.yfinance_bars import DayFill, day_fill
 from advisor.daytrade.bars import CLOSE, YahooClient
 from advisor.daytrade.scan import Listing
 from advisor.extended import afterhours_high, afterhours_model
+from advisor.extended import afterhours_keep as keep
 from advisor.extended import afterhours_store as store
 from advisor.extended.afterhours_rule import (
     Day410,
@@ -125,6 +137,7 @@ DUE_FROM, SCAN_FROM, BUILD_BY, SETTLE_FROM = dtime(16, 10), dtime(16, 11), dtime
 CUTOFF = dtime(16, 10)  # no bar starting at or after it is read by the build
 CHANCE_TOP, MOVERS_TOP, CHECK_NIGHTS = 30, 10, 20
 MISSING = "tables missing: apply migration 0028"
+KEEP_MISSING = "table missing: apply migration 0045"
 RAN_LATE = "the build ran past 4:45 PM"
 LOOK_BACK = 10  # sessions searched back for the latest 4:00 PM close
 NO_DAY_VOLUME_WARN = 0.05  # more than this share of the stocks asked without a usable day's volume: one warning
@@ -244,6 +257,19 @@ def night_rows(
     return rows
 
 
+def _keep(conn: psycopg.Connection, day: date, scored: Mapping[str, Scored410]) -> dict:
+    """Keep the stored night's scored stocks (afterhours_keep): `kept`, how many, when they went in now. Never fatal,
+    the night is already stored: an error is named under `keep_failed`, a missing table under `keep_skipped`."""
+    try:
+        kept = store.keep_night(conn, day, afterhours_model.VERSION, len(scored), keep.pack(keep.inputs(scored)))
+    except psycopg.errors.UndefinedTable:  # migration 0045 not applied yet
+        return {"keep_skipped": KEEP_MISSING}
+    except Exception as exc:  # noqa: BLE001 - a study's data: it must not fail the night's list
+        log.exception("after-hours forecast: the night's scored stocks were not kept")
+        return {"keep_failed": f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]}
+    return {"kept": len(scored)} if kept else {}
+
+
 def build(
     conn: psycopg.Connection,
     night: Night,
@@ -258,7 +284,8 @@ def build(
     Returns the summary keys: `built` (T, when stored), `universe`, `answered`, `asked_daily`, `daily_on_prev`
     (Yahoo's bars on T-1), `in_band`, `dropped` (by reason), `scored`, `sameday`, `no_day_volume`, `partial`,
     `listed`; `daily_filled` (T-1 bars given by `fill`) or `daily_fill_error` when the fill was asked; `failed` on a
-    failed build (nothing is written then); `already_stored` when another run stored the night first."""
+    failed build (nothing is written then); `already_stored` when another run stored the night first. A stored
+    night's scored stocks are then kept (`_keep`: `kept`, else `keep_failed` or `keep_skipped`)."""
     names = {listing.symbol: listing.name for listing in universe}
     symbols = sorted(names)
     summary: dict = {"universe": len(symbols)}
@@ -365,6 +392,7 @@ def build(
         summary["already_stored"] = t.isoformat()
     else:
         summary.update(built=t.isoformat(), listed=stored)
+        summary.update(_keep(conn, t, scored))
     return summary
 
 
@@ -486,6 +514,36 @@ def settle(conn: psycopg.Connection, now_utc: datetime, spark: Spark, daily: Dai
     return counts
 
 
+def label(conn: psycopg.Connection, now_utc: datetime, spark: Spark) -> dict:
+    """Label every kept night whose evening is over and that has no outcomes yet, oldest first (the module
+    docstring): one `spark` pass a night over its stocks, read by afterhours_keep.outcomes. Returns {} when no night
+    is due; else `labelled` (the nights stored with their outcomes now), `label_waiting` (how many nights wait for a
+    later run), `label_gave_up` (the nights closed without outcomes, GIVE_UP sessions after T) and `label_error` (a
+    fetch that failed: that night waits, or is closed once given up)."""
+    through = settled_through(now_utc)
+    today = now_utc.astimezone(ET).date()
+    out: dict = {}
+    for night in store.nights_to_label(conn, through):
+        day = night["day"]
+        kept = keep.unpack(night["inputs"])
+        reach = min(len(sessions_between(day, today)) + 1, MAX_RANGE_DAYS)
+        answers: Mapping[str, Any] | None = None
+        try:
+            answers = spark(kept["symbols"], f"{reach}d").answers
+        except Exception as exc:  # noqa: BLE001 - display only: the night waits for a later run
+            out["label_error"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
+        outcomes, answered = keep.outcomes(kept, answers or {}, day)
+        if answers is not None and answered >= keep.LABEL_MIN * len(kept["symbols"]):
+            store.label_night(conn, day, keep.pack(outcomes), answered)
+            out.setdefault("labelled", []).append(day.isoformat())
+        elif sessions_after(Market.US, day, GIVE_UP) <= through:
+            store.label_night(conn, day, None, None)
+            out.setdefault("label_gave_up", []).append(day.isoformat())
+        else:
+            out["label_waiting"] = out.get("label_waiting", 0) + 1
+    return out
+
+
 def run_job(
     conn: psycopg.Connection,
     now_utc: datetime,
@@ -498,7 +556,8 @@ def run_job(
     clock: Callable[[], float] = time.monotonic,
     fill: DayFill | None = None,
 ) -> dict:
-    """Build the night due if not stored (waiting for SCAN_FROM first), else name a missed night once; then settle.
+    """Build the night due if not stored (waiting for SCAN_FROM first), else name a missed night once; then settle,
+    then label the kept nights (an error there is named under `keep_failed`, a missing table under `keep_skipped`).
     Returns the summary (see the module docstring). `now` is the wall clock (read before the wait, after the scan and
     just before the write). `fill` None (no Alpaca keys) leaves Yahoo's blank T-1 bars blank. The first statement
     reads afterhours_forecast_days, so missing tables raise
@@ -528,6 +587,13 @@ def run_job(
     except Exception as exc:  # noqa: BLE001 - named in the summary and the exit code; the build came first
         log.exception("after-hours forecast settle failed")
         summary["settle_failed"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
+    try:
+        summary.update(label(conn, now_utc, spark or _yahoo_spark))
+    except psycopg.errors.UndefinedTable:  # migration 0045 not applied yet: the list and the settle do not need it
+        summary["keep_skipped"] = KEEP_MISSING
+    except Exception as exc:  # noqa: BLE001 - named in the summary and the exit code; the build and settle came first
+        log.exception("after-hours forecast: the kept nights were not labelled")
+        summary["keep_failed"] = f"{type(exc).__name__}: {exc}"[:ERROR_CHARS]
     summary["seconds"] = round(clock() - started, 1)
     return summary
 
@@ -556,7 +622,7 @@ def main() -> int:
     except psycopg.errors.UndefinedTable:  # migration 0028 not applied yet: not a failure
         summary = {"skipped": MISSING}
     print(json.dumps(summary))
-    return 1 if "failed" in summary or "settle_failed" in summary else 0
+    return 1 if any(key in summary for key in ("failed", "settle_failed", "keep_failed")) else 0
 
 
 if __name__ == "__main__":

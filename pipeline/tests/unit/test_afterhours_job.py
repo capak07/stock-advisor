@@ -14,6 +14,7 @@ import pytest
 
 from advisor.daytrade.scan import Listing
 from advisor.extended import afterhours, afterhours_high, afterhours_model
+from advisor.extended import afterhours_keep as keep
 from advisor.extended.afterhours import (
     BUILD_BY,
     CHANCE_TOP,
@@ -132,11 +133,14 @@ def listings(*symbols: str) -> list[Listing]:
 
 
 class Stored:
-    """A connection whose only use is a transaction, and store.insert_night recorded instead of written."""
+    """A connection whose only use is a transaction, and store.insert_night and store.keep_night recorded instead
+    of written."""
 
     def __init__(self, monkeypatch) -> None:
         self.nights: list[tuple[dict, list[dict]]] = []
+        self.kept: list[tuple] = []
         monkeypatch.setattr(afterhours.store, "insert_night", self.insert)
+        monkeypatch.setattr(afterhours.store, "keep_night", self.keep)
 
     def transaction(self):
         return contextlib.nullcontext()
@@ -144,6 +148,10 @@ class Stored:
     def insert(self, conn, day, rows):
         self.nights.append((day, rows))
         return len(rows)
+
+    def keep(self, conn, day, model_version, stocks, inputs):
+        self.kept.append((day, model_version, stocks, inputs))
+        return True
 
 
 def built(monkeypatch, answers: dict, rows: dict, symbols=None) -> tuple[dict, dict[str, dict], Fetches]:
@@ -246,7 +254,7 @@ def test_more_than_5_percent_of_the_asked_stocks_without_a_days_volume_logs_one_
     got, stored, _ = built(monkeypatch, answers, {s: daily_rows(2.0) for s in symbols})
     assert (got["asked_daily"], got["no_day_volume"], len(stored)) == (20, 2, 20)
     assert set(got) == {"universe", "answered", "asked_daily", "daily_on_prev", "in_band", "dropped", "scored",
-                        "sameday", "no_day_volume", "partial", "built", "listed"}
+                        "sameday", "no_day_volume", "partial", "built", "listed", "kept"}
     assert _no_volume_warnings(caplog) == [
         "after-hours forecast: 2 of the 20 stocks asked (10.0%) had no usable day's volume; they were scored on T-1's "
         "dollar volume alone"]
@@ -482,6 +490,56 @@ def test_the_stored_rows_are_the_30_highest_chances_and_the_10_biggest_movers_at
         assert row["chance"] == afterhours_model.calibrated(row["raw_chance"])
 
 
+# --- the kept night ---
+
+
+def keeping(monkeypatch, conn: Stored | None = None) -> tuple[dict, Stored]:
+    """The build of the three P0 stocks at 4:20 PM: its summary and the connection."""
+    fetches = Fetches(P0_ANSWERS, P0_ROWS)
+    conn = conn or Stored(monkeypatch)
+    return build(conn, NIGHT, listings(*P0_ANSWERS), fetches.scanner, fetches.fetch, lambda: NOW), conn
+
+
+def test_the_build_keeps_every_scored_stock_once_the_night_is_stored(monkeypatch):
+    got, conn = keeping(monkeypatch)
+    assert (got["built"], got["listed"], got["kept"]) == ("2026-12-07", 3, 3)
+    ((day, version, stocks, inputs),) = conn.kept
+    assert (day, version, stocks) == (T, afterhours_model.VERSION, 3)
+    night = keep.unpack(inputs)
+    assert night["symbols"] == ["NONE", "ONE", "TWO"] and night["p0"] == [4.0, 3.1, 2.2]
+    assert night["has_ah"] == [False, True, True] and len(night["x"]) == 16
+
+
+def test_a_night_another_run_stored_first_is_not_kept_again(monkeypatch):
+    conn = Stored(monkeypatch)
+    monkeypatch.setattr(afterhours.store, "insert_night", lambda conn, day, rows: None)
+    got, conn = keeping(monkeypatch, conn)
+    assert got["already_stored"] == "2026-12-07" and "kept" not in got and conn.kept == []
+
+
+def test_a_night_already_kept_says_nothing(monkeypatch):
+    conn = Stored(monkeypatch)
+    monkeypatch.setattr(afterhours.store, "keep_night", lambda conn, *night: False)
+    got, _ = keeping(monkeypatch, conn)
+    assert got["built"] == "2026-12-07" and "kept" not in got and "keep_failed" not in got
+
+
+@pytest.mark.parametrize(("error", "named"), [
+    (RuntimeError("disk full"), {"keep_failed": "RuntimeError: disk full"}),
+    (psycopg.errors.UndefinedTable("no such table"), {"keep_skipped": "table missing: apply migration 0045"}),
+])
+def test_keeping_that_fails_is_named_and_the_night_stays_built(monkeypatch, error, named):
+    conn = Stored(monkeypatch)
+
+    def broken(conn, *night):
+        raise error
+
+    monkeypatch.setattr(afterhours.store, "keep_night", broken)
+    got, conn = keeping(monkeypatch, conn)
+    assert (got["built"], got["listed"]) == ("2026-12-07", 3) and len(conn.nights) == 1
+    assert {k: v for k, v in got.items() if k.startswith("keep")} == named
+
+
 # --- settling one row ---
 
 ROW = {"id": 1, "symbol": "AAA", "day": T, "p0": 1.0}
@@ -545,14 +603,16 @@ def test_bars_only_before_4_10_give_no_trade():
 
 
 class Job:
-    """afterhours.build and afterhours.settle recorded instead of run, a night never stored, one stock listed."""
+    """afterhours.build, afterhours.settle and afterhours.label recorded instead of run, a night never stored, one
+    stock listed."""
 
-    def __init__(self, monkeypatch, settle=None) -> None:
+    def __init__(self, monkeypatch, settle=None, label=None) -> None:
         self.events: list[tuple] = []
         monkeypatch.setattr(afterhours.store, "night_stored", lambda conn, day: False)
         monkeypatch.setattr(afterhours.repo, "daytrade_listings", lambda conn: listings("AAA"))
         monkeypatch.setattr(afterhours, "build", self.build)
         monkeypatch.setattr(afterhours, "settle", settle or self.settle)
+        monkeypatch.setattr(afterhours, "label", label or self.label)
 
     def build(self, conn, night, universe, scanner, daily, now, fill=None):
         self.events.append(("build", night.day))
@@ -562,6 +622,10 @@ class Job:
     def settle(self, conn, now_utc, spark, daily):
         self.events.append(("settle",))
         return {"settled": 0}
+
+    def label(self, conn, now_utc, spark):
+        self.events.append(("label",))
+        return {}
 
     def sleep(self, seconds):
         self.events.append(("sleep", seconds))
@@ -575,13 +639,13 @@ class Job:
 def test_it_waits_until_4_11_before_the_scan(monkeypatch):
     job = Job(monkeypatch)
     job.run(et(T, 16, 10, 20))
-    assert job.events == [("sleep", 40.0), ("build", T), ("settle",)]
+    assert job.events == [("sleep", 40.0), ("build", T), ("settle",), ("label",)]
 
 
 def test_started_after_4_11_it_does_not_wait(monkeypatch):
     job = Job(monkeypatch)
     assert job.run(et(T, 16, 11, 30)) == {"built": "2026-12-07", "listed": 1, "settled": 0, "seconds": 0.0}
-    assert job.events == [("build", T), ("settle",)]
+    assert job.events == [("build", T), ("settle",), ("label",)]
 
 
 def test_the_run_gives_the_build_its_fill_and_none_without_one(monkeypatch):
@@ -599,7 +663,27 @@ def test_a_failed_settle_is_named_and_the_night_is_still_built(monkeypatch):
     job = Job(monkeypatch, settle=broken)
     assert job.run(et(T, 16, 12)) == {"built": "2026-12-07", "listed": 1, "settle_failed": "RuntimeError: boom",
                                       "seconds": 0.0}
-    assert job.events == [("build", T)]
+    assert job.events == [("build", T), ("label",)]  # the kept nights are still labelled
+
+
+@pytest.mark.parametrize(("error", "named"), [
+    (RuntimeError("boom"), {"keep_failed": "RuntimeError: boom"}),
+    (psycopg.errors.UndefinedTable("no such table"), {"keep_skipped": "table missing: apply migration 0045"}),
+])
+def test_a_failed_label_is_named_and_the_night_is_still_built_and_settled(monkeypatch, error, named):
+    def broken(conn, now_utc, spark):
+        raise error
+
+    job = Job(monkeypatch, label=broken)
+    assert job.run(et(T, 16, 12)) == {"built": "2026-12-07", "listed": 1, "settled": 0, **named, "seconds": 0.0}
+    assert job.events == [("build", T), ("settle",)]
+
+
+def test_the_labels_are_read_with_the_settles_spark(monkeypatch):
+    seen = []
+    job = Job(monkeypatch, label=lambda conn, now_utc, spark: seen.append(spark("symbols", "2d")) or {})
+    job.run(et(T, 16, 12))
+    assert seen == [Scan({})]
 
 
 def run_main(monkeypatch, capsys, run_job) -> tuple[int, dict]:
@@ -642,10 +726,17 @@ def test_main_exits_1_on_a_failed_settle(monkeypatch, capsys):
     assert run_main(monkeypatch, capsys, lambda conn, now_utc, **more: summary) == (1, summary)
 
 
+def test_main_exits_1_when_a_night_was_not_kept_or_not_labelled(monkeypatch, capsys):
+    summary = {"built": "2026-12-07", "listed": 34, "settled": 0, "keep_failed": "RuntimeError: boom"}
+    assert run_main(monkeypatch, capsys, lambda conn, now_utc, **more: summary) == (1, summary)
+
+
 @pytest.mark.parametrize("summary", [
     {"skipped": "nothing due", "settled": 0},
     {"missed": "2026-12-07", "skipped": "nothing due", "settled": 0},  # a missed night is not a failure
     {"skipped": "nothing due", "settle_error": "HTTPError: 429", "open": 3},  # Yahoo: the rows wait
+    {"skipped": "nothing due", "settled": 0, "label_error": "HTTPError: 429", "label_waiting": 1},  # as the night
+    {"built": "2026-12-07", "listed": 34, "keep_skipped": "table missing: apply migration 0045"},  # before 0045
 ])
 def test_main_exits_0_when_nothing_is_due(monkeypatch, capsys, summary):
     assert run_main(monkeypatch, capsys, lambda conn, now_utc, **more: summary) == (0, summary)

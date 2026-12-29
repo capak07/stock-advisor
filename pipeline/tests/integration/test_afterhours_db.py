@@ -1,6 +1,7 @@
 """The After-hours forecast against a real database: the store (migrations 0028, 0029), then the job: built once from
 4:11 PM, a missed night named once, nothing on an early close, the evening settled from 8:30 PM, a late settle, the
-20-night check and the skip before 0028.
+20-night check and the skip before 0028; then the kept nights (migration 0045): every scored stock kept at the build
+and labelled once the evening is over.
 
 Made-up stocks on Monday 2026-12-07 (T) and the nights around it.
 """
@@ -14,8 +15,9 @@ import psycopg
 import pytest
 
 from advisor.extended import afterhours, afterhours_high, afterhours_model
+from advisor.extended import afterhours_keep as keep
 from advisor.extended import afterhours_store as store
-from advisor.extended.afterhours_model import VERSION
+from advisor.extended.afterhours_model import FEATURES, VERSION
 from advisor.extended.forecast_rule import DailyRow
 from advisor.extended.scan import Scan
 from advisor.models import ET, Market
@@ -222,11 +224,13 @@ BUILD = {
 }
 PREV_CLOSE = {"AAA": 0.8, "BBB": 2.0, "CCC": 2.5, "DDD": 25.0, "EEE": 5.0, "FFF": 4.0}  # T-1's: AAA +25%, CCC +20%
 
-# T's evening from 4:10 PM: AAA closes 1.12 and 1.15 x P0 in three bars; BBB +5% at most; CCC only before 4:10
+# T's evening from 4:10 PM: AAA closes 1.12 and 1.15 x P0 in three bars; BBB +5% at most; CCC only before 4:10.
+# Each answer also holds T's last regular bar, at the close the build read (the labels check it).
 SETTLE = {
-    "AAA": spark(1.08, [(T, 16, 5, 1.0), (T, 16, 10, 1.12), (T, 16, 15, 1.0), (T, 16, 20, 1.15), (T, 19, 55, 1.08)]),
-    "BBB": spark(2.0, [(T, 16, 30, 2.1), (T, 19, 55, 2.0)]),
-    "CCC": spark(3.4, [(T, 16, 0, 3.3), (T, 16, 5, 3.4)]),
+    "AAA": spark(1.08, [(T, 15, 55, 1.0), (T, 16, 5, 1.0), (T, 16, 10, 1.12), (T, 16, 15, 1.0), (T, 16, 20, 1.15),
+                        (T, 19, 55, 1.08)]),
+    "BBB": spark(2.0, [(T, 15, 55, 2.0), (T, 16, 30, 2.1), (T, 19, 55, 2.0)]),
+    "CCC": spark(3.4, [(T, 15, 55, 3.0), (T, 16, 0, 3.3), (T, 16, 5, 3.4)]),
 }
 
 SESSIONS = sessions_between(date(2026, 8, 20), date(2026, 12, 15))
@@ -304,7 +308,7 @@ def test_the_night_is_built_once_at_4_11_and_never_rebuilt(db, monkeypatch):
     got = run(db, et(T, 16, 11), calls)
     assert got == {**NOTHING, "universe": 6, "answered": 5, "asked_daily": 3, "daily_on_prev": 3, "in_band": 3,
                    "dropped": {}, "scored": 3, "sameday": 0, "no_day_volume": 0, "partial": False,
-                   "built": "2026-12-07", "listed": 3, "seconds": 0.0}
+                   "built": "2026-12-07", "listed": 3, "kept": 3, "seconds": 0.0}
     assert calls.scans == [["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]] and calls.sleeps == []
     assert calls.daily == [(["AAA", "BBB", "CCC"], date(2026, 8, 29), T)] and calls.sparks == []
     night = nights(db)[1]
@@ -380,8 +384,9 @@ def test_the_evening_settles_from_8_30_pm(db):
     assert calls.sparks == []
 
     got = run(db, et(T, 20, 30), calls)
-    assert got == {**IDLE, "settled": 2, "no_trade": 1, "nights_settled": 1}
-    assert calls.sparks == [(["AAA", "BBB", "CCC"], "2d")] and len(calls.daily) == 1  # the build's: no split check
+    assert got == {**IDLE, "settled": 2, "no_trade": 1, "nights_settled": 1, "labelled": ["2026-12-07"]}
+    # one pass for the listed rows, one for every kept stock; the daily fetch is the build's: no split check
+    assert calls.sparks == [(["AAA", "BBB", "CCC"], "2d")] * 2 and len(calls.daily) == 1
     stored = stocks(db)
     aaa, bbb, ccc = stored["AAA"], stored["BBB"], stored["CCC"]
     assert (aaa["status"], aaa["spiked"], float(aaa["end_price"])) == ("settled", True, 1.08)
@@ -458,3 +463,179 @@ def test_the_job_skips_while_migration_0028_is_missing(db, monkeypatch, capsys):
     with pytest.raises(psycopg.errors.UndefinedTable):
         run(db, et(T, 17, 10), calls)  # the missed-night check raises it first too
     assert calls.asked() == 0
+
+
+# --- the kept nights (migration 0045) ---
+
+
+def kept(db) -> list[dict]:
+    return db.execute("select * from afterhours_training_nights order by day").fetchall()
+
+
+LABEL_KEYS = ("labelled", "label_waiting", "label_gave_up", "label_error")
+
+
+def labels(got: dict) -> dict:
+    return {k: got[k] for k in LABEL_KEYS if k in got}
+
+
+def test_a_night_is_kept_once_and_labelled_once(db):
+    assert store.keep_night(db, T, VERSION, 2, b"inputs") is True
+    assert store.keep_night(db, T, "another-model", 9, b"other") is False  # the first stands
+    row = kept(db)[0]
+    assert (row["day"], row["model_version"], row["stocks"], bytes(row["inputs"]), row["source"]) == (
+        T, VERSION, 2, b"inputs", "live")
+    assert (row["outcomes"], row["answered"], row["labelled_at"]) == (None, None, None)
+
+    store.keep_night(db, T1, VERSION, 0, b"later")
+    assert store.nights_to_label(db, FRI) == []
+    assert [(n["day"], bytes(n["inputs"])) for n in store.nights_to_label(db, T)] == [(T, b"inputs")]
+    assert [n["day"] for n in store.nights_to_label(db, T1)] == [T, T1]
+
+    assert store.label_night(db, T, b"outcomes", 2) is True
+    assert store.label_night(db, T, b"again", 1) is False  # once
+    row = kept(db)[0]
+    assert (bytes(row["outcomes"]), row["answered"]) == (b"outcomes", 2) and row["labelled_at"] is not None
+    assert [n["day"] for n in store.nights_to_label(db, T1)] == [T1]
+
+    assert store.label_night(db, T1, None, None) is True  # closed without outcomes: never asked for again
+    assert store.nights_to_label(db, T1) == []
+    assert (kept(db)[1]["outcomes"], kept(db)[1]["answered"]) == (None, None)
+
+
+def test_the_build_keeps_every_scored_stock_with_its_inputs(db):
+    universe(db)
+    store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)
+    calls = Calls()
+    assert run(db, et(T, 16, 11), calls)["kept"] == 3
+    (row,) = kept(db)
+    assert (row["day"], row["model_version"], row["stocks"], row["source"]) == (T, VERSION, 3, "live")
+    assert (row["outcomes"], row["answered"], row["labelled_at"]) == (None, None, None)
+    night = keep.unpack(row["inputs"])
+    assert night["symbols"] == ["AAA", "BBB", "CCC"] and night["features"] == list(FEATURES)
+    assert night["p0"] == [1.0, 2.0, 3.3] and night["t_close"] == [1.0, 2.0, 3.0]
+    assert night["has_ah"] == [True, False, True]
+    assert night["move"] == [pytest.approx(0.25), pytest.approx(0.0), pytest.approx(0.2)]
+    assert night["dollar_volume"] == [pytest.approx(2e6)] * 3
+    assert night["day_dollar_volume"] == [pytest.approx(1e6), pytest.approx(2e6), pytest.approx(3e6)]
+    assert night["x"][FEATURES.index("ah_move_410")] == [0.0, 0.0, pytest.approx(math.log(1.1))]
+    # the kept inputs give the stored list's own chances back
+    stored = stocks(db)
+    for k, symbol in enumerate(night["symbols"]):
+        features = {name: night["x"][j][k] for j, name in enumerate(FEATURES)}
+        assert afterhours_model.raw_chance(features) == pytest.approx(float(stored[symbol]["raw_chance"]), rel=1e-6)
+
+    # a later run in the window keeps nothing more
+    assert "kept" not in run(db, et(T, 16, 25), calls) and len(kept(db)) == 1
+
+
+def test_the_kept_night_is_labelled_once_the_evening_is_over(db):
+    universe(db)
+    store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)
+    calls = Calls()
+    run(db, et(T, 16, 11), calls)
+    calls.settle_answers = SETTLE
+
+    assert labels(run(db, et(T, 20, 29), calls)) == {} and kept(db)[0]["labelled_at"] is None
+    assert labels(run(db, et(T, 20, 30), calls)) == {"labelled": ["2026-12-07"]}
+    (row,) = kept(db)
+    assert row["answered"] == 3 and row["labelled_at"] is not None
+    assert keep.unpack(row["outcomes"]) == {
+        "spiked": [True, False, False], "cleared": [True, False, False],
+        "high": [pytest.approx(0.15), pytest.approx(0.05), None],
+        "end": [pytest.approx(0.08), pytest.approx(0.0), None],
+        "bars": [4, 2, 0]}
+
+    asked = len(calls.sparks)
+    assert labels(run(db, et(T, 21, 10), calls)) == {} and len(calls.sparks) == asked  # once
+
+
+TEN = [f"S{k}" for k in range(10)]
+
+
+def keep_ten(db, day: date = T) -> None:
+    """A kept night of ten stocks, each at $1.00 by 4:10 PM and at the close."""
+    night = {"symbols": TEN, "p0": [1.0] * 10, "t_close": [1.0] * 10}
+    assert store.keep_night(db, day, VERSION, 10, keep.pack(night)) is True
+
+
+def evening_of(scale: float = 1.0) -> dict:
+    """An answer holding T's last regular bar at $1.00 and a spike after 4:10 PM, every price times `scale`."""
+    bars = [(T, 15, 55, 1.0), (T, 16, 10, 1.12), (T, 16, 15, 1.12), (T, 16, 20, 1.0)]
+    return spark(scale, [(d, hh, mm, c * scale) for d, hh, mm, c in bars])
+
+
+def label_at(db, now: datetime, answers: dict, calls: Calls) -> dict:
+    calls.settle_answers = answers
+    return afterhours.label(db, now.astimezone(UTC), calls.spark)
+
+
+def test_a_night_waits_for_90_percent_of_its_stocks_and_is_closed_without_outcomes_after_5_sessions(db):
+    keep_ten(db)
+    calls = Calls()
+    eight = {s: evening_of() for s in TEN[:8]}
+    assert label_at(db, et(T, 20, 30), eight, calls) == {"label_waiting": 1}
+    assert calls.sparks == [(TEN, "2d")] and kept(db)[0]["labelled_at"] is None
+    assert label_at(db, et(T1, 9, 0), eight, calls) == {"label_waiting": 1}
+    assert calls.sparks[-1] == (TEN, "3d")
+
+    fifth = date(2026, 12, 14)  # the 5th session after T
+    assert label_at(db, et(fifth, 12, 0), eight, calls) == {"label_waiting": 1}
+    assert label_at(db, et(fifth, 20, 30), eight, calls) == {"label_gave_up": ["2026-12-07"]}
+    row = kept(db)[0]
+    assert (row["outcomes"], row["answered"]) == (None, None) and row["labelled_at"] is not None
+    asked = len(calls.sparks)
+    assert label_at(db, et(fifth, 21, 10), eight, calls) == {} and len(calls.sparks) == asked
+
+
+def test_9_of_10_labels_the_night_and_a_stock_split_since_is_left_out(db):
+    keep_ten(db)
+    answers = {s: evening_of() for s in TEN}
+    answers["S3"] = evening_of(10.0)  # a 1-for-10 dated T+1: Yahoo's bars on T are now ten times what traded
+    assert label_at(db, et(T1, 21, 0), answers, Calls()) == {"labelled": ["2026-12-07"]}
+    row = kept(db)[0]
+    out = keep.unpack(row["outcomes"])
+    assert row["answered"] == 9
+    assert out["spiked"] == [True, True, True, None, True, True, True, True, True, True]
+    assert out["bars"] == [3, 3, 3, None, 3, 3, 3, 3, 3, 3] and out["high"][3] is None
+
+
+def test_two_nights_are_labelled_in_one_run_the_older_first(db):
+    keep_ten(db, FRI)
+    keep_ten(db)
+    both = [(FRI, 15, 55, 1.0), (FRI, 16, 10, 1.0), (T, 15, 55, 1.0), (T, 16, 10, 1.12), (T, 16, 15, 1.12),
+            (T, 16, 20, 1.12)]
+    calls = Calls()
+    got = label_at(db, et(T, 20, 30), {s: spark(1.0, both) for s in TEN}, calls)
+    assert got == {"labelled": ["2026-12-04", "2026-12-07"]}
+    assert calls.sparks == [(TEN, "3d"), (TEN, "2d")]
+    friday, monday = (keep.unpack(row["outcomes"]) for row in kept(db))
+    assert friday["spiked"] == [False] * 10 and friday["bars"] == [1] * 10
+    assert monday["spiked"] == [True] * 10 and monday["bars"] == [3] * 10
+
+
+def test_a_fetch_that_fails_is_named_and_the_night_waits(db):
+    keep_ten(db)
+
+    def down(symbols, reach):
+        raise RuntimeError("Yahoo is down")
+
+    assert afterhours.label(db, et(T, 20, 30).astimezone(UTC), down) == {
+        "label_error": "RuntimeError: Yahoo is down", "label_waiting": 1}
+    assert kept(db)[0]["labelled_at"] is None
+
+
+def test_the_job_still_builds_and_settles_while_migration_0045_is_missing(db, monkeypatch, capsys):
+    universe(db)
+    store.mark_missed(db, FRI, et(FRI, 16, 10), VERSION)
+    db.execute("drop table afterhours_training_nights")
+    calls = Calls()
+
+    code, got = run_main(db, et(T, 16, 11), calls, monkeypatch, capsys)
+    assert (code, got["built"], got["listed"]) == (0, "2026-12-07", 3)
+    assert got["keep_skipped"] == afterhours.KEEP_MISSING and "kept" not in got
+
+    calls.settle_answers = SETTLE
+    code, got = run_main(db, et(T, 20, 30), calls, monkeypatch, capsys)
+    assert (code, got["settled"], got["no_trade"], got["nights_settled"]) == (0, 2, 1, 1)
+    assert got["keep_skipped"] == afterhours.KEEP_MISSING and labels(got) == {}

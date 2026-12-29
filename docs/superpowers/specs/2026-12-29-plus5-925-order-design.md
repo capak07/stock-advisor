@@ -1,7 +1,8 @@
 # +5% Chance: the 9:25 order (design, 2026-12-29)
 
 Owner: "improve the model itself ... Perform a very high research on beating the current model and making the lists
-better", then "yes design the 9:25 order for the 5% chance page". Not approved yet.
+better", then "yes design the 9:25 order for the 5% chance page". Approved 2026-12-29 ("yes approve the design, write the
+plan and build it").
 
 ## Why
 The page takes the model's 30 stocks and sorts them by one number, the pre-market move. On 2026-12-29 that put RFL
@@ -54,8 +55,8 @@ A simpler version with 47 inputs was then checked on 2026 too and missed the bar
   learning rate 0.03, min 100 a leaf, feature fraction 0.8) of the day's high over the open in percent, capped to 0-50.
   Highest first; ties by the model's rank.
 - 127 inputs: the model's chance; its 19 inputs; 81 more from daily bars to the last close (returns, ranges, streaks,
-  the market's day, ranks within the day); 26 from the afternoon, after-hours and pre-market. `age` and `rsplit_days`
-  are capped at 250, since the morning run loads 400 calendar days.
+  the market's day, ranks within the day); 26 from the afternoon, after-hours and pre-market. `age` is capped
+  at 250 sessions, since the morning run loads 400 calendar days (the split check already reads three years).
 - Prices: Alpaca's consolidated 5-minute closes for bars starting before 9:10, then Yahoo's for 9:10 to 9:25. Dollars:
   Alpaca only, bars starting before 9:10 (its free data is 15 minutes late). On the last 39 mornings this gave the
   study's top stock on 95% and its top 3 on 97%.

@@ -62,6 +62,14 @@ def test_the_order_is_written_once_for_a_day(db):
     assert [r["order_rank"] for r in repo.plus5_picks_on(db, DAY)] == [2, 1]
 
 
+def test_an_order_worked_out_afterwards_is_marked_and_a_live_one_is_not(db):
+    other = date(2027, 1, 4)
+    repo.insert_plus5_picks(db, [pick(1, "AAA"), pick(1, "OLD", day=other)])
+    assert repo.set_plus5_order(db, DAY, [order_row(ids(db)["AAA"], 1)]) == 1
+    assert repo.set_plus5_order(db, other, [order_row(ids(db, other)["OLD"], 1)], replayed=True) == 1
+    assert [repo.plus5_picks_on(db, d)[0]["order_replayed"] for d in (DAY, other)] == [False, True]
+
+
 def test_an_order_that_cannot_be_stored_whole_is_not_stored(db):
     repo.insert_plus5_picks(db, [pick(1, "AAA"), pick(2, "BBB")])
     i = ids(db)

@@ -64,6 +64,7 @@ type PickDb = {
   order_price: unknown
   order_move: unknown
   order_at: string | null
+  order_replayed: boolean
 }
 
 type TestDb = {
@@ -83,7 +84,7 @@ type ModelDb = {
 }
 
 const PICK_COLUMNS =
-  'id, day, rank, symbol, name, chance, high_mid_pct, prev_close, prev_change, spread_pct, open, high, close, status, result_pct, model_rank, premarket_status, premarket_price, premarket_move, premarket_at, short_ratio, short_dev, pm_dollars, vol_ratio, pm_range, sec_news, order_rank, order_price, order_move, order_at'
+  'id, day, rank, symbol, name, chance, high_mid_pct, prev_close, prev_change, spread_pct, open, high, close, status, result_pct, model_rank, premarket_status, premarket_price, premarket_move, premarket_at, short_ratio, short_dev, pm_dollars, vol_ratio, pm_range, sec_news, order_rank, order_price, order_move, order_at, order_replayed'
 
 const toPick = (r: PickDb): ChancePick => ({
   id: r.id,
@@ -116,6 +117,7 @@ const toPick = (r: PickDb): ChancePick => ({
   orderPrice: num(r.order_price),
   orderMove: num(r.order_move),
   orderAt: r.order_at ?? null,
+  orderReplayed: r.order_replayed ?? false,
 })
 
 const toTest = (t: TestDb | undefined): ChanceTest => ({

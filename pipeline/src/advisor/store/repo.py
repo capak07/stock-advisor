@@ -1491,10 +1491,13 @@ def prune_plus5_order_models(conn: psycopg.Connection, keep: int) -> int:
     ).rowcount
 
 
-def set_plus5_order(conn: psycopg.Connection, day: date, rows: Sequence[Mapping[str, Any]]) -> int:
+def set_plus5_order(
+    conn: psycopg.Connection, day: date, rows: Sequence[Mapping[str, Any]], replayed: bool = False,
+) -> int:
     """Store `day`'s 9:25 order: each pick (by id) with its place, score and reading, all of them or none.
 
-    A day keeps the first order it gets. Returns how many picks were given a place: 0 when the day had an order.
+    `replayed` marks an order worked out after that morning. A day keeps the first order it gets. Returns how many picks
+    were given a place: 0 when the day had an order.
     """
     with conn.transaction():
         had = conn.execute(
@@ -1505,9 +1508,9 @@ def set_plus5_order(conn: psycopg.Connection, day: date, rows: Sequence[Mapping[
         with conn.cursor() as cur:
             cur.executemany(
                 "update plus5_picks set order_rank = %s, order_score = %s, order_price = %s, order_move = %s,"
-                " order_at = %s where id = %s and day = %s",
-                [(r["order_rank"], r["order_score"], r["order_price"], r["order_move"], r["order_at"], r["id"], day)
-                 for r in rows],
+                " order_at = %s, order_replayed = %s where id = %s and day = %s",
+                [(r["order_rank"], r["order_score"], r["order_price"], r["order_move"], r["order_at"], replayed, r["id"],
+                  day) for r in rows],
             )
             return cur.rowcount
 

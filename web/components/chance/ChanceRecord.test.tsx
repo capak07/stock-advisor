@@ -75,6 +75,7 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   orderPrice: null,
   orderMove: null,
   orderAt: null,
+  orderReplayed: false,
   ...over,
 })
 
@@ -233,8 +234,9 @@ describe('ChanceRecord', () => {
 })
 
 describe('the three orders (2026-12-29)', () => {
-  const three = (mornings: number): ThreeOrders => ({
+  const three = (mornings: number, replayed = 0): ThreeOrders => ({
     mornings,
+    replayed,
     groups: [
       { top: 1, ordered: { settled: 2, reached5: 2, reached20: 1 }, premarket: { settled: 2, reached5: 1, reached20: 0 }, model: { settled: 1, reached5: 1, reached20: 1 } },
       { top: 3, ordered: { settled: 6, reached5: 5, reached20: 2 }, premarket: { settled: 6, reached5: 4, reached20: 1 }, model: { settled: 5, reached5: 3, reached20: 2 } },
@@ -254,6 +256,12 @@ describe('the three orders (2026-12-29)', () => {
     expect(cellsOf(html, 'chance-orders-ordered-3')).toEqual(['9:25 top 3', '5 of 6', '2 of 6'])
     expect(cellsOf(html, 'chance-orders-premarket-3')).toEqual(['Pre-market top 3', '4 of 6', '1 of 6'])
     expect(cellsOf(html, 'chance-orders-model-3')).toEqual(["Model's top 3", '3 of 5', '2 of 5'])
+  })
+  it('says how many of the mornings were ranked afterwards', () => {
+    const summary = (orders: ThreeOrders) => render(orders).replace(/<[^>]+>/g, '')
+    expect(summary(three(19, 19))).toContain('the same 19 mornings, all ranked afterwards')
+    expect(summary(three(25, 19))).toContain('the same 25 mornings, 19 of them ranked afterwards')
+    expect(summary(three(2))).not.toContain('afterwards')
   })
   it('says one morning in the singular, and nothing before the first or on the Model top 10 page', () => {
     expect(render(three(1)).replace(/<[^>]+>/g, '')).toContain('the same 1 morning')

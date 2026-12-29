@@ -747,6 +747,7 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     orderPrice: null,
     orderMove: null,
     orderAt: null,
+    orderReplayed: false,
     ...over,
   }
   await sql`insert into plus5_picks ${sql({
@@ -779,6 +780,7 @@ export async function seedPlus5Pick(over: Partial<ChancePick> = {}) {
     order_price: p.orderPrice,
     order_move: p.orderMove,
     order_at: p.orderAt,
+    order_replayed: p.orderReplayed,
   })}`
 }
 

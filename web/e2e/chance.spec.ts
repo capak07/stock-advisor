@@ -9,6 +9,7 @@ import {
   MODEL_PAGE_LINE,
   MODEL_TOP_LINE,
   ORDERED_LINE,
+  REPLAYED_LINE,
   HEAVY_VOLUME_LINE,
   PREMARKET_ORDER_LINE,
   SHORT_SURGE_LINE,
@@ -44,6 +45,7 @@ async function seedMorning(
     shortDevOf = () => null,
     pmOf = () => ({ volRatio: null, pmRange: null }),
     orderOf = () => null,
+    orderReplayed = false,
   }: {
     fallback?: boolean
     status?: (rank: number) => ChanceStatus
@@ -52,6 +54,7 @@ async function seedMorning(
     shortDevOf?: (rank: number) => number | null
     pmOf?: (rank: number) => { volRatio: number | null; pmRange: number | null }
     orderOf?: (rank: number) => number | null
+    orderReplayed?: boolean
   } = {},
 ) {
   for (let rank = 1; rank <= 30; rank++) {
@@ -81,6 +84,7 @@ async function seedMorning(
       orderPrice: orderRank === null ? null : 1.8,
       orderMove: orderRank === null ? null : 0.324,
       orderAt: orderRank === null ? null : nyAt(day, '09:25').toISOString(),
+      orderReplayed,
     })
   }
 }
@@ -356,6 +360,21 @@ test('the record compares the two orders on the mornings ranked by the pre-marke
   await expect(cell(page, 'chance-compare-model-3', 1)).toContainText('0 of 3')
   await expect(cell(page, 'chance-compare-listed-5', 1)).toContainText('3 of 5')
   await expect(cell(page, 'chance-compare-model-5', 1)).toContainText('0 of 5')
+})
+
+test('a morning put in the 9:25 order afterwards says so above its list and in the record', async ({ page }) => {
+  await seedPlus5Model()
+  await seedMorning(lastWeekday(), { orderOf: (rank) => 31 - rank, orderReplayed: true, modelOf: (rank) => rank, status: () => 'hit' })
+  await page.goto('/chance')
+
+  await expect(lists(page).getByTestId('chance-order-line')).toHaveText(REPLAYED_LINE)
+  await expect(lists(page).getByTestId('chance-pick').first().locator('a.sym')).toHaveText('ZQ30')
+  await expect(page.getByTestId('chance-orders-mornings')).toHaveText(
+    'The 9:25 order against the two others · the same 1 morning, all ranked afterwards',
+  )
+  await expect(page.getByTestId('chance-order-changed')).toContainText(
+    `The morning of ${longDay(lastWeekday())} was put in the 9:25 order afterwards, by a model trained only on earlier mornings.`,
+  )
 })
 
 test('a morning in its 9:25 order shows that order, its prices and its study, and the record sets the three orders side by side', async ({ page }) => {

@@ -83,7 +83,8 @@ A simpler version with 47 inputs was then checked on 2026 too and missed the bar
 - Migration `0046_plus5_order.sql`:
   - `plus5_order_models`: trained_at, data_to, settings, model, backtest; the newest 2 kept (about 2.5 MB each).
   - `plus5_picks`: `order_inputs jsonb` (emptied after 30 days), `order_rank int` (1 to 30, unique a day),
-    `order_score`, `order_price`, `order_move` numeric, `order_at timestamptz`; all nullable.
+    `order_score`, `order_price`, `order_move` numeric, `order_at timestamptz`, all nullable; `order_replayed boolean`,
+    false unless the order was worked out afterwards.
 
 ## Checks before it goes live
 1. The repo's own code, run on the study's mornings, keeps the study's result: top stock and top 3, +5% and +20%, each
@@ -92,8 +93,14 @@ A simpler version with 47 inputs was then checked on 2026 too and missed the bar
 3. A run at 9:31, with Yahoo down, with Alpaca down and with no list each behaves as above.
 4. The first live morning: the stored prices against Alpaca's once they are 15 minutes old, before calling it working.
 
+## Past mornings (owner 2026-12-29, after the build)
+The mornings stored before the order began, December 2 to 29, 2026, are put in the 9:25 order afterwards, so the past
+lists and the record read in one order. Each is ranked by an order model trained only on mornings up to October 8, 2026,
+on the prices known by 9:25 that day. `order_replayed` marks them; the page says above such a list, under the record and
+in the three orders' fold that it was done afterwards. The pre-market order stays stored beside it.
+
 ## When it is judged
-After 60 mornings with a 9:25 order: it stays if its top 3 reached +5% at least as often as the pre-market order's top 3
+After 60 mornings whose 9:25 order was there before the open (the re-ranked ones do not count): it stays if its top 3 reached +5% at least as often as the pre-market order's top 3
 on the same mornings. If not, the page goes back to the old order.
 
 ## Left to the builder

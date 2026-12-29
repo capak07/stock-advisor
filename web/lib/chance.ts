@@ -77,6 +77,8 @@ export interface ChancePick {
   orderMove: number | null
   /** The end time of that price's bar. */
   orderAt: string | null
+  /** Whether the morning was put in this order afterwards; the page showed another one before the open. */
+  orderReplayed: boolean
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -134,6 +136,9 @@ export const PREMARKET_ORDER_LINE = "Ranked by the pre-market move: the top 10 o
 
 /** Over a morning in its 9:25 order. */
 export const ORDERED_LINE = 'Ranked at 9:25 by chance, pre-market move and volume together.'
+
+export const REPLAYED_LINE =
+  'Put in the 9:25 order afterwards, by a model trained only on earlier mornings. That morning the page showed another order.'
 
 export const EMPTY_LINE = 'The first list appears the morning after the next training run.'
 
@@ -331,7 +336,7 @@ export function orderStateOf(picks: ChancePick[], nowIso: string, trainedAt: str
  * morning is today's.
  */
 export function orderLine(picks: ChancePick[], state: OrderState = 'none', today = true): string {
-  if (state === 'ordered') return ORDERED_LINE
+  if (state === 'ordered') return picks.some((p) => p.orderReplayed) ? REPLAYED_LINE : ORDERED_LINE
   const byMove = rankedByPremarket(picks)
   if (state === 'waiting')
     return `${byMove ? 'Ranked by the pre-market move for now.' : FALLBACK_LINE} The 9:25 order replaces it just before the open.`
@@ -401,13 +406,16 @@ export interface OrderTally {
 /** The 9:25 order beside the two it was made from, on the same mornings: each one's top stock and top 3. */
 export interface ThreeOrders {
   mornings: number
+  /** How many of the mornings were put in the 9:25 order afterwards. */
+  replayed: number
   groups: { top: 1 | 3; ordered: OrderTally; premarket: OrderTally; model: OrderTally }[]
 }
 
 /**
  * The three orders on the settled mornings that have all of them: a 9:25 order, and a morning run's order by the
- * pre-market move (`rankedByPremarket`). Null before the first. This is what the 9:25 order is judged on after 60
- * mornings: it stays if its top 3 reached +5% at least as often as the pre-market order's.
+ * pre-market move (`rankedByPremarket`). Null before the first. The 9:25 order is judged on this after 60 mornings
+ * ranked before the open (not `orderReplayed`): it stays if its top 3 reached +5% at least as often as the pre-market
+ * order's.
  */
 export function threeOrdersOf(picks: ChancePick[]): ThreeOrders | null {
   const mornings = [...byDay(picks).values()]
@@ -426,6 +434,7 @@ export function threeOrdersOf(picks: ChancePick[]): ThreeOrders | null {
   }
   return {
     mornings: mornings.length,
+    replayed: mornings.filter((morning) => morning.some((p) => p.orderReplayed)).length,
     groups: ([1, 3] as const).map((top) => ({
       top,
       ordered: tally(top, (p) => p.orderRank),
@@ -668,19 +677,27 @@ export const listedRankLine = (p: ChancePick): string | null => (p.modelRank ===
 
 /**
  * The days the order changed: the first morning ranked by the pre-market move (a fallback morning is in the
- * model's order, so it is not that day), null before it, then the first morning with a 9:25 order. `picks` may hold a pick twice (the settled
- * picks and the lists overlap): each is counted once, by `id`.
+ * model's order, so it is not that day), null before it, then the first morning whose 9:25 order was there before the
+ * open, and the mornings put in it afterwards. `picks` may hold a pick twice (the settled picks and the lists overlap):
+ * each is counted once, by `id`.
  */
 export function orderChangedLine(picks: ChancePick[]): string | null {
   let first: string | null = null
   let ordered: string | null = null
+  const replayed: string[] = []
   for (const [day, morning] of byDay(picks)) {
     if (rankedByPremarket(morning) && (first === null || day < first)) first = day
-    if (morning.some((p) => p.orderRank !== null) && (ordered === null || day < ordered)) ordered = day
+    if (morning.some((p) => p.orderReplayed)) replayed.push(day)
+    else if (morning.some((p) => p.orderRank !== null) && (ordered === null || day < ordered)) ordered = day
   }
   if (first === null) return null
   const line = `The order changed on ${longDay(first)}: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order.`
-  return ordered === null ? line : `${line} From ${longDay(ordered)} a morning is in its 9:25 order when that loaded.`
+  const live = ordered === null ? '' : ` From ${longDay(ordered)} a morning is in its 9:25 order when that loaded.`
+  if (replayed.length === 0) return line + live
+  replayed.sort()
+  const [from, to] = [longDay(replayed[0]), longDay(replayed[replayed.length - 1])]
+  const which = replayed.length === 1 ? `The morning of ${from} was` : `The mornings of ${from} to ${to} were`
+  return `${line}${live} ${which} put in the 9:25 order afterwards, by a model trained only on earlier mornings.`
 }
 
 /** The newest test's top 3 (the model's order) in one line; empty when the test has no top 3 result. */

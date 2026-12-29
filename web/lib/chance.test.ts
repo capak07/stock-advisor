@@ -12,6 +12,7 @@ import {
   MODEL_ORDER_LINE,
   MODEL_PAGE_LINE,
   ORDERED_LINE,
+  REPLAYED_LINE,
   PREMARKET_ORDER_LINE,
   RUNNER_LINE,
   SHORT_SURGE_DEV,
@@ -96,6 +97,7 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     orderPrice: null,
     orderMove: null,
     orderAt: null,
+    orderReplayed: false,
   }
 }
 
@@ -499,6 +501,7 @@ describe('the 9:25 order (2026-12-29)', () => {
     const fallback = [ordered(1, 1, { ...big })].map((p) => ({ ...p, id: 9, day: '2027-01-06', premarketStatus: 'failed' as const }))
     expect(threeOrdersOf([...morning, ...morning, ...without, ...fallback])).toEqual({
       mornings: 1,
+      replayed: 0,
       groups: [
         {
           top: 1,
@@ -531,6 +534,29 @@ describe('the 9:25 order (2026-12-29)', () => {
     expect(orderChangedLine([...before, ordered(1, 1)])).toBe(
       "The order changed on Dec 2, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order. From Jan 5, 2027 a morning is in its 9:25 order when that loaded.",
     )
+  })
+  it('says which mornings were put in the order afterwards, and never counts one as the first with it', () => {
+    const before = [at('2026-12-02', 1, 1, 'hit', 5)]
+    const replayed = (day: string) => ordered(1, 1, { id: Number(day.slice(-2)), day, orderReplayed: true })
+    const base =
+      "The order changed on Dec 2, 2026: earlier mornings, and mornings whose pre-market prices did not load, are in the model's order."
+    expect(orderChangedLine([...before, replayed('2026-12-02')])).toBe(
+      `${base} The morning of Dec 2, 2026 was put in the 9:25 order afterwards, by a model trained only on earlier mornings.`,
+    )
+    expect(orderChangedLine([...before, replayed('2026-12-29'), replayed('2026-12-02'), ordered(1, 1)])).toBe(
+      `${base} From Jan 5, 2027 a morning is in its 9:25 order when that loaded. The mornings of Dec 2, 2026 to Dec 29, 2026 were put in the 9:25 order afterwards, by a model trained only on earlier mornings.`,
+    )
+  })
+  it('says so above a list that was put in the order afterwards', () => {
+    const list = [ordered(1, 2, { orderReplayed: true }), ordered(2, 1, { orderReplayed: true })]
+    expect(orderLine(list, orderStateOf(list, `${DAY}T22:00:00Z`, null))).toBe(REPLAYED_LINE)
+    expect(REPLAYED_LINE).toBe(
+      'Put in the 9:25 order afterwards, by a model trained only on earlier mornings. That morning the page showed another order.',
+    )
+  })
+  it('counts the mornings of the three orders that were ranked afterwards', () => {
+    const replayed = ordered(1, 1, { id: 2, day: '2026-12-02', orderReplayed: true })
+    expect(threeOrdersOf([ordered(1, 1), replayed])).toMatchObject({ mornings: 2, replayed: 1 })
   })
   it('has the study of its own mornings, which advises nothing', () => {
     expect(CHANCE_STUDY.ordered).toEqual({

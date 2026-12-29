@@ -185,13 +185,15 @@ function OrderRow({ t, label, testId }: { t: OrderTally; label: string; testId: 
  * top stock, then each one's top 3, on the same mornings.
  */
 function Orders({ orders }: { orders: ThreeOrders }) {
+  const { mornings, replayed } = orders
+  const afterwards = replayed === 0 ? '' : `, ${replayed === mornings ? 'all' : `${replayed} of them`} ranked afterwards`
   return (
     <details className="ch-fold ch-compare">
       <summary>
         <ChevronRight className="chev" aria-hidden />
         <span data-testid="chance-orders-mornings">
           {'The 9:25 order against the two others '}
-          <span className="sub">{`· the same ${orders.mornings} morning${orders.mornings === 1 ? '' : 's'}`}</span>
+          <span className="sub">{`· the same ${mornings} morning${mornings === 1 ? '' : 's'}${afterwards}`}</span>
         </span>
       </summary>
       <div className="ch-fold-body">

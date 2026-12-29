@@ -41,7 +41,6 @@ from advisor.plus5.order import (
     DOLLAR_CUT,
     INPUTS,
     PRICE_CUT,
-    is_split,
     load,
     morning_inputs,
     ranked,
@@ -183,11 +182,11 @@ def run_job(conn: psycopg.Connection, *, clock: Clock, sleep: Sleep, sip: SipFet
     if all(m.price is None for m in read):
         return summary | {"failed": "no stock has a pre-market price"}
     scores = load(model["model"])(np.array([_values(row, m.values) for row, m in zip(rows, read, strict=True)]))
-    order = ranked([row["model_rank"] for row in rows], scores, [m.move for m in read])
+    order = ranked([row["model_rank"] for row in rows], scores, [m.split for m in read])
 
     def placed(place: int, k: int) -> dict:
         m, base = read[k], rows[k]["prev_close"]
-        known = m.price is not None and base and not is_split(m.move)
+        known = m.price is not None and base and not m.split
         return {"id": rows[k]["id"], "order_rank": place, "order_score": float(scores[k]), "order_price": m.price,
                 "order_move": m.price / float(base) - 1 if known else None, "order_at": m.at}
 
@@ -197,7 +196,7 @@ def run_job(conn: psycopg.Connection, *, clock: Clock, sleep: Sleep, sip: SipFet
     if not stored:  # another start stored it first: that order stands
         return summary | {"skipped": "the list has its 9:25 order"}
     summary.update(ordered=stored, answered=answered, yahoo=sum(1 for s in symbols if closes.get(s)),
-                   splits=sum(is_split(m.move) for m in read))
+                   splits=sum(m.split for m in read))
     return summary | ({"yahoo_error": yahoo_error} if yahoo_error else {})
 
 

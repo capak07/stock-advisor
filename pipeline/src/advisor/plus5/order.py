@@ -33,7 +33,8 @@ PRE_START, DOLLAR_CUT, PRICE_CUT = dtime(4, 0), dtime(9, 10), dtime(9, 25)  # ba
 SEVEN, LATE = dtime(7, 0), dtime(8, 15)
 BAR = timedelta(minutes=5)
 LAST = timedelta(minutes=30)
-SPLIT_X = 4.0  # a price this many times the last close, or under one over it, is a split
+SPLIT_X = 4.0  # a split's price is over this many times the last close, or under one over it,
+JUMP_X = 2.0  # and jumped there overnight: its first pre-market price is this far from the evening's last
 
 PARAMS = {"objective": "regression", "num_leaves": 15, "learning_rate": 0.03, "min_data_in_leaf": 100,
           "feature_fraction": 0.8, "bagging_fraction": 1.0, "bagging_freq": 0, "deterministic": True,
@@ -48,14 +49,16 @@ Score = Callable[[np.ndarray], np.ndarray]
 @dataclass(frozen=True)
 class Morning:
     """A stock's MORNING values (NaN where there is none), and its last pre-market price: `price`, `move` from the last
-    regular close and `at`, the end of its five minutes, all None when it did not trade. `answered` is False when the
-    session before has no bar: the source did not answer for the stock, and nothing can be measured."""
+    regular close and `at`, the end of its five minutes, all None when it did not trade. `split`: the price is a
+    split's (`is_split`), its move none to rank by. `answered` is False when the session before has no bar: the source
+    did not answer for the stock, and nothing can be measured."""
 
     values: Mapping[str, float]
     answered: bool
     price: float | None = None
     move: float | None = None
     at: datetime | None = None
+    split: bool = False
 
 
 def morning_inputs(
@@ -93,6 +96,7 @@ def morning_inputs(
         return Morning(v, answered=True)
     closes = [c for _, c in pre]
     first, last = pre[0], pre[-1]
+    opened, evening = opens.get(first[0]) or first[1], after[-1].close if after else ref
     total = sum(x for _, x in traded)
     late = [x for t, x in traded if t >= when(LATE)]
     v.update(
@@ -100,12 +104,12 @@ def morning_inputs(
         pm_pull=last[1] / max(closes) - 1, pm_last30=_change(last[1], _before(pre, when(PRICE_CUT) - LAST)),
         pm_at7=_change(_before(pre, when(SEVEN)), ref), pm_first=(first[0] - when(PRE_START)).total_seconds() / 60,
         pm_late_share=_share(sum(x for t, x in traded if t >= when(SEVEN)), total),
-        pm_open_move=_change(opens.get(first[0]) or first[1], ref),
-        pm_vs_ah=last[1] / (after[-1].close if after else ref) - 1,
+        pm_open_move=_change(opened, ref), pm_vs_ah=last[1] / evening - 1,
         lt_move=_change(last[1], _before(pre, when(LATE))), lt_n=len(late), lt_share=_share(sum(late), total))
     dollars("pm", total)
     dollars("lt", sum(late))
-    return Morning(v, answered=True, price=last[1], move=v["pm_move"], at=last[0] + BAR)
+    return Morning(v, answered=True, price=last[1], move=v["pm_move"], at=last[0] + BAR,
+                   split=is_split(last[1] / ref, opened / evening))
 
 
 def _before(prices: Sequence[tuple[datetime, float]], cut: datetime) -> float | None:
@@ -125,10 +129,12 @@ def _dollars(bars: Sequence[SipBar]) -> float:
     return sum(b.close * b.volume for b in bars)
 
 
-def is_split(move: float | None) -> bool:
-    """True when the pre-market price is over SPLIT_X times the last close, or under a quarter of it: a split the raw
-    prices do not adjust for, never a move to rank by."""
-    return move is not None and not 1 / SPLIT_X <= 1 + move <= SPLIT_X
+def is_split(now: float, overnight: float) -> bool:
+    """True for a split the raw prices do not adjust for, never a move to rank by. `now` is the pre-market price over
+    the last close, `overnight` the first pre-market price over the evening's last. A split's price is far from the
+    close and got there in one jump overnight (3.5 to 50 times, on the 29 recorded among the past mornings' 40 stocks);
+    a stock that ran past four times opened near the evening's last price (0.5 to 1.2 times) and traded its way up."""
+    return not 1 / SPLIT_X <= now <= SPLIT_X and not 1 / JUMP_X <= overnight <= JUMP_X
 
 
 def fit(x: np.ndarray, high_pct: np.ndarray, rounds: int = ROUNDS) -> str:
@@ -148,6 +154,6 @@ def load(text: str) -> Score:
     return lambda x: np.mean([m.predict(np.asarray(x, dtype=np.float32)) for m in models], axis=0)
 
 
-def ranked(model_ranks: Sequence[int], scores: Sequence[float], moves: Sequence[float | None]) -> list[int]:
+def ranked(model_ranks: Sequence[int], scores: Sequence[float], splits: Sequence[bool]) -> list[int]:
     """The rows' positions, best first: by score, ties by model rank, a split after all the others."""
-    return sorted(range(len(scores)), key=lambda i: (is_split(moves[i]), -scores[i], model_ranks[i]))
+    return sorted(range(len(scores)), key=lambda i: (splits[i], -scores[i], model_ranks[i]))

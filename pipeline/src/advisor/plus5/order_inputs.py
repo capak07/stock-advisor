@@ -3,7 +3,9 @@
 A hundred numbers a stock: the +5% model's 19 features, 56 more from the stock's own bars (STOCK), 15 about how all
 the stocks in the +5% universe did on D and the weeks before it (MARKET), the list day's weekday, and where 9 of the
 stock's numbers place it among D's candidates. No input reads back more than 251 of a stock's bars: the pre-open run
-loads 400 calendar days and training eight years, and both must give the same numbers. A value that cannot be computed is
+loads 400 calendar days and training eight years, and both must give the same numbers. One exception: `in_universe`
+reads the price of the day in training and the split-adjusted price in the pre-open run, so a stock that reverse split
+in the last 20 sessions can count on other days in MARKET's means (up to 5% off, the same for the day's 30). A value that cannot be computed is
 NaN, never infinite, except a count of bars or days since something, which stops at its cap: LightGBM reads a missing
 value as 0 where training saw none missing, and 0 would say "today".
 """

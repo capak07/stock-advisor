@@ -253,13 +253,13 @@ function tallyOf(picks: ChancePick[], top: 1 | 3 | 5 | 10, rankOf: (p: ChancePic
 export const shownRank = (p: Pick<ChancePick, 'rank' | 'orderRank'>): number => p.orderRank ?? p.rank
 
 /**
- * The pre-market reading +5% Chance shows: the 9:25 order's price, move and time with an order (no trades by 9:25
- * without a price; a price without a move is a split's, "move not known"), else the morning run's.
+ * The pre-market reading +5% Chance shows: the 9:25 order's price, move and time (a price without a move is a split's,
+ * "move not known"). The morning run's without an order, or when the order has no price for the stock.
  */
 export function shownReading(p: ChancePick): PremarketReading & { premarketPrice: number | null } {
-  if (p.orderRank === null) return p
+  if (p.orderRank === null || p.orderPrice === null) return p
   return {
-    premarketStatus: p.orderPrice === null ? 'no_trades' : 'priced',
+    premarketStatus: 'priced',
     premarketPrice: p.orderPrice,
     premarketMove: p.orderMove,
     premarketAt: p.orderAt,

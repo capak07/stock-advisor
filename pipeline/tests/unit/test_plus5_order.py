@@ -126,13 +126,34 @@ def test_bars_come_in_any_order_and_from_other_days():
     assert inputs([*reversed(bars), *extra]).values == pytest.approx(inputs(bars).values, nan_ok=True)
 
 
-@pytest.mark.parametrize("move, split", [(3.01, True), (3.0, False), (-0.76, True), (-0.75, False), (None, False)])
-def test_a_price_beyond_four_times_or_a_quarter_is_a_split(move, split):
-    assert is_split(move) is split
+@pytest.mark.parametrize("now, overnight, split", [
+    (10.0, 9.4, True), (6.4, 3.5, True), (0.1, 0.11, True), (4.01, 2.01, True), (0.24, 0.49, True),
+    (4.0, 9.0, False), (0.25, 0.1, False),  # not beyond four times, or a quarter
+    (4.9, 0.9, False), (5.4, 2.0, False), (0.2, 1.0, False), (0.2, 0.5, False),  # it traded its way there
+])
+def test_a_split_is_a_price_far_from_the_close_that_jumped_there_overnight(now, overnight, split):
+    assert is_split(now, overnight) is split
+
+
+def test_a_stock_that_traded_its_way_past_four_times_is_a_move():
+    m = inputs([*AFTERNOON, bar(D, "16:10", 3.0), bar(D, "19:55", 7.8),
+                bar(E, "4:00", 7.4, open=7.2), bar(E, "7:00", 6.0), bar(E, "9:20", 8.9)])
+    assert (m.split, m.move) == (False, pytest.approx(3.45))
+
+
+@pytest.mark.parametrize("evening", [[], [bar(D, "16:10", 2.1)]])
+def test_a_first_pre_market_price_far_from_the_evenings_last_is_a_split(evening):
+    assert inputs([*AFTERNOON, *evening, bar(E, "8:00", 21.0, open=20.0), bar(E, "9:20", 19.0)]).split
+    assert inputs([*AFTERNOON, *evening], [(at(E, "9:20"), 0.2)]).split  # only the tail saw it trade
+
+
+def test_a_morning_without_a_price_is_no_split():
+    assert not inputs(AFTERNOON).split and not inputs([bar(E, "8:00", 20.0)]).split
 
 
 def test_ranked_puts_the_highest_score_first_a_tie_by_model_rank_and_a_split_last():
-    order = ranked(model_ranks=[1, 2, 3, 4, 5], scores=[9.0, 50.0, 12.0, 9.0, 12.0], moves=[0.1, 8.0, None, 0.0, 0.2])
+    order = ranked(model_ranks=[1, 2, 3, 4, 5], scores=[9.0, 50.0, 12.0, 9.0, 12.0],
+                   splits=[False, True, False, False, False])
     assert order == [2, 4, 0, 3, 1]
 
 

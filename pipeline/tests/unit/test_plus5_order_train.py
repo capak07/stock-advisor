@@ -83,7 +83,9 @@ def test_with_mornings_reads_one_request_a_morning_and_leaves_out_what_failed(po
         d, e = start.astimezone(ET).date(), end.astimezone(ET).date()
         if e == SESSIONS[first + 5]:
             raise RuntimeError("no answer")
-        return {s: [sip(d, "15:55", 2.0), sip(e, "8:00", 10.0 if s == symbols[0] else 2.2)] for s in symbols}
+        ran = [sip(e, "4:00", 2.1), sip(e, "7:00", 5.0), sip(e, "8:00", 9.0)]  # a run past four times is learnt from
+        return {s: [sip(d, "15:55", 2.0), *(ran if s == symbols[1] else
+                                            [sip(e, "8:00", 10.0 if s == symbols[0] else 2.2)])] for s in symbols}
 
     rows, failed = with_mornings(some, SESSIONS, bars)
     assert len(asked) == 30 and failed == 1
@@ -92,7 +94,7 @@ def test_with_mornings_reads_one_request_a_morning_and_leaves_out_what_failed(po
     assert (end.hour, end.minute) == (9, 20)  # the last bar before 9:25
     assert set(rows["session"]) == set(range(first, first + 30)) - {first + 4}
     assert rows.columns.tolist() == [*some.columns, *MORNING]
-    assert rows["pm_move"].round(6).unique().tolist() == [0.1]  # the 5x stocks are splits, never trained on
+    assert sorted(rows["pm_move"].round(6).unique()) == [0.1, 3.5]  # the overnight 5x are splits, never trained on
     assert len(rows) == 29 * 39
 
 

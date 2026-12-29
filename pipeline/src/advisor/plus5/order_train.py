@@ -45,7 +45,6 @@ from advisor.plus5.order import (
     ROUNDS,
     SEEDS,
     fit,
-    is_split,
     load,
     morning_inputs,
 )
@@ -155,7 +154,7 @@ def with_mornings(pool: pd.DataFrame, sessions: Sequence[date], bars: SipFetch) 
         read = [morning_inputs(prev, day, got.get(symbol, ()), (), float(np.exp(log_dollars)))
                 for symbol, log_dollars in zip(rows["symbol"], rows["log_dollar_vol"], strict=True)]
         values = pd.DataFrame([m.values for m in read], index=rows.index, columns=MORNING)
-        return rows.join(values)[[not is_split(m.move) for m in read]]
+        return rows.join(values)[[not m.split for m in read]]
 
     mornings = list(pool.groupby("session", sort=True))
     with ThreadPoolExecutor(max_workers=WORKERS) as executor:

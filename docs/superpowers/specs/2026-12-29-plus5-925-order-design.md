@@ -60,7 +60,11 @@ A simpler version with 47 inputs was then checked on 2026 too and missed the bar
 - Prices: Alpaca's consolidated 5-minute closes for bars starting before 9:10, then Yahoo's for 9:10 to 9:25. Dollars:
   Alpaca only, bars starting before 9:10 (its free data is 15 minutes late). On the last 39 mornings this gave the
   study's top stock on 95% and its top 3 on 97%.
-- A price more than 4 times or under a quarter of the last close is a split, not a move: that stock goes last.
+- A split goes last: a price more than 4 times or under a quarter of the last close that jumped there overnight (the
+  first pre-market price more than twice or under half the evening's last). Changed after the review: the first rule
+  had no jump test and put real runs last too. Since 2021 it caught 58 of the training's stock-mornings: 32 jumped
+  overnight (29 of them recorded splits) and 26 traded their way there (17 up, 9 down). Placing those by their score
+  keeps the results: top stock 79% and 38%, top 3 75% and 33% (+5% and +20%, 2022 to 2026).
 - A stock with no pre-market trade keeps empty inputs, as in training.
 
 ## Pipeline

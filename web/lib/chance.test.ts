@@ -421,11 +421,25 @@ describe('the 9:25 order (2026-12-29)', () => {
     expect(premarketCell(shownReading(ordered(1, 2)))).toEqual({ value: '+20.0%', move: 0.2, sub: 'US$2.40 · 9:25 AM' })
     expect(premarketCell(shownReading(waiting[0]))).toEqual({ value: '+5.0%', move: 0.05, sub: 'US$2.10 · 8:25 AM' })
   })
-  it('says so when an ordered stock had no trade by 9:25, or its price is a split', () => {
-    expect(premarketCell(shownReading(ordered(1, 30, { orderPrice: null, orderMove: null, orderAt: null })))).toMatchObject({ value: 'No trades' })
+  it('keeps the 8:25 reading of a stock the 9:25 order has no price for', () => {
+    const none = { orderPrice: null, orderMove: null, orderAt: null }
+    expect(premarketCell(shownReading(ordered(1, 30, none)))).toEqual({ value: '+5.0%', move: 0.05, sub: 'US$2.10 · 8:25 AM' })
+    const quiet = { premarketStatus: 'no_trades', premarketPrice: null, premarketMove: null, premarketAt: null } as const
+    expect(premarketCell(shownReading(ordered(1, 30, { ...none, ...quiet })))).toMatchObject({ value: 'No trades' })
+  })
+  it('says so when the 9:25 price of an ordered stock is a split', () => {
     expect(premarketCell(shownReading(ordered(1, 30, { orderPrice: 20, orderMove: null })))).toMatchObject({ value: 'Unavailable', sub: 'move not known' })
   })
 
+  it("shows a morning listed in the model's order in its 9:25 order, still without the pills that need a pre-market order", () => {
+    const strong = { modelRank: 1, prevChange: null, shortDev: 0.5, volRatio: 10, pmRange: 0.5, premarketMove: 0.4 }
+    const listed = [ordered(1, 3, strong), ordered(2, 1, { modelRank: 2 }), ordered(3, 2, { modelRank: 3 })]
+    const failed = listed.map((p, i) => (i === 0 ? p : { ...p, premarketStatus: 'failed' as const, premarketPrice: null, premarketMove: null }))
+    expect([bestOf(listed), isShortSurge(listed[0], listed), isHeavyVolume(listed[0], listed), isWideRange(listed[0], listed)]).toEqual([listed[0], true, true, true])
+    expect([bestOf(failed), isShortSurge(failed[0], failed), isHeavyVolume(failed[0], failed), isWideRange(failed[0], failed)]).toEqual([null, false, false, false])
+    expect(failed.map(shownRank)).toEqual([3, 1, 2])
+    expect(orderLine(failed, orderStateOf(failed, `${DAY}T14:26:00Z`, null))).toBe(ORDERED_LINE)
+  })
   it('counts the record by the rank shown that day', () => {
     const morning = [ordered(1, 5, { status: 'miss', resultPct: -10, high: 2.02 }), ordered(5, 1)]
     expect(recordOf(morning, 1)).toMatchObject({ settled: 1, hits: 1, dollars: 5 })

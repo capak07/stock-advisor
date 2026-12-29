@@ -262,6 +262,21 @@ def test_a_split_goes_last_without_a_move(db, by_move):
     assert (last["symbol"], float(last["order_price"]), last["order_move"]) == ("S03", 20.0, None)
 
 
+def test_a_stock_that_ran_past_four_times_before_the_open_keeps_its_place_and_its_move(db, by_move):
+    """A real run trades its way up; only a price that jumped there overnight is a split (above)."""
+    store_list(db)
+    store_model(db)
+
+    def sip(symbols, start, end):
+        ran = {"S03": [bar(E, "4:00", 2.2), bar(E, "7:00", 5.0), bar(E, "9:05", 8.9)]}
+        return {s: [bar(D, "15:55", 2.0), *ran.get(s, [bar(E, "9:05", 2.1)])] for s in symbols}
+
+    got = job(db, Clock("9:25:05"), sip)
+    first = min(picks(db), key=lambda r: r["order_rank"])
+    assert got["splits"] == 0
+    assert (first["symbol"], float(first["order_price"]), float(first["order_move"])) == ("S03", 8.9, pytest.approx(3.45))
+
+
 def test_a_list_without_its_daily_inputs_gets_no_order(db, by_move):
     store_list(db, inputs=False)
     store_model(db)

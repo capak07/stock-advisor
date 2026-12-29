@@ -133,12 +133,73 @@ export const MODEL_PAGE_LINE =
 export const MODEL_TOP_LINE = "Ranked by the model's chance: its top 10 of 30."
 
 export const LIKELY_HIGH_NOTE =
-  "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not."
+  "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For +5% Chance's first stock it also counts the pre-market move, which came closer to the real high on 58 test mornings."
 
-/** Whether the day's high got to the likely high; null while open or with no price. */
+/**
+ * The first stock's likely high (owner 2026-12-28, from the 2026-12-08 study): ln(1 + high) = A + B ln(1 + the
+ * model's estimate) + C x the pre-market move, the move clipped to [MOVE_MIN, MOVE_MAX] (the study's 1st and 99th
+ * percentiles). A median regression fitted on 58 mornings (Sep 9 to Nov 30, 2026), where on the list's first stock
+ * it came closer to the real high than the model's own estimate in both halves (about half reached it; the model's
+ * own was reached on 69%). Display only: the study found no higher sell target that did better than +5%.
+ */
+const FIRST_HIGH = { A: -0.0097, B: 1.1119, C: 0.1194, MOVE_MIN: -0.305, MOVE_MAX: 0.764 } as const
+
+/**
+ * The likely high shown for a pick, in percent above the open: the model's own estimate, and on +5% Chance's first
+ * stock (rank 1 with a priced pre-market move) the estimate that also counts the move (FIRST_HIGH), never below 0.
+ * The same pick shows the same number on the Model top 10 page.
+ */
+export function likelyHighPct(
+  p: Pick<ChancePick, 'rank' | 'highMidPct' | 'premarketStatus' | 'premarketMove'>,
+): number {
+  if (p.rank !== 1 || p.premarketStatus !== 'priced' || p.premarketMove === null) return p.highMidPct
+  const move = Math.min(Math.max(p.premarketMove, FIRST_HIGH.MOVE_MIN), FIRST_HIGH.MOVE_MAX)
+  const log = FIRST_HIGH.A + FIRST_HIGH.B * Math.log1p(p.highMidPct / 100) + FIRST_HIGH.C * move
+  return Math.max(Math.expm1(log) * 100, 0)
+}
+
+/** Whether the day's high got to the likely high shown (`likelyHighPct`); null while open or with no price. */
 export function reachedLikelyHigh(p: ChancePick): boolean | null {
   if ((p.status !== 'hit' && p.status !== 'miss') || p.open === null || p.high === null) return null
-  return p.high >= p.open * (1 + p.highMidPct / 100)
+  return p.high >= p.open * (1 + likelyHighPct(p) / 100)
+}
+
+/** A page's "what past mornings showed" box: its heading, what the numbers cover, and the lines. */
+export interface ChanceStudy {
+  title: string
+  label: string
+  lines: readonly string[]
+}
+
+/**
+ * What past mornings showed for each page's first stock (owner 2026-12-28), from the open on one-minute bars: the
+ * replayed lists of Jan 2021 to Dec 2026 (the walk-forward model, ranked by the pre-market move for +5% Chance and by
+ * the chance for Model top 10). The last line is the 2026-12-28 test of a 5% stop with the likely high as the target.
+ * Past days, not a forecast, and nothing here advises a trade.
+ */
+export const CHANCE_STUDY: Record<ChanceOrder, ChanceStudy> = {
+  listed: {
+    title: 'What past mornings showed',
+    label: '1,498 replayed mornings, Jan 2021 to Dec 2026 · the first stock, from the open',
+    lines: [
+      'Its high reached +5% above the open on 71% of mornings, +10% on 52% and +20% on 31%.',
+      'It dropped 5% under the open before reaching +5% on 52% of mornings; 48% of those still reached +5% later that day.',
+      'When it reached +5%, 57% did so within 5 minutes of the open and 88% within the first hour.',
+      "The day's high came within 30 minutes of the open on 54% of mornings. It closed above the open on 37%; the typical close was 4% under the open.",
+      'With a 5% stop and the likely high as the target: about flat before costs over 2021 to 2025, a loss over the past year, and a loss after costs in both.',
+    ],
+  },
+  model: {
+    title: 'What past mornings showed',
+    label: '1,450 replayed mornings, Jan 2021 to Dec 2026 · the first stock, from the open',
+    lines: [
+      'Its high reached +5% above the open on 72% of mornings, +10% on 54% and +20% on 29%.',
+      'It dropped 5% under the open before reaching +5% on 50% of mornings; 47% of those still reached +5% later that day.',
+      'When it reached +5%, 48% did so within 5 minutes of the open and 86% within the first hour.',
+      "The day's high came within 30 minutes of the open on 48% of mornings. It closed above the open on 43%; the typical close was 2% under the open.",
+      'With a 5% stop and the likely high as the target: a loss before costs in 4 of the 5 years 2021 to 2025, a gain before costs over the past year, and a loss after 2% costs in every year.',
+    ],
+  },
 }
 
 /** A settled pick's day high above its open, in percent (the "high +8.6%" under a hit); null before it settles or

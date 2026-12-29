@@ -5,6 +5,7 @@ import { BREAKOUT_LINE } from '@/lib/breakout'
 import type { NowQuote, NowResult } from '@/lib/spikes-now'
 import { BreakoutPill, ChanceFold, ChanceList } from './ChanceList'
 import {
+  CHANCE_STUDY,
   FALLBACK_LINE,
   HEAVY_VOLUME_LINE,
   LIKELY_HIGH_NOTE,
@@ -246,6 +247,57 @@ describe('ChanceList', () => {
     expect(html).not.toContain('chance-model-list')
     expect(html).not.toContain('Listed #')
     expect(count(html, 'data-testid="chance-list"')).toBe(1)
+  })
+})
+
+describe("the first stock's likely high (owner 2026-12-28)", () => {
+  it('counts the pre-market move on the first row only', () => {
+    // morning(): the model says +9.2% for every stock; the first traded 12.3% up before the open
+    const rows = rowsOf(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} />))
+    expect(rows[0]).toContain('<span class="num">+10.8%</span>')
+    expect(rows[0]).not.toContain('+9.2%')
+    expect(rows[1]).toContain('<span class="num">+9.2%</span>')
+  })
+
+  it('judges a settled first stock against the number shown', () => {
+    // opened at 2.00, high 2.20 (+10%): over the model's +9.2%, under the +10.8% shown
+    const picks = morning().map((p) => (p.rank === 1 ? { ...p, status: 'hit' as const, resultPct: 5, open: 2, high: 2.2, close: 2.1 } : p))
+    const rows = rowsOf(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} />))
+    expect(rows[0]).toContain('Below it')
+  })
+
+  it('shows the same number for that stock on the Model top 10 page', () => {
+    const picks = morning().map((p) => (p.rank === 1 ? { ...p, modelRank: 1 } : p.rank === 30 ? { ...p, modelRank: 30 } : p))
+    const rows = rowsOf(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} order="model" />))
+    expect(rows[0]).toContain('Listed #1 of 30')
+    expect(rows[0]).toContain('<span class="num">+10.8%</span>')
+    expect(rows[1]).toContain('<span class="num">+9.2%</span>')
+  })
+})
+
+describe('what past mornings showed (owner 2026-12-28)', () => {
+  it('stands in its own box between the order line and the newest list, once', () => {
+    const html = renderToStaticMarkup(
+      <>
+        <ChanceList day="2026-12-01" picks={morning()} note />
+        <ChanceFold day="2026-11-30" picks={[hit]} />
+      </>,
+    )
+    expect(html.match(/data-testid="chance-study"/g)).toHaveLength(1)
+    const box = html.indexOf('data-testid="chance-study"')
+    expect(box).toBeGreaterThan(html.indexOf('data-testid="chance-order-line"'))
+    expect(box).toBeLessThan(html.indexOf('<table'))
+    expect(html).toContain(`<h3 id="chance-study-h">${CHANCE_STUDY.listed.title}</h3>`)
+    expect(html).toContain(`<span class="label">${CHANCE_STUDY.listed.label}</span>`)
+    for (const line of CHANCE_STUDY.listed.lines) expect(html).toContain(`<li>${esc(line)}</li>`)
+    expect(html).not.toContain(esc(CHANCE_STUDY.model.lines[0]))
+  })
+
+  it("shows the Model top 10 page's own numbers in the model's order", () => {
+    const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} order="model" />)
+    expect(html).toContain(`<span class="label">${CHANCE_STUDY.model.label}</span>`)
+    for (const line of CHANCE_STUDY.model.lines) expect(html).toContain(`<li>${esc(line)}</li>`)
+    expect(html).not.toContain(esc(CHANCE_STUDY.listed.lines[0]))
   })
 })
 

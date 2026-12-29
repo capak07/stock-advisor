@@ -7,6 +7,7 @@ import { useLiveNow, type RefreshNow } from '@/components/useLiveNow'
 import { BREAKOUT_LINE, breakoutLabel } from '@/lib/breakout'
 import {
   BEST_LINE,
+  CHANCE_STUDY,
   HEAVY_VOLUME_LINE,
   LIKELY_HIGH_NOTE,
   MODEL_TOP_LINE,
@@ -21,6 +22,7 @@ import {
   isShortSurge,
   isStrong,
   isWideRange,
+  likelyHighPct,
   listedRankLine,
   modelOrderOf,
   modelRankLine,
@@ -194,7 +196,7 @@ function Row({
       </td>
       <td role="cell" className="ch-high r">
         <K>Likely high</K>
-        <span className="num">{fmtPct(p.highMidPct)}</span>
+        <span className="num">{fmtPct(likelyHighPct(p))}</span>
         {mid !== null && <div className="sub">{mid ? 'Reached it' : 'Below it'}</div>}
       </td>
       <td role="cell" className="ch-prev r">
@@ -312,10 +314,31 @@ const OrderLine = ({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }
 )
 
 /**
+ * What past mornings showed for the page's first stock (owner 2026-12-28): its own box between the order line and the
+ * newest list, never part of the table (lib/chance CHANCE_STUDY, by the page's order). Past days, not a forecast.
+ */
+function Study({ order }: { order: ChanceOrder }) {
+  const study = CHANCE_STUDY[order]
+  return (
+    <aside className="fl-study ch-study" aria-labelledby="chance-study-h" data-testid="chance-study">
+      <div className="fl-study-head">
+        <h3 id="chance-study-h">{study.title}</h3>
+        <span className="label">{study.label}</span>
+      </div>
+      <ul className="fl-study-list">
+        {study.lines.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
+      </ul>
+    </aside>
+  )
+}
+
+/**
  * The newest morning's list, a card: its day and the stake, how it was ranked, and the top 10 with each pick's
  * pre-market move (its own column: the list is ranked by it) over its price and time, the model's chance of
- * reaching +5% above the open over its rank of the 30 ("Model #4 of 30"), its likely high (and, once settled,
- * whether the high got there), the previous close and its move, and, once settled, what US$100 at the open did
+ * reaching +5% above the open over its rank of the 30 ("Model #4 of 30"), its likely high (lib/chance likelyHighPct;
+ * and, once settled, whether the high got there), the previous close and its move, and, once settled, what US$100 at the open did
  * (with how high the day went above the open). With `refresh` (the page passes the server action
  * `refreshChanceNow`), a Price now column and a Refresh button (owner 2026-12-07): each stock's live price and its
  * change since today's open, asked when the page opens, every minute in the list day's session while the tab is in
@@ -369,6 +392,7 @@ export function ChanceList({
           {nowStatus(result)}
         </p>
       )}
+      <Study order={order} />
       <PickTable picks={picks} order={order} labelledBy={id} now={live ? { quotes, asked, day } : null} />
       {note && (
         <p className="sub ch-note" data-testid="chance-note">

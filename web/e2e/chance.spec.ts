@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import {
   CHANCE_LINE,
+  CHANCE_STUDY,
   EMPTY_LINE,
   FALLBACK_LINE,
   LIKELY_HIGH_NOTE,
@@ -102,6 +103,13 @@ test('the menu opens +5% Chance after Runners and the page shows the list and it
   await expect(newest).toContainText('Not settled yet')
   await expect(newest).toContainText(LIKELY_HIGH_NOTE)
   await expect(page.getByText(LIKELY_HIGH_NOTE)).toHaveCount(1) // once, under the newest list only
+  // what past mornings showed for the first stock: its own box above the newest list (owner 2026-12-28)
+  const study = newest.getByTestId('chance-study')
+  await expect(page.getByTestId('chance-study')).toHaveCount(1)
+  await expect(study.getByRole('heading', { name: 'What past mornings showed', level: 3 })).toBeVisible()
+  await expect(study).toContainText(CHANCE_STUDY.listed.label)
+  await expect(study.getByRole('listitem')).toHaveText([...CHANCE_STUDY.listed.lines])
+  expect((await study.boundingBox())!.y).toBeLessThan((await newest.getByTestId('chance-pick').first().boundingBox())!.y)
   const earlier = folds(page)
   await expect(earlier).toHaveCount(1)
   await expect(earlier.locator('summary')).toContainText('Top 3: 1 of 1 reached +5%')
@@ -166,6 +174,9 @@ test('a morning ranked by the pre-market move shows its top 10 in rank order wit
   await expect(rows.nth(1).getByTestId('chance-premarket')).toContainText('No trades')
   await expect(rows.nth(1).getByTestId('chance-model-rank')).toHaveText('Model #29 of 30')
   await expect(rows.nth(9).getByTestId('chance-model-rank')).toHaveText('Model #21 of 30')
+  // the first stock's likely high counts its pre-market move (the model's +9.2%, 12.3% up before the open)
+  await expect(rows.nth(0).locator('td.ch-high')).toContainText('+10.8%')
+  await expect(rows.nth(2).locator('td.ch-high')).toContainText('+9.2%')
   await expect(newest.getByTestId('chance-order-line')).toHaveText(PREMARKET_ORDER_LINE)
   await expect(newest.locator('tr.ch-cut')).toHaveText(['Top 3', 'Top 5'])
 })
@@ -260,6 +271,9 @@ test("the menu opens Model top 10 after +5% Chance: the same picks in the model'
   await expect(page.getByText(MODEL_PAGE_LINE)).toBeVisible()
   await expect(sidebar.getByRole('link', { name: 'Model top 10' })).toHaveAttribute('aria-current', 'page')
   await expect(sidebar.getByRole('link', { name: '+5% Chance' })).not.toHaveAttribute('aria-current', 'page')
+  // the Model top 10 page's own "what past mornings showed" box
+  await expect(page.getByTestId('chance-study')).toContainText(CHANCE_STUDY.model.label)
+  await expect(page.getByTestId('chance-study').getByRole('listitem')).toHaveText([...CHANCE_STUDY.model.lines])
 
   const newest = lists(page)
   await expect(newest).toHaveCount(1)

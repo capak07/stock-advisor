@@ -3,6 +3,7 @@ import {
   BEST_HISTORY,
   BEST_LINE,
   CHANCE_LINE,
+  CHANCE_STUDY,
   EMPTY_LINE,
   FALLBACK_LINE,
   HEAVY_VOLUME_LINE,
@@ -30,6 +31,7 @@ import {
   isShortSurge,
   isStrong,
   isWideRange,
+  likelyHighPct,
   runnerOf,
   listedRankLine,
   modelLine,
@@ -313,6 +315,80 @@ describe('reachedLikelyHigh', () => {
   })
 })
 
+describe("likelyHighPct (owner 2026-12-28: the first stock's estimate counts its pre-market move)", () => {
+  /** +5% Chance's first stock: the model says +8%, and it traded 30% up before the open. */
+  const first = (over: Partial<ChancePick> = {}): ChancePick => ({
+    ...pick(1, 'open', null, 2),
+    premarketStatus: 'priced',
+    premarketMove: 0.3,
+    ...over,
+  })
+  it("is the model's own estimate for every stock but the list's first", () => {
+    expect(likelyHighPct(first({ rank: 2 }))).toBe(8)
+    expect(likelyHighPct(first({ rank: 30 }))).toBe(8)
+  })
+  it("adds the pre-market move on the list's first stock (the study's own table)", () => {
+    expect(likelyHighPct(first())).toBeCloseTo(11.8, 1) // likely 8.0%, pm +30% -> 11.8%
+    expect(likelyHighPct(first({ highMidPct: 6, premarketMove: 0.6 }))).toBeCloseTo(13.5, 1)
+    expect(likelyHighPct(first({ highMidPct: 12, premarketMove: 0.1 }))).toBeCloseTo(13.7, 1)
+    expect(likelyHighPct(first({ highMidPct: 10, premarketMove: 0 }))).toBeCloseTo(10.1, 1)
+  })
+  it('clips the move to the range the study saw', () => {
+    expect(likelyHighPct(first({ premarketMove: 2.5 }))).toBe(likelyHighPct(first({ premarketMove: 0.764 })))
+    expect(likelyHighPct(first({ premarketMove: -0.9 }))).toBe(likelyHighPct(first({ premarketMove: -0.305 })))
+  })
+  it('is never below zero', () => {
+    expect(likelyHighPct(first({ highMidPct: 0, premarketMove: -0.3 }))).toBe(0)
+  })
+  it("keeps the model's estimate without a priced pre-market move", () => {
+    expect(likelyHighPct(first({ premarketStatus: 'no_trades', premarketMove: null }))).toBe(8)
+    expect(likelyHighPct(first({ premarketStatus: 'failed', premarketMove: null }))).toBe(8)
+    expect(likelyHighPct(first({ premarketStatus: null, premarketMove: null }))).toBe(8)
+  })
+  it('is what reachedLikelyHigh and the record count against', () => {
+    // opened at 2.00, high 2.20 (+10%): over the model's +8%, under the first stock's +11.8%
+    const settled = { ...pick(1, 'hit', 5, 2), premarketStatus: 'priced' as const, premarketMove: 0.3 }
+    expect(reachedLikelyHigh(settled)).toBe(false)
+    expect(reachedLikelyHigh({ ...settled, rank: 2 })).toBe(true)
+    expect(recordOf([settled], 1).reachedMid).toBe(0)
+    expect(recordOf([{ ...settled, high: 2.24 }], 1).reachedMid).toBe(1)
+  })
+})
+
+describe('CHANCE_STUDY (owner 2026-12-28: what past mornings showed, on both pages)', () => {
+  it('is the fixed text for +5% Chance', () => {
+    expect(CHANCE_STUDY.listed).toEqual({
+      title: 'What past mornings showed',
+      label: '1,498 replayed mornings, Jan 2021 to Dec 2026 · the first stock, from the open',
+      lines: [
+        'Its high reached +5% above the open on 71% of mornings, +10% on 52% and +20% on 31%.',
+        'It dropped 5% under the open before reaching +5% on 52% of mornings; 48% of those still reached +5% later that day.',
+        'When it reached +5%, 57% did so within 5 minutes of the open and 88% within the first hour.',
+        "The day's high came within 30 minutes of the open on 54% of mornings. It closed above the open on 37%; the typical close was 4% under the open.",
+        'With a 5% stop and the likely high as the target: about flat before costs over 2021 to 2025, a loss over the past year, and a loss after costs in both.',
+      ],
+    })
+  })
+  it('is the fixed text for Model top 10', () => {
+    expect(CHANCE_STUDY.model).toEqual({
+      title: 'What past mornings showed',
+      label: '1,450 replayed mornings, Jan 2021 to Dec 2026 · the first stock, from the open',
+      lines: [
+        'Its high reached +5% above the open on 72% of mornings, +10% on 54% and +20% on 29%.',
+        'It dropped 5% under the open before reaching +5% on 50% of mornings; 47% of those still reached +5% later that day.',
+        'When it reached +5%, 48% did so within 5 minutes of the open and 86% within the first hour.',
+        "The day's high came within 30 minutes of the open on 48% of mornings. It closed above the open on 43%; the typical close was 2% under the open.",
+        'With a 5% stop and the likely high as the target: a loss before costs in 4 of the 5 years 2021 to 2025, a gain before costs over the past year, and a loss after 2% costs in every year.',
+      ],
+    })
+  })
+  it('describes past days and advises nothing', () => {
+    for (const study of Object.values(CHANCE_STUDY)) {
+      for (const line of study.lines) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
+    }
+  })
+})
+
 describe('modelOrderOf and modelRecordOf', () => {
   it("places a pick by its stored model rank, or by its rank on a morning listed in the model's order", () => {
     expect(modelOrderOf({ ...pick(9, 'open', null, 2), modelRank: 3, premarketStatus: 'priced' })).toBe(3)
@@ -437,7 +513,7 @@ describe('copy', () => {
     expect(MODEL_ORDER_LINE).toBe("Ranked by the model's chance.")
     expect(EMPTY_LINE).toBe('The first list appears the morning after the next training run.')
     expect(LIKELY_HIGH_NOTE).toBe(
-      "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not.",
+      "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For +5% Chance's first stock it also counts the pre-market move, which came closer to the real high on 58 test mornings.",
     )
   })
   it('says a morning ranked by the pre-market move is the top 10 of the 30', () => {

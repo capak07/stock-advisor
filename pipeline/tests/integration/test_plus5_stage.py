@@ -11,6 +11,7 @@ from advisor.models import ET, DailyBar
 from advisor.plus5 import live, news, short
 from advisor.plus5.features import FEATURES, features
 from advisor.plus5.live import plus5_stage
+from advisor.plus5.order_inputs import DAILY
 from advisor.premarket import Quote
 from advisor.runners.rule import series_of
 from advisor.store import repo
@@ -955,3 +956,49 @@ def test_no_news_is_fetched_when_nothing_is_listed(db, sec_contact):
     assert got["listed"] == 0 and "news_error" not in got
     assert asked == []
     assert news.TOP == 3
+
+
+# --- the 9:25 order's daily inputs ---
+
+
+def test_each_stored_stock_carries_the_orders_daily_inputs(db):
+    bars = {f"S{k:02d}": cheap_bars(f"S{k:02d}", last_change=k / 100) for k in range(12)}
+    bars["OUT"] = cheap_bars("OUT", last_change=0.9)  # priced, but not in the universe: not in the market's day
+    asked = []
+
+    def splits(symbols):
+        asked.append(list(symbols))
+        return {s: [(date(2026, 11, 20), 0.1)] if s == "S11" else [] for s in symbols}
+
+    got = plus5_stage(db, bars, infos({s: b for s, b in bars.items() if s != "OUT"}), NOW, scorer=BY_RET_1,
+                      splits=splits)
+    assert "order_inputs_error" not in got and len(asked) == 1  # one split fetch serves both checks
+    rows = picks(db)
+    assert len(rows) == 12 and all(sorted(r["order_inputs"]) == sorted(DAILY) for r in rows)
+    top = rows[0]["order_inputs"]
+    assert rows[0]["symbol"] == "S11"
+    assert (top["ret_1"], top["mkt_n"], top["dow"], top["rsplit_days"], top["age"]) == (
+        pytest.approx(0.11, abs=1e-6), 12, TODAY.weekday(), 10, 59)
+    assert top["rk_ret_1"] == 1.0 and top["ret_250"] is None
+    assert rows[1]["order_inputs"]["rsplit_days"] == 400
+
+
+def test_a_failure_in_the_orders_inputs_stores_the_list_without_them(db, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("x" * 300)
+
+    monkeypatch.setattr(live, "pool_inputs", broken)
+    bars = {f"S{k}": cheap_bars(f"S{k}", last_change=k / 100) for k in range(4)}
+    got = plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert got["listed"] == 4
+    assert got["order_inputs_error"].startswith("RuntimeError: xxx") and len(got["order_inputs_error"]) == 200
+    assert [r["order_inputs"] for r in picks(db)] == [None] * 4
+
+
+def test_the_orders_inputs_are_kept_thirty_days(db):
+    row = {"rank": 1, "chance": 0.5, "high_mid_pct": 5.0, "prev_close": 2.0, "spread_pct": 1.0, "order_inputs": {"a": 1}}
+    old, kept = TODAY - timedelta(days=31), TODAY - timedelta(days=30)
+    repo.insert_plus5_picks(db, [{**row, "day": old, "symbol": "OLD"}, {**row, "day": kept, "symbol": "KEPT"}])
+    bars = {"S": cheap_bars("S")}
+    plus5_stage(db, bars, infos(bars), NOW, scorer=BY_RET_1)
+    assert picks(db, old)[0]["order_inputs"] is None and picks(db, kept)[0]["order_inputs"] == {"a": 1}

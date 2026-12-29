@@ -22,6 +22,7 @@ from advisor.plus5.model import likely_high
 from advisor.plus5.news import NO_CONTACT
 from advisor.plus5.news import TOP as NEWS_TOP
 from advisor.plus5.news import readings as news_readings
+from advisor.plus5.order_inputs import pool_inputs
 from advisor.plus5.short import readings
 from advisor.plus5.volume import NO_KEYS
 from advisor.plus5.volume import readings as volume_readings
@@ -36,6 +37,7 @@ CHECKED = 40  # the top this many by chance are checked for a split after D, so 
 MIN_PRICED = 0.80  # the share of the universe with a bar on D below which nothing is listed (a partial fetch)
 MIN_ANSWERED = 0.80  # the share of the pool `priced` or `no_trades` below which the model's order is kept
 KEPT = timedelta(days=730)
+INPUTS_KEPT = timedelta(days=30)  # the 9:25 order's stored inputs: read once, kept a month to look back at
 GIVE_UP = 5  # US sessions after a pick's day with still no bar on it before it is `no_price` (as Runners)
 SHORT_BUDGET_S = 60  # seconds the stage waits for FINRA's short volume, Alpaca's pre-market volume and SEC's news
 #   (together)
@@ -135,20 +137,37 @@ def _ranked(rows: list[dict], x: np.ndarray, scorer: Scorer, high_scorer: Scorer
     return scored
 
 
-def _without_splits(scored: list[dict], d: date, splits: Splits | None) -> tuple[list[dict], str | None]:
-    """`scored` less the stocks among its top CHECKED with a split dated after D, and the split fetch's error.
+def _without_splits(
+    scored: list[dict], d: date, splits: Splits | None
+) -> tuple[list[dict], Mapping[str, Sequence[tuple[date, float]]], str | None]:
+    """`scored` less the stocks among its top CHECKED with a split dated after D, the split events of those checked,
+    and the split fetch's error.
 
     Such a split may already be applied to D's close by the data source (a $0.10 stock after a 1-for-25 split
     reads $2.50), which training never sees. With no `splits`, or a failed fetch, nothing is dropped.
     """
     if splits is None or not scored:
-        return scored, None
+        return scored, {}, None
     try:
         recorded = splits([row["symbol"] for row in scored[:CHECKED]])
     except Exception as exc:  # noqa: BLE001 - Yahoo throttling must not lose the day's list
-        return scored, f"{type(exc).__name__}: {exc}"[:200]
+        return scored, {}, f"{type(exc).__name__}: {exc}"[:200]
     split = {symbol for symbol, events in recorded.items() if any(day > d for day, _ in events)}
-    return [row for row in scored if row["symbol"] not in split], None
+    return [row for row in scored if row["symbol"] not in split], recorded, None
+
+
+def _with_order_inputs(
+    pool: list[dict], rows: Sequence[Mapping], x: np.ndarray, names: Sequence[str], series: Mapping[str, Series],
+    d: date, today: date, splits: Mapping[str, Sequence[tuple[date, float]]],
+) -> tuple[list[dict], str | None]:
+    """The pool's rows with `order_inputs`, the daily inputs the 9:25 order reads, and the error that left them out:
+    the list never waits on them. `rows` and `x` are D's candidates, `series` the universe's bars."""
+    try:
+        got = pool_inputs(series, [row["symbol"] for row in rows], x, names, [row["symbol"] for row in pool], d, today,
+                          splits)
+    except Exception as exc:  # noqa: BLE001 - the 9:25 order goes without, and the page keeps the pre-market order
+        return pool, f"{type(exc).__name__}: {exc}"[:200]
+    return [{**row, "order_inputs": got[row["symbol"]]} for row in pool], None
 
 
 def _ordered(pool: list[dict], premarket: Premarket | None) -> tuple[list[dict], dict]:
@@ -273,8 +292,9 @@ def plus5_stage(
     listing is skipped; settling still runs. With fewer than MIN_PRICED of the universe priced for D (a
     throttled fetch) nothing is listed and the summary says so under `skipped`, so a later run that morning
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
-    write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left,
-    ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
+    write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left, each
+    with the daily inputs the 9:25 order reads (`order_inputs`; a failure leaves them out, named under
+    `order_inputs_error`), ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
     short-volume reading for D and its Alpaca pre-market volume and range for today, and the model's top 3 their SEC
     news, read at `clock()` (the real UTC time by default) when the readings start, not at `now_utc`, which sets
     only today and D (`_with_readings`, through `short_client`, `volume_client` and `news_client` or clients of
@@ -302,10 +322,14 @@ def plus5_stage(
             rows, x = _candidates(series, universe, d, names)
             chance, high = _scorers(model, scorer, high_scorer)
             counts["scored"] = len(rows)
-            kept, error = _without_splits(_ranked(rows, x, chance, high), d, splits)
+            kept, recorded, error = _without_splits(_ranked(rows, x, chance, high), d, splits)
             if error is not None:
                 counts["splits_error"] = error
-            ordered, summary = _ordered(kept[:POOL], premarket)
+            pool, error = _with_order_inputs(
+                kept[:POOL], rows, x, names, {s: series[s] for s in symbols if s in series}, d, today, recorded)
+            if error is not None:
+                counts["order_inputs_error"] = error
+            ordered, summary = _ordered(pool, premarket)
             counts.update(summary)
             listing, read = _with_readings(
                 [{"day": today, **row} for row in ordered], d, today, clock or _utc_now, short_client, volume_client,
@@ -321,4 +345,5 @@ def plus5_stage(
             counts["store_error"] = f"stored {stored} of {len(listing)} rows"
         counts["listed"] = stored
         repo.prune_plus5_picks(conn, today - KEPT)
+        repo.clear_plus5_order_inputs(conn, today - INPUTS_KEPT)
     return {"skipped": "no model yet"} if skipped else counts

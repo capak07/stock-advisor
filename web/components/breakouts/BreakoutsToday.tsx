@@ -2,14 +2,19 @@ import Link from 'next/link'
 import { K, toneOf } from '@/components/ListCells'
 import {
   ALL_TITLE,
+  HIGH_SO_FAR,
+  LIVE_LINE,
+  LIVE_TITLE,
   NONE_DAY_LINE,
   NONE_YET_LINE,
-  byHigh,
+  PRICE_NOW,
   checkLine,
   dayLabel,
+  dayList,
   endLabel,
   endPct,
   highPct,
+  lastAsOf,
   listsLine,
   seenLine,
   type BreakoutAlert,
@@ -33,9 +38,11 @@ function Pct({ value, testId }: { value: number | null; testId?: string }) {
 }
 
 /** The day's first alert, large: when and at what price it was seen, its move, where it was listed, the high since
- * and the last price (or the close once settled). */
-function First({ a }: { a: BreakoutAlert }) {
+ * and the last price (the price now while the day's checks go on, `asOf` its time when it is old; the close once
+ * settled). */
+function First({ a, live, asOf }: { a: BreakoutAlert; live: boolean; asOf: string | null }) {
   const high = highPct(a)
+  const end = a.close ?? a.lastPrice
   return (
     <div className="bo-first" data-testid="bo-first">
       <div className="label">First breakout</div>
@@ -60,16 +67,31 @@ function First({ a }: { a: BreakoutAlert }) {
           )}
         </div>
         <div>
-          <div className="label">{endLabel(a)}</div>
+          <div className="label">{endLabel(a, live)}</div>
           <Pct value={endPct(a)} testId="bo-first-end" />
-          {(a.close ?? a.lastPrice) !== null && <div className="sub">{usd((a.close ?? a.lastPrice) as number)}</div>}
+          {end !== null && <div className="sub">{`${usd(end)}${asOf === null ? '' : ` · as of ${asOf}`}`}</div>}
         </div>
       </div>
     </div>
   )
 }
 
-function Row({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean }) {
+/** The live table's Price now: the last check's price over its change since the alert, and its time when it is old. */
+function PriceNow({ a, asOf }: { a: BreakoutAlert; asOf: string | null }) {
+  const change = endPct(a)
+  if (a.lastPrice === null || change === null) return <span className="num sub">—</span>
+  return (
+    <>
+      <span className="num">{usd(a.lastPrice)}</span>
+      <div className={`sub num ${toneOf(change)}`.trimEnd()}>{`${fmtPct(change * 100)} since alert`}</div>
+      {asOf !== null && <div className="sub">{`as of ${asOf}`}</div>}
+    </>
+  )
+}
+
+/** A row of the day's table: with `live` (the day's checks go on) the high so far and the price now, `asOf` its time
+ * when it is old; else the high since the alert and the last price or the close. */
+function Row({ a, n, first, live, asOf }: { a: BreakoutAlert; n: number; first: boolean; live: boolean; asOf: string | null }) {
   return (
     <tr role="row" data-testid="bo-row">
       <td role="cell" className="ch-rk num">
@@ -92,19 +114,34 @@ function Row({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean }) {
         <span className={`num ${toneOf(a.move)}`.trimEnd()}>{fmtPct(a.move * 100)}</span>
       </td>
       <td role="cell" className="r">
-        <K>High since</K>
+        <K>{live ? HIGH_SO_FAR : 'High since'}</K>
         <Pct value={highPct(a)} />
       </td>
       <td role="cell" className="r">
-        <K>{endLabel(a)}</K>
-        <Pct value={endPct(a)} />
+        <K>{endLabel(a, live)}</K>
+        {live ? <PriceNow a={a} asOf={asOf} /> : <Pct value={endPct(a)} />}
       </td>
     </tr>
   )
 }
 
-/** Alerts in the order given, numbered from 1; `first` (the day's first alert) carries its mark. */
-function AlertTable({ alerts, first, labelledBy, testId }: { alerts: BreakoutAlert[]; first: BreakoutAlert; labelledBy: string; testId: string }) {
+/** Alerts in the order given, numbered from 1; `first` (the day's first alert) carries its mark. With `live` the last
+ * two columns are the high so far and the price now (`lastCheckAt` tells an old price from a fresh one). */
+function AlertTable({
+  alerts,
+  first,
+  live,
+  lastCheckAt,
+  labelledBy,
+  testId,
+}: {
+  alerts: BreakoutAlert[]
+  first: BreakoutAlert
+  live: boolean
+  lastCheckAt: string
+  labelledBy: string
+  testId: string
+}) {
   return (
     <table role="table" className="data-table ch-table sw-table" aria-labelledby={labelledBy} data-testid={testId}>
       <thead role="rowgroup">
@@ -118,16 +155,23 @@ function AlertTable({ alerts, first, labelledBy, testId }: { alerts: BreakoutAle
             Move
           </th>
           <th role="columnheader" className="r">
-            High since
+            {live ? HIGH_SO_FAR : 'High since'}
           </th>
           <th role="columnheader" className="r">
-            Last / close
+            {live ? PRICE_NOW : 'Last / close'}
           </th>
         </tr>
       </thead>
       <tbody role="rowgroup">
         {alerts.map((a, i) => (
-          <Row key={a.symbol} a={a} n={i + 1} first={a.symbol === first.symbol} />
+          <Row
+            key={a.symbol}
+            a={a}
+            n={i + 1}
+            first={a.symbol === first.symbol}
+            live={live}
+            asOf={live ? lastAsOf(a, lastCheckAt) : null}
+          />
         ))}
       </tbody>
     </table>
@@ -136,8 +180,9 @@ function AlertTable({ alerts, first, labelledBy, testId }: { alerts: BreakoutAle
 
 /**
  * The newest checked day: its first alert large (`alerts` comes in time order), then every alert of the day, the first
- * among them, by its high since the alert (owner 2026-12-29), and the last check's line. `live` marks a day whose
- * checks go on (the page re-reads itself every minute then).
+ * among them, and the last check's line. `live` marks a day whose checks go on (the page re-reads itself every minute
+ * then): its alerts stay in the order they came, a new one added below, each with its high so far and its price now
+ * (the last check's). Once the day is over they are listed by the high since the alert (owner 2026-12-29).
  */
 export function BreakoutsToday({ day, alerts, live }: { day: BreakoutDay; alerts: BreakoutAlert[]; live: boolean }) {
   const [first] = alerts
@@ -158,13 +203,25 @@ export function BreakoutsToday({ day, alerts, live }: { day: BreakoutDay; alerts
         </p>
       ) : (
         <>
-          <First a={first} />
+          <First a={first} live={live} asOf={live ? lastAsOf(first, day.lastCheckAt) : null} />
           {alerts.length > 1 && (
             <div className="xf-part">
               <div className="section-head ch-head">
-                <h3 id="bo-all-h">{ALL_TITLE}</h3>
+                <h3 id="bo-all-h">{live ? LIVE_TITLE : ALL_TITLE}</h3>
               </div>
-              <AlertTable alerts={byHigh(alerts)} first={first} labelledBy="bo-all-h" testId="bo-all" />
+              {live && (
+                <p className="sub ch-order" data-testid="bo-live-line">
+                  {LIVE_LINE}
+                </p>
+              )}
+              <AlertTable
+                alerts={dayList(alerts, live)}
+                first={first}
+                live={live}
+                lastCheckAt={day.lastCheckAt}
+                labelledBy="bo-all-h"
+                testId="bo-all"
+              />
             </div>
           )}
         </>

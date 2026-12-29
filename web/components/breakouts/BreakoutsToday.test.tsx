@@ -4,8 +4,12 @@ import {
   ALL_TITLE,
   BREAKOUT_RECORD,
   FIRST_ALERT,
+  HIGH_SO_FAR,
+  LIVE_LINE,
+  LIVE_TITLE,
   NONE_DAY_LINE,
   NONE_YET_LINE,
+  PRICE_NOW,
   RECORD_TITLE,
   recordRows,
   type BreakoutAlert,
@@ -69,30 +73,69 @@ const rowsOf = (html: string, testId: string) =>
     .map((r) => r.slice(r.indexOf('>') + 1).split('</tr>')[0])
 
 describe('BreakoutsToday', () => {
-  it('shows the first alert large, then every alert by its high since the alert, and the last check', () => {
-    const highs: Record<string, number | null> = { EZGO: 5.9, JUNS: 4.0, CPHI: 7.0, NCI: null }
-    const alerts = ['EZGO', 'JUNS', 'CPHI', 'NCI'].map((symbol, i) =>
-      alert({ symbol, seenAt: `2026-12-22T14:${37 + i}:05+00:00`, highAfter: highs[symbol] }),
+  const highs: Record<string, number | null> = { EZGO: 5.9, JUNS: 4.0, CPHI: 7.0, NCI: null }
+  /** Four alerts a minute apart from 9:37 AM; JUNS's last price is from 10:36 AM, five minutes before the last check. */
+  const four = () =>
+    ['EZGO', 'JUNS', 'CPHI', 'NCI'].map((symbol, i) =>
+      alert({
+        symbol,
+        seenAt: `2026-12-22T14:${37 + i}:05+00:00`,
+        highAfter: highs[symbol],
+        lastAt: symbol === 'JUNS' ? '2026-12-22T15:36:00+00:00' : '2026-12-22T15:41:00+00:00',
+      }),
     )
-    const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={alerts} live />)
+
+  it('while the day’s checks go on, shows the first alert large, then every alert in the order it came with its price now', () => {
+    const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={four()} live />)
     expect(part(html, 'bo-first-seen')).toContain('US$2.95 at 9:37 AM · open US$2.46 · US$8.0M traded')
     expect(part(html, 'bo-first-lists')).toContain('Spike watch / Flag')
     expect(part(html, 'bo-first-high')).toContain('+100.0%')
     expect(text(html)).toContain('US$5.90 at 12:45 PM')
     expect(text(html)).toContain('+19.9% from the open')
     expect(part(html, 'bo-first-end')).toContain('+80.0%')
-    // the first alert leads; the table under it has every alert, the first among them, highest since its alert first
-    expect(links(html)).toEqual(['EZGO', 'CPHI', 'EZGO', 'JUNS', 'NCI'])
-    expect(html).toContain(ALL_TITLE)
+    expect(html).toContain(`<div class="label">${PRICE_NOW}</div>`)
+    // the first alert leads; the table under it has every alert in the order it came, whatever its high
+    expect(links(html)).toEqual(['EZGO', 'EZGO', 'JUNS', 'CPHI', 'NCI'])
+    expect(html).toContain(LIVE_TITLE)
+    expect(html).toContain(LIVE_LINE)
+    expect(html).not.toContain(ALL_TITLE)
+    const heads = part(html, 'bo-all')
+    expect(heads).toContain(HIGH_SO_FAR)
+    expect(heads).toContain(PRICE_NOW)
+    expect(html).not.toContain('Last / close')
     const rows = rowsOf(html, 'bo-row')
     expect(rows).toHaveLength(4)
+    expect(rows.map((r) => text(r).trim().split(' ')[0])).toEqual(['1', '2', '3', '4'])
+    expect(rows[0]).toContain(`data-testid="bo-first-mark">${FIRST_ALERT}<`)
+    expect(html.match(/data-testid="bo-first-mark"/g)).toHaveLength(1)
+    // each row: the last check's price and its change since the alert; its time only when it is old
+    for (const r of rows) expect(text(r)).toContain('US$5.31 +80.0% since alert')
+    expect(text(rows[1])).toContain('as of 10:36 AM')
+    expect(html.match(/as of /g)).toHaveLength(1)
+    expect(html).toContain('data-testid="bo-live"')
+    expect(part(html, 'bo-check')).toContain('Last check 10:41 AM')
+  })
+
+  it('once the day is over, lists every alert by its high since the alert, the first alert marked', () => {
+    const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={four()} live={false} />)
+    expect(links(html)).toEqual(['EZGO', 'CPHI', 'EZGO', 'JUNS', 'NCI'])
+    expect(html).toContain(ALL_TITLE)
+    expect(html).not.toContain(LIVE_TITLE)
+    expect(html).not.toContain(LIVE_LINE)
+    const heads = part(html, 'bo-all')
+    expect(heads).toContain('High since')
+    expect(heads).toContain('Last / close')
+    expect(html).not.toContain(PRICE_NOW)
+    expect(html).not.toContain(HIGH_SO_FAR)
+    expect(html).not.toContain('as of ')
+    expect(html).toContain('<div class="label">Last</div>')
+    const rows = rowsOf(html, 'bo-row')
     expect(rows.map((r) => text(r).trim().split(' ')[0])).toEqual(['1', '2', '3', '4'])
     expect(rows[1]).toContain(`data-testid="bo-first-mark">${FIRST_ALERT}<`)
     expect(html.match(/data-testid="bo-first-mark"/g)).toHaveLength(1)
     expect(html).not.toContain('bo-next')
     expect(html).not.toContain('bo-later')
-    expect(html).toContain('data-testid="bo-live"')
-    expect(part(html, 'bo-check')).toContain('Last check 10:41 AM')
+    expect(html).not.toContain('bo-live')
   })
 
   it('says no breakout yet while live, and none for a past day', () => {

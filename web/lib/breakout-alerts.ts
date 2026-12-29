@@ -4,9 +4,10 @@
  * Spike watch, Pre-market movers, the night before's after-hours flags) alerts at 20% or more above its open with
  * US$300K traded; any other stock at 30% or more above its open and 25% over the last close with US$1M traded, at
  * US$0.30 or more. Each stock alerts once a day, at the price the check saw; the results count from that price. The
- * page leads with the day's first alert, then lists every alert of the day by its high since the alert, highest first
- * (owner 2026-12-29); the record lists every alert of each earlier day the same way. Display only: rule matches, not
- * picks; nothing is ordered.
+ * page leads with the day's first alert, then lists every alert of the day: while the day's checks go on, in the order
+ * they came (a new one added below) with each one's price now, the last check's; once the day is over, by the high
+ * since the alert, highest first (owner 2026-12-29). The record lists every alert of each earlier day by its high.
+ * Display only: rule matches, not picks; nothing is ordered.
  */
 import { etClock, nyTime } from './daytrade'
 import { shortDay } from './dates'
@@ -68,8 +69,14 @@ export const EMPTY_LINE = 'The first check comes at 9:30 AM New York time on the
 export const NONE_YET_LINE = 'No breakout yet.'
 export const NONE_DAY_LINE = 'No stock broke out.'
 export const RECORD_EMPTY_LINE = 'The record starts once a day with a breakout has passed.'
-/** Over the day's table: every alert, the first one among them. */
+/** Over the day's table once the day is over: every alert, the first one among them. */
 export const ALL_TITLE = 'Every alert, highest since its alert first'
+/** Over the day's table while its checks go on, and the line under it. */
+export const LIVE_TITLE = 'Every alert, in the order it came'
+export const LIVE_LINE = 'A new alert is added below. Once the day is over, the list is sorted by the high since the alert.'
+/** The live table's last two columns: the running high and the last check's price. */
+export const HIGH_SO_FAR = 'High so far'
+export const PRICE_NOW = 'Price now'
 export const RECORD_TITLE = 'Record: each day’s alerts, highest first'
 /** The mark on the day's first alert in a table sorted by the high. */
 export const FIRST_ALERT = 'First alert'
@@ -78,11 +85,14 @@ export const FIRST_ALERT_LINE = 'The first stock to break out that day: the one 
 export const RECORD_DAYS = 30
 /** A high after the alert of +20% or more (a float's 0.19999... counts). */
 const UP20 = 0.2 - 1e-9
+/** A last price read more than this long before the day's last check is shown with its time, in ms. */
+const OLD_AFTER = 3 * 60_000
 export const NOTES = [
   'Each check reads Yahoo’s last price and the day’s volume for half the list stocks (each list stock every two minutes), every stock Alpaca lists as up 25% or more, and every stock already alerted.',
   'An alert’s time and price are the check’s: what could be acted on. “First bar close” says when a one-minute bar first closed over the level, when that was earlier.',
   'High since alert counts the one-minute highs from the minute after the alert. The next morning each day is read again from Alpaca’s consolidated one-minute bars, and the close is filled in.',
-  'The alerts are listed by the high since the alert, highest first; an alert with no reading yet comes last. “First alert” marks the day’s first one.',
+  'While the day’s checks go on, its alerts are listed in the order they came, a new one added below. Price now is the last check’s price, about a minute old, with its change since the alert; its time is shown when it is more than three minutes older than the last check (a paused stock has no new trades).',
+  'Once the day is over, and in the record, the alerts are listed by the high since the alert, highest first; an alert with no reading yet comes last. “First alert” marks the day’s first one.',
   'Each stock alerts once a day; a later, higher move by the same stock is not a new alert.',
   'The morning job checks from 9:30 AM to 12:38 PM and the afternoon job from 12:38 PM to the close, so a stock that breaks out in the minutes between can be seen a few minutes late.',
   'Rule matches, not recommendations. Past days, not a forecast. Nothing is ordered.',
@@ -121,14 +131,26 @@ export function byHigh(alerts: readonly BreakoutAlert[]): BreakoutAlert[] {
   })
 }
 
+/** The day's list: while its checks go on (`live`), in the order the alerts came, so a new one is added below; once the
+ * day is over, by the high since the alert (byHigh). A new list: the one given is left as it was. */
+export const dayList = (alerts: readonly BreakoutAlert[], live: boolean): BreakoutAlert[] =>
+  live ? [...alerts].sort(alertOrder) : byHigh(alerts)
+
 /** The close (settled) or else the last price a check saw, over the alert price, minus one. */
 export function endPct(a: BreakoutAlert): number | null {
   const end = a.close ?? a.lastPrice
   return end === null ? null : end / a.alertPrice - 1
 }
 
-/** "Close" once settled with a close, else "Last". */
-export const endLabel = (a: BreakoutAlert): string => (a.close !== null ? 'Close' : 'Last')
+/** "Close" once settled with a close, else "Last": "Price now" while the day's checks go on (`live`). */
+export const endLabel = (a: BreakoutAlert, live = false): string => (a.close !== null ? 'Close' : live ? PRICE_NOW : 'Last')
+
+/** The time of an alert's last price ("10:06 AM") when it was read more than three minutes before the day's last
+ * check (no newer trade: a paused stock, or Yahoo gave no answer); null when it is fresh or there is none. */
+export function lastAsOf(a: BreakoutAlert, lastCheckAt: string): string | null {
+  if (a.lastAt === null || Date.parse(lastCheckAt) - Date.parse(a.lastAt) <= OLD_AFTER) return null
+  return etClock(a.lastAt)
+}
 
 /** "9:37 AM" and, when a bar closed over the level more than a minute before the check, " · first bar close 9:33 AM". */
 export function seenLine(a: BreakoutAlert): string {

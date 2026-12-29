@@ -4,11 +4,13 @@ import {
   alertsTallyLine,
   byHigh,
   checkLine,
+  dayList,
   endLabel,
   endPct,
   highPct,
   isLiveNow,
   isMissingBreakouts,
+  lastAsOf,
   listsLine,
   recordRows,
   recordTally,
@@ -90,7 +92,30 @@ describe('a day’s alerts by their high', () => {
   })
 })
 
+describe('the day’s list', () => {
+  it('keeps the order the alerts came in while the day’s checks go on, and is by the high once the day is over', () => {
+    const list = [
+      alert({ symbol: 'THIRD', highAfter: 4.0, seenAt: '2026-12-22T14:50:00+00:00' }),
+      alert({ symbol: 'FIRST', highAfter: 3.0 }),
+      alert({ symbol: 'SECOND', highAfter: 5.9, seenAt: '2026-12-22T14:40:00+00:00' }),
+    ]
+    expect(dayList(list, true).map((a) => a.symbol)).toEqual(['FIRST', 'SECOND', 'THIRD'])
+    expect(dayList(list, false).map((a) => a.symbol)).toEqual(['SECOND', 'THIRD', 'FIRST'])
+    expect(list[0].symbol).toBe('THIRD') // the list given is left as it was
+  })
+})
+
 describe('an alert’s lines', () => {
+  it('call the last price the price now while the day’s checks go on, and give its time only when it is old', () => {
+    expect(endLabel(alert(), true)).toBe('Price now')
+    expect(endLabel(alert({ close: 2.0 }), true)).toBe('Close')
+    const lastCheckAt = '2026-12-22T15:41:10+00:00'
+    expect(lastAsOf(alert({ lastAt: '2026-12-22T15:40:50+00:00' }), lastCheckAt)).toBeNull()
+    expect(lastAsOf(alert({ lastAt: '2026-12-22T15:38:10+00:00' }), lastCheckAt)).toBeNull() // three minutes: not old yet
+    expect(lastAsOf(alert({ lastAt: '2026-12-22T15:36:00+00:00' }), lastCheckAt)).toBe('10:36 AM')
+    expect(lastAsOf(alert({ lastAt: null }), lastCheckAt)).toBeNull()
+  })
+
   it('count the high and the end from the alert price', () => {
     expect(highPct(alert())).toBeCloseTo(5.9 / 2.95 - 1)
     expect(highPct(alert({ highAfter: null }))).toBeNull()

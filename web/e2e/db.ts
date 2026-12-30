@@ -1285,7 +1285,8 @@ export async function seedFlagNight(over: Partial<FlagNight> = {}) {
 /** One `afterhours_flags` row (its night must be seeded before it). Defaults: AH01, "Ah One Corp", on Mon 2026-11-23's
  * night: closed at US$95, met the rule on the bar ending 4:35 PM New York (its close US$104.50, 6 traded bars), listed
  * at the 4:36:20 PM cutoff at US$105 (+10.5% over the close), US$310,000 traded by the flag (read 16 minutes after the
- * bar), open, with no pullback or after-hours range reading (0038) and no 8:00 PM reading (0044). The met bar ends 80 seconds before the listing
+ * bar), open, with no pullback or after-hours range reading (0038), no 8:00 PM reading (0044) and no
+ * day's result (0048). The met bar ends 80 seconds before the listing
  * unless given. A settled row stores the high and the 9:25 AM price its changes imply (from the flag price), the high on
  * 9:25 AM minute (stored as its one-minute bar's end, 9:26 AM) unless `highAt` is given, settled at 9:51 AM New York the next day. */
 export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; metBars?: number } = {}) {
@@ -1313,6 +1314,11 @@ export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; met
     sharesOut: null,
     rsplit60: null,
     high8pm: null,
+    end925: null,
+    dayOpen: null,
+    dayHigh: null,
+    dayHighAt: null,
+    dayClose: null,
     ...over,
   }
   const resultDay = addDays(r.night, 1)
@@ -1335,7 +1341,7 @@ export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; met
     high: r.highChange === null ? null : r.listedPrice * (1 + r.highChange),
     high_at: r.highChange === null ? null : (r.highAt ?? nyAt(resultDay, '09:26').toISOString()),
     high_change: r.highChange,
-    end_925: r.endChange === null ? null : r.listedPrice * (1 + r.endChange),
+    end_925: r.end925 ?? (r.endChange === null ? null : r.listedPrice * (1 + r.endChange)),
     end_change: r.endChange,
     settled_at: r.status === 'open' ? null : nyAt(resultDay, '09:51').toISOString(),
     pullback: r.pullback,
@@ -1345,6 +1351,11 @@ export async function seedFlag(over: Partial<FlagRow> & { metPrice?: number; met
     rsplit_60: r.rsplit60,
     eight_at: r.price8pm === null ? null : nyAt(r.night, '20:16').toISOString(),
     high_8pm: r.high8pm,
+    day_open: r.dayOpen,
+    day_high: r.dayHigh,
+    day_high_at: r.dayHighAt,
+    day_close: r.dayClose,
+    day_at: r.dayOpen === null ? null : nyAt(resultDay, '16:21').toISOString(),
   })}`
 }
 

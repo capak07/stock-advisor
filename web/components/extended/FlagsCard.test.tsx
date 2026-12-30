@@ -70,6 +70,11 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   sharesOut: null,
   rsplit60: null,
   high8pm: null,
+  end925: null,
+  dayOpen: null,
+  dayHigh: null,
+  dayHighAt: null,
+  dayClose: null,
   ...over,
 })
 
@@ -89,6 +94,11 @@ const result = (over: Partial<FlagResult> = {}): FlagResult => ({
   sharesOut: null,
   rsplit60: null,
   high8pm: null,
+  end925: null,
+  dayOpen: null,
+  dayHigh: null,
+  dayHighAt: null,
+  dayClose: null,
   ...over,
 })
 

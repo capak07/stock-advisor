@@ -27,7 +27,13 @@ import {
   FLAG_UP50,
   FLAG_WIDE_RANGE_LINE,
   FLAG_WIDE_RANGE_MIN,
+  PRE_OPEN_FROM,
+  PRE_OPEN_LABEL,
+  PRE_OPEN_LINE,
+  PRE_OPEN_MIN,
   PULLED_BACK_LINE,
+  dayResult,
+  dayResultLine,
   eightPmLine,
   eightPmMark,
   eightPmRecordLine,
@@ -43,7 +49,13 @@ import {
   flagWideRangeRecordOf,
   isEightPm,
   isFlagWideRange,
+  isPreOpen,
   isPulledBack,
+  preOpenLive,
+  preOpenRecordLine,
+  preOpenRecordOf,
+  preOpenResultLine,
+  preOpenStored,
   pulledBackRecordOf,
   flagResultCell,
   flagUpCell,
@@ -53,11 +65,13 @@ import {
   flagsRereadOpen,
   flagsWaitCell,
   flagsWaitLine,
+  isMissingDay,
   isMissingFlags,
   isOvernightNow,
   sortFlags,
   tradedCell,
   type FlagNight,
+  type FlagNow,
   type FlagResult,
   type FlagRow,
 } from './afterhours-flags'
@@ -85,8 +99,12 @@ const night = (over: Partial<FlagNight> = {}): FlagNight => ({
   ...over,
 })
 
-/** A settled flag's fields the records of this file's tests leave alone: the 8 PM readings, never read (0044). */
-const NO_EIGHT = { metAt: '2026-12-07T21:35:00Z', base: 1, price8pm: null, sharesOut: null, rsplit60: null, high8pm: null }
+/** The result day's session and the 9:25 AM price, not stored (0048). */
+const NO_DAY = { end925: null, dayOpen: null, dayHigh: null, dayHighAt: null, dayClose: null }
+
+/** A settled flag's fields the records of this file's tests leave alone: the 8 PM readings, never read (0044), and the
+ * day's (0048). */
+const NO_EIGHT = { metAt: '2026-12-07T21:35:00Z', base: 1, price8pm: null, sharesOut: null, rsplit60: null, high8pm: null, ...NO_DAY }
 
 /** A made-up flag: ZF1, closed at US$1.25, met at the 4:30 PM bar, listed at 4:36 PM at US$1.42 (+13.6%), open. */
 const row = (over: Partial<FlagRow> = {}): FlagRow => ({
@@ -110,6 +128,7 @@ const row = (over: Partial<FlagRow> = {}): FlagRow => ({
   sharesOut: null,
   rsplit60: null,
   high8pm: null,
+  ...NO_DAY,
   ...over,
 })
 
@@ -132,14 +151,14 @@ describe('the numbers and the copy', () => {
     expect(FLAGS_RECORD_LINE).toBe(
       'Settled flags only, from the flag price: the highest one-minute high from the first full minute after the flag to the 9:30 AM open, and the 9:25 AM price (the last trade before the open). A stock that split is not counted, and neither is one with no price. Thin: under US$100,000 traded between the close and the flag; "All flags" also counts the flags whose dollars were never read. Past days, not a forecast.',
     )
-    expect(FLAGS_NOTES).toHaveLength(10)
+    expect(FLAGS_NOTES).toHaveLength(11)
     expect(FLAGS_NOTES[0]).toMatch(/^The rule: a five-minute close 10% or more over the 4:00 PM close/)
-    expect(FLAGS_NOTES[5]).toMatch(/^The list caught 43% of the big movers of that half /)
-    expect(FLAGS_NOTES[5]).toMatch(/ Nothing here says which flag is one of them: there is no rank, score or chance\.$/)
+    expect(FLAGS_NOTES[6]).toMatch(/^The list caught 43% of the big movers of that half /)
+    expect(FLAGS_NOTES[6]).toMatch(/ Nothing here says which flag is one of them: there is no rank, score or chance\.$/)
     expect(FLAGS_NOTES[1]).toBe(
       'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
     )
-    expect(FLAGS_NOTES[6]).toBe(
+    expect(FLAGS_NOTES[7]).toBe(
       'The rows are in the order the stocks were flagged, each new flag added at the bottom; flags first shown at the same check are sorted by "Up at flag", biggest first. The order is a sort, not a rank, score or chance.',
     )
     expect(FLAGS_STUDY_TITLE).toBe('What the test year showed')
@@ -150,18 +169,19 @@ describe('the numbers and the copy', () => {
       '8 PM pill (a separate test, 235 nights of 2025): 56% reached +20% above the 8:00 PM price before the open, against 43% of the other stocks up 40% at 8:00 PM; 75% reached +10% and 24% reached +50%; their typical 9:25 AM price was 13% under the 8:00 PM price.',
       'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
       'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
+      'By the price before the open (the 9:25 AM price over the 4:00 PM close), the share that reached +20% above the 9:30 AM open that day: up 60% or more, 51%; up 30% to 60%, 33%; up 15% to 30%, 26%; up 5% to 15%, 15%; within 5%, 14%; down 5% or more, 22%. The further up before the open, the lower the close: those up 60% or more typically closed 12% under the open.',
       'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
     ])
-    expect(FLAGS_NOTES[8]).toBe(
+    expect(FLAGS_NOTES[9]).toBe(
       'No flags from 8:00 PM to 4:00 AM, when Yahoo has no trades, or after 7:00 AM, when Pre-market movers starts. After a 1:00 PM close the list starts after 3:00 PM in winter and after 4:00 PM in summer.',
     )
-    expect(FLAGS_NOTES[9]).toBe(
+    expect(FLAGS_NOTES[10]).toBe(
       'The check after 20 nights is the test on new days: at least 20% of the flags that are not thin reaching +20% from the flag price, and a larger share than the thin ones. A night counts when its first check was by 4:35 PM.',
     )
   })
 
   it('never advises or promises', () => {
-    for (const line of [...FLAGS_NOTES, ...FLAGS_STUDY_LINES, FLAGS_LINE, FLAGS_RECORD_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
+    for (const line of [...FLAGS_NOTES, ...FLAGS_STUDY_LINES, PRE_OPEN_LINE, FLAGS_LINE, FLAGS_RECORD_LINE, AH_PAGE_LINE]) expect(line).not.toMatch(/\b(buy|sell|should|will)\b/i)
   })
 })
 
@@ -590,6 +610,131 @@ describe('8 PM (2026-12-28)', () => {
     expect(eightPmRecordLine(eightPmRecordOf(settled))).toBe('8 PM: 2 of 3 reached +20% above the 8:00 PM price; others up 40%: 1 of 4')
     expect(eightPmRecordLine(eightPmRecordOf([]))).toBe('8 PM: none settled yet')
     expect(eightPmRecordLine(eightPmRecordOf([e({ high8pm: null })]))).toBe('8 PM: none settled yet')
+  })
+})
+
+describe('Pre-market +30% and the day from the open (2026-12-29)', () => {
+  /** A settled flag closed at US$1.00, at US$1.34 at 9:25 AM; its day opened at US$1.25, high in the 10:10 AM bar. */
+  const s = (over: Partial<FlagRow> = {}): FlagRow =>
+    row({
+      base: 1,
+      status: 'settled',
+      highChange: 0.2,
+      endChange: 0.1,
+      end925: 1.34,
+      dayOpen: 1.25,
+      dayHigh: 1.765,
+      dayHighAt: iso('2026-12-08', '10:15'),
+      dayClose: 1.1,
+      ...over,
+    })
+  const price = (change: number, over: object = {}): FlagNow => ({ kind: 'price', price: 1, change, ...over })
+
+  it('pins the numbers and the copy of the design', () => {
+    expect([PRE_OPEN_MIN, PRE_OPEN_FROM]).toEqual([0.3, 540])
+    expect(PRE_OPEN_LABEL).toBe('Pre-market +30%')
+    expect(PRE_OPEN_LINE).toBe(
+      'Pre-market +30%: the last trade before the open was 30% or more over the 4:00 PM close (live from 9:00 AM New York time, then fixed at the 9:25 AM price). On a year of nights (Dec 2025 to Dec 2026, 8,278 flags), such flags reached +20% above the 9:30 AM open that day on 40%, the others on 17%, in every quarter; their typical close was 8% under the open, against 1% under. Past days, not a forecast.',
+    )
+    expect(FLAGS_NOTES[5]).toBe(
+      'The Pre-market +30% pill marks a flag whose last trade before the open was 30% or more over the 4:00 PM close: live from 9:00 AM New York time, then fixed at the 9:25 AM price once the flag is settled. Between the 9:30 AM open and the 9:51 AM settle it is not shown. "From the open" is the regular session’s high and close over its 9:30 AM open, stored after the close. It is a mark, not a pick: in the test such flags ran higher from the open and also closed lower.',
+    )
+  })
+
+  it('reads the stored 9:25 AM price over the close, only once settled', () => {
+    expect(preOpenStored(s())).toBeCloseTo(0.34, 10)
+    expect(preOpenStored(s({ end925: 0.9 }))).toBeCloseTo(-0.1, 10)
+    for (const status of ['open', 'void', 'no_price'] as const) expect(preOpenStored(s({ status }))).toBeNull()
+    expect(preOpenStored(s({ end925: null }))).toBeNull()
+    expect(preOpenStored(s({ base: 0 }))).toBeNull()
+  })
+
+  it('marks +30% exactly, not +29.99%, and never without a reading', () => {
+    expect(isPreOpen(0.3)).toBe(true)
+    expect(isPreOpen(preOpenStored(s({ base: 1.1, end925: 1.43 })))).toBe(true) // exactly +30%, a hair off in floating point
+    expect(isPreOpen(1.3 / 1 - 1)).toBe(true)
+    expect(isPreOpen(0.2999)).toBe(false)
+    expect(isPreOpen(null)).toBe(false)
+  })
+
+  it('reads the latest trade over the close from Price now, from 9:00 to before 9:30 AM on the result day only', () => {
+    const flag = { listedMove: 0.136 }
+    const live = (at: string, cell: FlagNow = price(0.2)) => preOpenLive(flag, cell, at, '2026-12-08')
+    for (const at of ['09:00', '09:29']) expect(live(iso('2026-12-08', at))).toBeCloseTo(1.2 * 1.136 - 1, 10)
+    for (const at of ['04:00', '08:59', '09:30', '10:00', '21:10']) expect(live(iso('2026-12-08', at))).toBeNull()
+    expect(live(iso('2026-12-07', '21:10'))).toBeNull() // the night before
+    expect(live(iso('2026-12-07', '09:10'))).toBeNull() // the same clock on another day
+    // New York's clock in summer too: 9:00 AM is 13:00 UTC
+    expect(preOpenLive(flag, price(0.2), '2026-07-07T13:00:00Z', '2026-07-07')).not.toBeNull()
+    expect(preOpenLive(flag, price(0.2), '2026-07-07T12:59:00Z', '2026-07-07')).toBeNull()
+  })
+
+  it('never reads an overnight trade or a cell without a price', () => {
+    const at = iso('2026-12-08', '09:10')
+    expect(preOpenLive({ listedMove: 0.5 }, price(0.2, { overnightAt: iso('2026-12-08', '03:50') }), at, '2026-12-08')).toBeNull()
+    for (const kind of ['blank', 'wait', 'over', 'none', 'no_trade'] as const)
+      expect(preOpenLive({ listedMove: 0.5 }, { kind }, at, '2026-12-08')).toBeNull()
+  })
+
+  it('stays over the close as a split left it (JEM, 2026-12-29)', () => {
+    // closed at US$0.2476, flagged at US$0.3354; a 1-for-20 reverse split that morning; US$5.88 is +18.7% over US$4.952
+    const flagged = row({ night: '2026-12-28', listedAt: iso('2026-12-28', '17:31'), listedPrice: 0.3354, base: 0.2476, listedMove: 0.3354 / 0.2476 - 1 })
+    const at = iso('2026-12-29', '09:06')
+    const split = { day: '2026-12-29', numerator: 1, denominator: 20 }
+    const cell = flagNow(flagged, { price: 5.88, dayHigh: null, open: null, at: iso('2026-12-29', '09:05'), split }, { asked: true, updates: 'minute', answeredAt: Date.parse(at) })
+    expect(cell).toMatchObject({ kind: 'price', split: '1-for-20' })
+    const move = preOpenLive(flagged, cell, at, '2026-12-29')
+    expect(move).toBeCloseTo(5.88 / (0.2476 * 20) - 1, 10)
+    expect(isPreOpen(move)).toBe(false)
+  })
+
+  it('says the stored reading in one line', () => {
+    expect(preOpenResultLine(0.34)).toBe('9:25 AM +34.0% over the close')
+    expect(preOpenResultLine(-0.051)).toBe('9:25 AM −5.1% over the close')
+  })
+
+  it("reads the day's result from the open, with the start of the high's five-minute bar as its time", () => {
+    const day = dayResult(s())
+    expect(day?.high).toBeCloseTo(0.412, 10)
+    expect(day?.close).toBeCloseTo(-0.12, 10)
+    expect(day?.highAt).toBe(iso('2026-12-08', '10:15'))
+    expect(dayResultLine(s())).toBe('From the open: high +41.2% at 10:10 AM · close −12.0%')
+    expect(dayResultLine(s({ dayHighAt: null }))).toBe('From the open: high +41.2% · close −12.0%')
+    for (const over of [{ dayOpen: 0 }, { dayOpen: null }, { dayHigh: null }, { dayClose: null }]) {
+      expect(dayResult(s(over))).toBeNull()
+      expect(dayResultLine(s(over))).toBeNull()
+    }
+  })
+
+  it('counts the marked flags reaching +20% above the open against the others', () => {
+    const settled: FlagResult[] = [
+      s({ dayHigh: 1.5 }), // exactly +20%
+      s({ dayHigh: 1.49 }),
+      s({ end925: 1.3, dayHigh: 2 }), // exactly +30% before the open
+      s({ end925: 1.29, dayHigh: 1.6 }),
+      s({ end925: 0.9, dayHigh: 1.3, highChange: 0.9 }), // from the open, never from the flag price
+      s({ end925: null, dayHigh: 2 }), // no reading: on neither side
+      s({ dayOpen: null, dayHigh: null, dayClose: null }), // no day result: on neither side
+      s({ end925: 1.1, dayOpen: null }),
+    ]
+    expect(preOpenRecordOf(settled)).toEqual({ pill: { hit: 2, of: 3 }, others: { hit: 1, of: 2 } })
+    expect(preOpenRecordLine(preOpenRecordOf(settled))).toBe(
+      'Pre-market +30%: 2 of 3 reached +20% above the open that day; the others, 1 of 2.',
+    )
+    expect(preOpenRecordLine({ pill: { hit: 12, of: 31 }, others: { hit: 400, of: 2_500 } })).toBe(
+      'Pre-market +30%: 12 of 31 reached +20% above the open that day; the others, 400 of 2,500.',
+    )
+    expect(preOpenRecordLine(preOpenRecordOf([]))).toBe('Pre-market +30%: no day result stored yet.')
+    expect(preOpenRecordLine(preOpenRecordOf([s({ dayOpen: null })]))).toBe('Pre-market +30%: no day result stored yet.')
+  })
+
+  it('knows a missing day column (0048 not applied), and only that', () => {
+    for (const c of ['day_open', 'day_high', 'day_high_at', 'day_close'])
+      expect(isMissingDay({ code: '42703', message: `column afterhours_flags.${c} does not exist` })).toBe(true)
+    expect(isMissingDay({ code: '42703', message: 'column afterhours_flags.high_8pm does not exist' })).toBe(false)
+    expect(isMissingDay({ code: '42703', message: 'column afterhours_flag_nights.result_day does not exist' })).toBe(false)
+    expect(isMissingDay({ code: '42501', message: 'permission denied for day_open' })).toBe(false)
+    expect(isMissingDay(null)).toBe(false)
   })
 })
 

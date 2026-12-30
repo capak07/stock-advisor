@@ -87,6 +87,11 @@ const ROW = {
   shares_out: null,
   rsplit_60: null,
   high_8pm: null,
+  end_925: null,
+  day_open: null,
+  day_high: null,
+  day_high_at: null,
+  day_close: null,
 }
 
 /** Flagged earlier than ROW, at a bigger move: shown above it. */
@@ -108,6 +113,11 @@ const SETTLED_ROW = {
   shares_out: '1200000',
   rsplit_60: false,
   high_8pm: '3.15',
+  end_925: '1.3064',
+  day_open: '1.31',
+  day_high: '1.85',
+  day_high_at: '2026-12-08T15:15:00+00:00',
+  day_close: '1.15',
 }
 
 /** The settled query's columns only. */
@@ -126,6 +136,11 @@ const RESULT = {
   shares_out: null,
   rsplit_60: true,
   high_8pm: '3.15',
+  end_925: '1.3064',
+  day_open: '1.31',
+  day_high: '1.85',
+  day_high_at: '2026-12-08T15:15:00+00:00',
+  day_close: '1.15',
 }
 
 describe('loadFlags', () => {
@@ -206,6 +221,11 @@ describe('loadFlags', () => {
       sharesOut: null,
       rsplit60: null,
       high8pm: null,
+      end925: null,
+      dayOpen: null,
+      dayHigh: null,
+      dayHighAt: null,
+      dayClose: null,
     })
     expect(flags?.nights[0].rows[0].name).toBeNull()
     expect(flags?.nights[1].rows[0]).toMatchObject({
@@ -221,6 +241,11 @@ describe('loadFlags', () => {
       sharesOut: 1_200_000,
       rsplit60: false,
       high8pm: 3.15,
+      end925: 1.3064,
+      dayOpen: 1.31,
+      dayHigh: 1.85,
+      dayHighAt: '2026-12-08T15:15:00+00:00',
+      dayClose: 1.15,
     })
     expect(flags?.settled).toEqual([
       {
@@ -238,6 +263,11 @@ describe('loadFlags', () => {
         sharesOut: null,
         rsplit60: true,
         high8pm: 3.15,
+        end925: 1.3064,
+        dayOpen: 1.31,
+        dayHigh: 1.85,
+        dayHighAt: '2026-12-08T15:15:00+00:00',
+        dayClose: 1.15,
       },
     ])
     expect(flags?.allNights.map((n) => [n.night, n.settledAt])).toEqual([
@@ -255,17 +285,49 @@ describe('loadFlags', () => {
     expect(of(1, 'order')).toEqual([['night', { ascending: false }], ['symbol']])
     expect(String(of(1, 'select')[0][0])).toContain('dollars_by_flag')
     expect(String(of(1, 'select')[0][0])).toContain('high_change, high_at, end_change')
-    expect(String(of(1, 'select')[0][0])).toMatch(/, pullback, ah_range, price_8pm, shares_out, rsplit_60, high_8pm$/)
+    expect(String(of(1, 'select')[0][0])).toMatch(/, pullback, ah_range, price_8pm, shares_out, rsplit_60, high_8pm, end_925, day_open, day_high, day_high_at, day_close$/)
     expect(of(1, 'range')).toEqual([[0, 999]])
     // every settled flag, as the record reads it
     expect(of(2, 'eq')).toEqual([['status', 'settled']])
     expect(of(2, 'select')).toEqual([
-      ['night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range, met_at, base, price_8pm, shares_out, rsplit_60, high_8pm'],
+      ['night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range, met_at, base, price_8pm, shares_out, rsplit_60, high_8pm, end_925, day_open, day_high, day_high_at, day_close'],
     ])
     expect(of(2, 'order')).toEqual([['night', { ascending: false }], ['symbol']])
     expect(of(2, 'range')).toEqual([[0, 999]])
     // every night, paged
     expect(of(3, 'order')).toEqual([['night', { ascending: false }]])
     expect(of(3, 'range')).toEqual([[0, 999]])
+  })
+
+  it("reads the flags without the day's columns while they are missing (migration 0048 not applied yet)", async () => {
+    const missing = { data: null, error: { code: '42703', message: 'column afterhours_flags.day_open does not exist' } }
+    const without = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith('day_')))
+    const { client, calls } = fakeClient({
+      afterhours_flag_nights: [
+        { data: [EARLIER], error: null },
+        { data: [EARLIER], error: null },
+      ],
+      afterhours_flags: [missing, missing, { data: [without(SETTLED_ROW)], error: null }, { data: [without(RESULT)], error: null }],
+    })
+    const flags = await loadFlags(client)
+    const none = { end925: 1.3064, dayOpen: null, dayHigh: null, dayHighAt: null, dayClose: null }
+    expect(flags?.nights[0].rows).toHaveLength(1)
+    expect(flags?.nights[0].rows[0]).toMatchObject({ symbol: 'ZF9', highChange: -0.02, high8pm: 3.15, ...none })
+    expect(flags?.settled).toHaveLength(1)
+    expect(flags?.settled[0]).toMatchObject({ highChange: -0.02, high8pm: 3.15, ...none })
+    const selects = calls.filter((c) => c.table === 'afterhours_flags' && c.method === 'select').map((c) => String(c.args[0]))
+    expect(selects.map((columns) => /day_/.test(columns))).toEqual([true, true, false, false])
+    expect(selects.every((columns) => columns.includes('end_925'))).toBe(true)
+  })
+
+  it('throws any other error of the flags, asked once', async () => {
+    for (const error of [{ code: '42703', message: 'column afterhours_flags.high_8pm does not exist' }, { code: '42501', message: 'permission denied' }]) {
+      const { client, calls } = fakeClient({
+        afterhours_flag_nights: [{ data: [EARLIER], error: null }],
+        afterhours_flags: [{ data: null, error }],
+      })
+      await expect(loadFlags(client)).rejects.toThrow(error.message)
+      expect(calls.filter((c) => c.table === 'afterhours_flags' && c.method === 'select')).toHaveLength(2) // the rows and the record's
+    }
   })
 })

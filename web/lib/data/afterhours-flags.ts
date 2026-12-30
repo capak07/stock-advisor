@@ -1,5 +1,5 @@
 import 'server-only'
-import { isMissingFlags, sortFlags, type FlagNight, type FlagResult, type FlagRow, type FlagStatus, type FlagsData } from '../afterhours-flags'
+import { isMissingDay, isMissingFlags, sortFlags, type FlagNight, type FlagResult, type FlagRow, type FlagStatus, type FlagsData } from '../afterhours-flags'
 import type { Supabase } from '../supabase/server'
 import { fetchAll } from './fetch'
 
@@ -52,6 +52,12 @@ type RowDb = {
   shares_out: unknown
   rsplit_60: boolean | null
   high_8pm: unknown
+  end_925: unknown
+  /** The day's columns (0048): absent while the migration is not applied. */
+  day_open?: unknown
+  day_high?: unknown
+  day_high_at?: string | null
+  day_close?: unknown
 }
 
 type ResultDb = Pick<
@@ -70,19 +76,27 @@ type ResultDb = Pick<
   | 'shares_out'
   | 'rsplit_60'
   | 'high_8pm'
+  | 'end_925'
+  | 'day_open'
+  | 'day_high'
+  | 'day_high_at'
+  | 'day_close'
 >
 
 const NIGHT_COLUMNS =
   'night, result_day, close_at, builds, first_cutoff, last_cutoff, universe, answered, in_band, flagged, dropped_split, partial, alpaca, settled_at'
 
-/** What a row shows: never the met price, the high's price, or when the dollars or the 8:00 PM reading were read; the
+/** The result day's session (0048), read with the columns below; left out while the migration is not applied. */
+const DAY_COLUMNS = 'day_open, day_high, day_high_at, day_close'
+
+/** What a row shows: never the met price, the high's price, or when the dollars, the 8:00 PM reading or the day were read; the
  * high's time since 2026-12-21. */
 const ROW_COLUMNS =
-  'night, symbol, name, base, met_at, listed_at, listed_price, listed_move, sip_listed_price, dollars_by_flag, status, high_change, high_at, end_change, pullback, ah_range, price_8pm, shares_out, rsplit_60, high_8pm'
+  'night, symbol, name, base, met_at, listed_at, listed_price, listed_move, sip_listed_price, dollars_by_flag, status, high_change, high_at, end_change, pullback, ah_range, price_8pm, shares_out, rsplit_60, high_8pm, end_925'
 
-/** What the record, the check and the Pulled back, Wide range and 8 PM records read of a settled flag. */
+/** What the record, the check and the pills' records read of a settled flag. */
 const RESULT_COLUMNS =
-  'night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range, met_at, base, price_8pm, shares_out, rsplit_60, high_8pm'
+  'night, listed_price, sip_listed_price, dollars_by_flag, high_change, end_change, pullback, ah_range, met_at, base, price_8pm, shares_out, rsplit_60, high_8pm, end_925'
 
 const toNight = (d: NightDb): FlagNight => ({
   night: d.night,
@@ -116,6 +130,11 @@ const toResult = (r: ResultDb): FlagResult => ({
   sharesOut: num(r.shares_out),
   rsplit60: r.rsplit_60 ?? null,
   high8pm: num(r.high_8pm),
+  end925: num(r.end_925),
+  dayOpen: num(r.day_open),
+  dayHigh: num(r.day_high),
+  dayHighAt: r.day_high_at ?? null,
+  dayClose: num(r.day_close),
 })
 
 const toRow = (r: RowDb): FlagRow => ({
@@ -139,13 +158,37 @@ const toRow = (r: RowDb): FlagRow => ({
   sharesOut: num(r.shares_out),
   rsplit60: r.rsplit_60 ?? null,
   high8pm: num(r.high_8pm),
+  end925: num(r.end_925),
+  dayOpen: num(r.day_open),
+  dayHigh: num(r.day_high),
+  dayHighAt: r.day_high_at ?? null,
+  dayClose: num(r.day_close),
 })
+
+type FlagsAnswer = PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>
+
+/** Every row of a flags query with `columns` and the day's; without the day's when the database lacks them (migration
+ * 0048 not applied yet). Any other error throws. */
+async function fetchWithDay(columns: string, page: (columns: string, from: number, to: number) => FlagsAnswer): Promise<unknown[]> {
+  let dayMissing = false
+  const read = (wanted: string) =>
+    fetchAll<unknown>(async (from, to) => {
+      const answer = await page(wanted, from, to)
+      if (isMissingDay(answer.error)) dayMissing = true
+      return answer
+    })
+  return read(`${columns}, ${DAY_COLUMNS}`).catch((error: unknown) => {
+    if (!dayMissing) throw error
+    return read(columns)
+  })
+}
 
 /**
  * The After-hours flags card: the newest 7 nights with their flags (in lib/afterhours-flags sortFlags order: the move at
  * the flag, biggest first; the query's order only pages them), every settled flag for the record and every night for
  * the 20-night check, each read in full a page at a time. Null when the tables are missing (migration 0035 not applied
- * yet): the page then shows the rest as before. Any other error throws.
+ * yet): the page then shows the rest as before. Before migration 0048 the flags load without the day's result. Any other
+ * error throws.
  */
 export async function loadFlags(supabase: Supabase): Promise<FlagsData | null> {
   const newest = await supabase.from('afterhours_flag_nights').select(NIGHT_COLUMNS).order('night', { ascending: false }).limit(NIGHTS)
@@ -156,19 +199,19 @@ export async function loadFlags(supabase: Supabase): Promise<FlagsData | null> {
   const nights = (newest.data as NightDb[]).map(toNight)
   if (nights.length === 0) return { nights: [], settled: [], allNights: [] }
   const [rows, settled, everyNight] = await Promise.all([
-    fetchAll((from, to) =>
+    fetchWithDay(ROW_COLUMNS, (columns, from, to) =>
       supabase
         .from('afterhours_flags')
-        .select(ROW_COLUMNS)
+        .select(columns)
         .in('night', nights.map((n) => n.night))
         .order('night', { ascending: false })
         .order('symbol')
         .range(from, to),
     ),
-    fetchAll((from, to) =>
+    fetchWithDay(RESULT_COLUMNS, (columns, from, to) =>
       supabase
         .from('afterhours_flags')
-        .select(RESULT_COLUMNS)
+        .select(columns)
         .eq('status', 'settled')
         .order('night', { ascending: false })
         .order('symbol')

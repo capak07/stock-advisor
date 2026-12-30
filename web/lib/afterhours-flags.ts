@@ -7,10 +7,11 @@
  * pill (`FLAGS_STUDY_LINES`), with the move over the close at the flag ("Up at flag"), the dollars traded by the flag
  * (thin under US$100,000, marked, never hidden), Price now from the flag price until the 9:30 AM open, and once settled
  * from 9:50 AM on D the highest one-minute high from the first whole minute after the flag to the open and the 9:25 AM
- * price, both from the flag price; then the record of settled flags, the check after 20 nights, the earlier nights and
- * the notes. A flag is a
+ * price, both from the flag price, with the 9:25 AM price over the close (live from 9:00 AM under Price now, marked at
+ * +30%) and, after D's close, the day's high and close from the 9:30 AM open; then the record of settled flags, the check
+ * after 20 nights, the earlier nights and the notes. A flag is a
  * rule match, not a recommendation: the order is a sort, with no rank, score or chance, and nothing places an order.
- * Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md
+ * Specs: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md, 2026-12-29-flags-pre-open-design.md
  */
 
 import { etClock, nyTime } from './daytrade'
@@ -94,6 +95,15 @@ export interface FlagRow {
   rsplit60: boolean | null
   /** The highest one-minute high from 8:00 PM to D's 9:30 AM open, set by the settle; null before, or without a trade. */
   high8pm: number | null
+  /** The 9:25 AM price: the last trade before D's open (the flag price without one), set by the settle. */
+  end925: number | null
+  /** D's regular session (0048): its 9:30 AM open, its highest five-minute high and its close; null until read after D's
+   * close, and for a stock without a trade that session. */
+  dayOpen: number | null
+  dayHigh: number | null
+  dayClose: number | null
+  /** The end of the five-minute bar with that high (ISO). */
+  dayHighAt: string | null
 }
 
 /** A settled flag, as the record and the check read it. */
@@ -113,6 +123,11 @@ export type FlagResult = Pick<
   | 'sharesOut'
   | 'rsplit60'
   | 'high8pm'
+  | 'end925'
+  | 'dayOpen'
+  | 'dayHigh'
+  | 'dayHighAt'
+  | 'dayClose'
 >
 
 /** What the card reads (lib/data/afterhours-flags.ts loadFlags). Newest night first; `rows` in `sortFlags` order. */
@@ -148,6 +163,10 @@ export const EIGHT_PM_MOVE_MIN = 0.4
 export const EIGHT_PM_SHARES_MAX = 5_000_000
 /** 8 PM: the rule met on the night's own day by 7:45 PM New York (minutes after midnight). */
 export const EIGHT_PM_FLAG_BY = 19 * 60 + 45
+/** Pre-market +30% (2026-12-29): the price before the open at least this far over the 4:00 PM close. */
+export const PRE_OPEN_MIN = 0.3
+/** The live reading starts at 9:00 AM New York on the result day (minutes after midnight). */
+export const PRE_OPEN_FROM = 9 * 60
 
 /** The server action that prices a night's flags (Task 6), for the first `NOW_MAX` symbols as shown. */
 export type RefreshFlagsNow = (symbols: string[], night: string, resultDay: string) => Promise<NowResult>
@@ -171,12 +190,17 @@ export const FLAG_WIDE_RANGE_LINE =
 export const EIGHT_PM_LABEL = '8 PM'
 export const EIGHT_PM_LINE =
   '8 PM: flagged by 7:45 PM, 40% or more over the 4:00 PM close at 8:00 PM, and either 5 million shares or fewer outstanding or a reverse split in the last 60 trading days. On 235 nights of 2025 such stocks reached +20% above the 8:00 PM price before the open on 56%, against 43% of the other stocks up 40% at 8:00 PM; their typical 9:25 AM price was 13% under it. Past days, not a forecast.'
+/** The Pre-market +30% pill's name, and its tooltip (2026-12-29). */
+export const PRE_OPEN_LABEL = 'Pre-market +30%'
+export const PRE_OPEN_LINE =
+  'Pre-market +30%: the last trade before the open was 30% or more over the 4:00 PM close (live from 9:00 AM New York time, then fixed at the 9:25 AM price). On a year of nights (Dec 2025 to Dec 2026, 8,278 flags), such flags reached +20% above the 9:30 AM open that day on 40%, the others on 17%, in every quarter; their typical close was 8% under the open, against 1% under. Past days, not a forecast.'
 export const FLAGS_NOTES: readonly string[] = [
   'The rule: a five-minute close 10% or more over the 4:00 PM close, on at least 2 of the last 3 traded bars, from the 5th traded bar after the close on. A stock is flagged once a night and stays listed whatever it does next.',
   'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
   'Tested on 250 nights (Dec 2025 to Dec 2026). On the second half, 23.5% of flags reached +20% from the flag price and 8.9% reached +50%; the typical high was +6% and the typical 9:25 AM price 8% under the flag price. Most flags fade.',
   'Thin flags did worse in the test: 12.5% reached +20%, against 28.4% of the rest. They are marked, not hidden: a thin flag can still run. The dollars come from consolidated bars that arrive about 16 minutes late, so a new flag says "checking" first.',
   "The 8 PM pill marks a stock flagged by 7:45 PM that was 40% or more over the 4:00 PM close at 8:00 PM, with either 5 million shares or fewer outstanding or a reverse split in the last 60 trading days. It appears from about 8:15 PM. The share counts are Yahoo's and can be out of date after a share sale. In the test, selling at +20% above the 8:00 PM price, or else at 9:25 AM, lost money after costs.",
+  'The Pre-market +30% pill marks a flag whose last trade before the open was 30% or more over the 4:00 PM close: live from 9:00 AM New York time, then fixed at the 9:25 AM price once the flag is settled. Between the 9:30 AM open and the 9:51 AM settle it is not shown. "From the open" is the regular session’s high and close over its 9:30 AM open, stored after the close. It is a mark, not a pick: in the test such flags ran higher from the open and also closed lower.',
   'The list caught 43% of the big movers of that half (up 50% or more from the close to the pre-market high) with at least half of the move still ahead. Nothing here says which flag is one of them: there is no rank, score or chance.',
   'The rows are in the order the stocks were flagged, each new flag added at the bottom; flags first shown at the same check are sorted by "Up at flag", biggest first. The order is a sort, not a rank, score or chance.',
   'Unlike the movers lists removed on Dec 9, this rule was tested on a year of nights, it flags the first moment a stock qualifies, and its record counts from the flag price.',
@@ -188,7 +212,8 @@ export const FLAGS_NOTES: readonly string[] = [
  * The box above the newest night's list (owner 2026-12-22): what the test year (250 nights, the flag_order study's
  * 7,840 flags) showed by flag time, by pill and by the move at the flag, each as the share reaching +20% above the flag
  * price (the high after the flag); the pills' figures are their spec's (2026-12-19), and the 8 PM pill's are from a test
- * of its own, over 2025 and from the 8:00 PM price (2026-12-28). Past days, not a forecast.
+ * of its own, over 2025 and from the 8:00 PM price (2026-12-28); the price before the open is from the same year's nights,
+ * judged from the 9:30 AM open (2026-12-29). Past days, not a forecast.
  */
 export const FLAGS_STUDY_TITLE = 'What the test year showed'
 export const FLAGS_STUDY_LABEL = '250 nights, Dec 2025 to Dec 2026 · reached +20% above the flag price'
@@ -198,6 +223,7 @@ export const FLAGS_STUDY_LINES: readonly string[] = [
   '8 PM pill (a separate test, 235 nights of 2025): 56% reached +20% above the 8:00 PM price before the open, against 43% of the other stocks up 40% at 8:00 PM; 75% reached +10% and 24% reached +50%; their typical 9:25 AM price was 13% under the 8:00 PM price.',
   'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
   'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
+  'By the price before the open (the 9:25 AM price over the 4:00 PM close), the share that reached +20% above the 9:30 AM open that day: up 60% or more, 51%; up 30% to 60%, 33%; up 15% to 30%, 26%; up 5% to 15%, 15%; within 5%, 14%; down 5% or more, 22%. The further up before the open, the lower the close: those up 60% or more typically closed 12% under the open.',
   'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
 ]
 
@@ -591,10 +617,80 @@ export const eightPmRecordLine = (t: FlagPillTally): string => {
   return `${EIGHT_PM_LABEL}: ${n(t.withUp20)} of ${n(t.with)} reached +${pct(FLAG_UP20)}% above the 8:00 PM price; others up ${pct(EIGHT_PM_MOVE_MIN)}%: ${n(t.othersUp20)} of ${n(t.others)}`
 }
 
-// ---------- The check after 20 nights ----------
+// ---------- Before the open, and the day from the open (2026-12-29) ----------
 
 /** `hit` of `of`. */
 export type Share = { hit: number; of: number }
+
+/** The 9:25 AM price over the 4:00 PM close, minus one; null without either. */
+const overClose = (r: Pick<FlagRow, 'end925' | 'base'>): number | null =>
+  r.end925 === null || !(r.base > 0) ? null : r.end925 / r.base - 1
+
+/** The stored reading: the 9:25 AM price over the 4:00 PM close, minus one; null unless settled with both. */
+export const preOpenStored = (row: Pick<FlagRow, 'status' | 'end925' | 'base'>): number | null =>
+  row.status === 'settled' ? overClose(row) : null
+
+/**
+ * The live reading from a Price now cell: only a `price` cell that is not an overnight trade, answered (`at`, ISO) on the
+ * result day from 9:00 AM to before 9:30 AM New York: the latest trade over the close, minus one. It is the cell's change
+ * from the flag price times the flag price's own move over the close, so it stays right after a split (the change is
+ * already from the flag price as the split left it).
+ */
+export function preOpenLive(row: Pick<FlagRow, 'listedMove'>, cell: FlagNow, at: string, resultDay: string): number | null {
+  if (cell.kind !== 'price' || cell.overnightAt !== undefined) return null
+  const t = nyTime(at)
+  if (t.day !== resultDay || t.minutes < PRE_OPEN_FROM || t.minutes >= SESSION_OPEN) return null
+  return (1 + cell.change) * (1 + row.listedMove) - 1
+}
+
+/** Whether a reading carries the Pre-market +30% pill (exactly +30% does). A rule match, not a recommendation. */
+export const isPreOpen = (move: number | null): boolean => move !== null && move >= PRE_OPEN_MIN - EPS
+
+/** The stored reading in words: "9:25 AM +34.0% over the close". */
+export const preOpenResultLine = (move: number): string => `9:25 AM ${fmtPct(move * 100)} over the close`
+
+/** What the day's result reads of a flag. */
+type Day = Pick<FlagRow, 'dayOpen' | 'dayHigh' | 'dayHighAt' | 'dayClose'>
+
+/** The day's result from the 9:30 AM open: the regular session's high and close over it, minus one, and the end of the
+ * high's bar; null unless the open is over 0 and both are known. */
+export function dayResult(row: Day): { high: number; highAt: string | null; close: number } | null {
+  if (row.dayOpen === null || !(row.dayOpen > 0) || row.dayHigh === null || row.dayClose === null) return null
+  return { high: row.dayHigh / row.dayOpen - 1, highAt: row.dayHighAt, close: row.dayClose / row.dayOpen - 1 }
+}
+
+/** "From the open: high +41.2% at 10:10 AM · close −12.0%": the time is when the high's five-minute bar began (it is stored
+ * as the bar's end), New York time; null without a day result. */
+export function dayResultLine(row: Day): string | null {
+  const day = dayResult(row)
+  if (day === null) return null
+  const at = day.highAt === null ? '' : ` at ${etClock(new Date(Date.parse(day.highAt) - BAR_MS).toISOString())}`
+  return `From the open: high ${fmtPct(day.high * 100)}${at} · close ${fmtPct(day.close * 100)}`
+}
+
+/** The Pre-market +30% pill's record: the settled flags with a stored reading and a day result, with the pill and
+ * without, each reaching +20% above the 9:30 AM open that day (never above the flag price). */
+export function preOpenRecordOf(settled: FlagResult[]): { pill: Share; others: Share } {
+  const t = flagPillRecordOf(
+    settled,
+    (r) => {
+      const move = overClose(r)
+      return move === null || dayResult(r) === null ? null : isPreOpen(move)
+    },
+    (r) => (dayResult(r)?.high ?? -1) >= FLAG_UP20 - EPS,
+  )
+  return { pill: { hit: t.withUp20, of: t.with }, others: { hit: t.othersUp20, of: t.others } }
+}
+
+/** "Pre-market +30%: 12 of 31 reached +20% above the open that day; the others, 40 of 250."; with no flag on either side
+ * "Pre-market +30%: no day result stored yet." */
+export function preOpenRecordLine(t: { pill: Share; others: Share }): string {
+  if (t.pill.of + t.others.of === 0) return `${PRE_OPEN_LABEL}: no day result stored yet.`
+  const share = (s: Share) => `${s.hit.toLocaleString('en-CA')} of ${s.of.toLocaleString('en-CA')}`
+  return `${PRE_OPEN_LABEL}: ${share(t.pill)} reached +${Math.round(FLAG_UP20 * 100)}% above the open that day; the others, ${share(t.others)}.`
+}
+
+// ---------- The check after 20 nights ----------
 
 /** Until 20 nights are counted, how many are; then the settled flags over them (`flags`, read or not), the not-thin and
  * thin shares reaching +20%, and the cross-check. */
@@ -668,7 +764,15 @@ export function flagCheckLine(check: FlagCheck): string {
   return `${check.kind === 'passed' ? 'Passed' : 'Failed'} after ${FLAG_CHECK_NIGHTS} nights: ${result} ${cross}${review} Past days, not a forecast.`
 }
 
-// ---------- Missing tables ----------
+// ---------- Missing tables and columns ----------
+
+/** Migration 0048 not applied yet: a "missing column" error naming one of the day's columns. The page then shows the
+ * flags without the day's result. */
+export function isMissingDay(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return code === '42703' && typeof message === 'string' && /\bday_(open|high|close)/.test(message)
+}
 
 /**
  * Migration 0035 not applied yet: a Postgres or PostgREST "missing table" error naming the flags' tables. The page then

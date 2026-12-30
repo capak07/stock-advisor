@@ -726,8 +726,8 @@ export const wideRangeRecordOf = (picks: ChancePick[]): PillTally => pillRecordO
 export const modelRankLine = (p: ChancePick): string | null =>
   p.modelRank === null ? null : `Model #${p.modelRank} of 30`
 
-/** "Listed #9 of 30": where the Model top 10 page's pick sits on +5% Chance (the rank shown there); null on a morning listed in the model's
- * order (no model rank stored), where the two are the same. */
+/** "Listed #9 of 30": where the Model top 10 page's pick sits on +5% Chance (the rank shown there); null on a
+ * morning listed in the model's order (no model rank stored), where the two are the same. */
 export const listedRankLine = (p: ChancePick): string | null => (p.modelRank === null ? null : `Listed #${shownRank(p)} of 30`)
 
 /**

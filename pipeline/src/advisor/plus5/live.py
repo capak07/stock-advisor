@@ -294,8 +294,9 @@ def plus5_stage(
     lists. The top CHECKED by chance are checked for a split after D (`splits`, fetched once, before any
     write); a failed check lists as is and is named under `splits_error`. The pool is the first POOL left, each
     with the daily inputs the 9:25 order reads (`order_inputs`; a failure leaves them out, named under
-    `order_inputs_error`), ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row then gets its FINRA
-    short-volume reading for D and its Alpaca pre-market volume and range for today, and the model's top 3 their SEC
+    `order_inputs_error`), ranked by `_ordered` from one `premarket` fetch, also before any write. Each pool row
+    then gets its FINRA short-volume reading for D and its Alpaca pre-market volume and range for today, and the
+    model's top 3 their SEC
     news, read at `clock()` (the real UTC time by default) when the readings start, not at `now_utc`, which sets
     only today and D (`_with_readings`, through `short_client`, `volume_client` and `news_client` or clients of
     their own, side by side within one SHORT_BUDGET_S, also before any write); a failed, raising or timed-out

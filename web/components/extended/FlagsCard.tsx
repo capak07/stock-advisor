@@ -15,6 +15,8 @@ import {
   flagPillRecordLine,
   flagRecord,
   flagWideRangeRecordOf,
+  preOpenRecordLine,
+  preOpenRecordOf,
   pulledBackRecordOf,
   type FlagTally,
   type FlagsData,
@@ -85,7 +87,8 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: Fla
  * medians of the high through the 9:25 AM bar and of the 9:25 AM price. Under it, one line per pill (2026-12-19): the
  * settled flags with Pulled back, then with Wide range, reaching +20% against the other settled flags with that reading
  * (pulledBackRecordOf, flagWideRangeRecordOf), then with 8 PM (2026-12-28), from the 8:00 PM price against the others up
- * 40% then (eightPmRecordOf); then what is counted, each pill's fixed text and the check after 20
+ * 40% then (eightPmRecordOf), then with Pre-market +30% (2026-12-29), from the 9:30 AM open against the others with a day
+ * result (preOpenRecordOf); then what is counted, the first three pills' fixed text and the check after 20
  * nights (flagCheckOf, flagCheckLine).
  */
 function Record({ data }: { data: FlagsData }) {
@@ -132,6 +135,9 @@ function Record({ data }: { data: FlagsData }) {
       </p>
       <p className="sub fl-pill-rec" data-testid="fl-eight-pm-record">
         {eightPmRecordLine(eightPmRecordOf(data.settled))}
+      </p>
+      <p className="sub fl-pill-rec" data-testid="fl-pre-open-record">
+        {preOpenRecordLine(preOpenRecordOf(data.settled))}
       </p>
       <div className="ch-small">
         <p className="sub ch-fine" data-testid="fl-record-line">

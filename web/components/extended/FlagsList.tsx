@@ -16,7 +16,10 @@ import {
   FLAGS_STUDY_TITLE,
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
+  PRE_OPEN_LABEL,
+  PRE_OPEN_LINE,
   PULLED_BACK_LINE,
+  dayResultLine,
   eightPmLine,
   flagNightTally,
   flagNow,
@@ -27,7 +30,11 @@ import {
   flagsHeadLabel,
   flagsWaitCell,
   isFlagWideRange,
+  isPreOpen,
   isPulledBack,
+  preOpenLive,
+  preOpenResultLine,
+  preOpenStored,
   tradedCell,
   type FlagNight,
   type FlagNow,
@@ -79,6 +86,13 @@ export function flagNowOf(row: FlagRow, result: FlagsAnswer | null, asked: Set<s
   return flagNow(row, result.quotes[row.symbol], { asked: asked.has(row.symbol), updates: flagsUpdates(result), answeredAt: result.at })
 }
 
+/** A flag's live reading before the open (lib/afterhours-flags preOpenLive), over the close: only while it is open (never a
+ * split or a no-price flag), and never from the prices kept when an answer failed. */
+function preOpenNowOf(row: FlagRow, night: FlagNight, { result, asked }: Now): number | null {
+  if (row.status !== 'open' || result === null || !result.ok) return null
+  return preOpenLive(row, flagNowOf(row, result, asked), new Date(result.at).toISOString(), night.resultDay)
+}
+
 /** The Price now column's answer, while it shows: the last one (null before the first), the symbols it covers and,
  * while no session trades, when prices start again ("From Sun 8:00 PM"). */
 interface Now {
@@ -88,21 +102,23 @@ interface Now {
 }
 
 /** A line's unbreakable pieces: its parts ("High +31.2% ·" / "9:25 −8.0%"), a part with a time split before it
- * ("High +31.2%" / "at Mon 7:05 AM ·"). */
+ * ("High +31.2%" / "at Mon 7:05 AM ·") and one with a label after it ("From the open:" / "high +41.2%"). */
 export function linePieces(text: string): string[] {
   const parts = text.split(' · ')
   return parts.flatMap((part, i) => {
     const dot = i < parts.length - 1 ? ' ·' : ''
     const at = part.indexOf(' at ')
-    return at < 0 ? [`${part}${dot}`] : [part.slice(0, at), `${part.slice(at + 1)}${dot}`]
+    const label = part.indexOf(': ')
+    const [head, ...time] = at < 0 ? [`${part}${dot}`] : [part.slice(0, at), `${part.slice(at + 1)}${dot}`]
+    return label < 0 ? [head, ...time] : [head.slice(0, label + 1), head.slice(label + 2), ...time]
   })
 }
 
 /** A line that breaks only between its pieces (linePieces), so a narrow column never scrolls sideways (styles/pages.css
  * `.xf-start-sub`). */
-function Parts({ text, className }: { text: string; className: string }) {
+function Parts({ text, className, testId }: { text: string; className: string; testId?: string }) {
   return (
-    <div className={className}>
+    <div className={className} data-testid={testId}>
       {linePieces(text).map((piece, i) => (
         <Fragment key={i}>
           {i > 0 && ' '}
@@ -118,9 +134,10 @@ function Parts({ text, className }: { text: string; className: string }) {
  * flags, or flagged after the last answer); while no session trades (a weekend or a holiday) when it starts ("From Sun
  * 8:00 PM"), nothing asked; "Ended at 9:30 AM" from the open; "No live price" for a stock nothing priced; "No trade since
  * the flag"; else the latest trade over its change from the flag price, an overnight one with its time in the tooltip;
- * after a split since the flag, the change is from the flag price as the split left it, and a line says so.
+ * after a split since the flag, the change is from the flag price as the split left it, and a line says so. With
+ * `preOpen`, the live reading before the open (preOpenNowOf), one more line: the latest trade over the 4:00 PM close.
  */
-function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
+function PriceNow({ row, now, preOpen }: { row: FlagRow; now: Now; preOpen: number | null }) {
   const cell = flagNowOf(row, now.result, now.asked)
   switch (cell.kind) {
     case 'blank':
@@ -145,6 +162,11 @@ function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
           >
             {fmtPct(cell.change * 100)}
           </div>
+          {preOpen !== null && (
+            <div className="sub num xf-start-sub" title="The latest trade against the 4:00 PM close" data-testid="fl-now-close">
+              <span>{fmtPct(preOpen * 100)}</span> <span>over the close</span>
+            </div>
+          )}
           {cell.split && (
             <div className="sub" data-testid="fl-now-split">
               after a {cell.split} split
@@ -156,9 +178,12 @@ function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
 }
 
 /** The result from the flag price, once settled (lib/afterhours-flags flagResultCell): the high and the 9:25 AM price,
- * toned by the 9:25 AM change, over the flag price and its time; a split or no price says so; open, a dash. */
+ * toned by the 9:25 AM change, over the flag price and its time, then the 9:25 AM price over the close and, once stored,
+ * the day's high and close from the 9:30 AM open; a split or no price says so; open, a dash. */
 function Result({ row }: { row: FlagRow }) {
   const cell = flagResultCell(row)
+  const preOpen = preOpenStored(row)
+  const day = dayResultLine(row)
   switch (cell.kind) {
     case 'open':
       return <span className="num sub">—</span>
@@ -170,6 +195,12 @@ function Result({ row }: { row: FlagRow }) {
         <>
           <Parts text={cell.text} className={`num xf-start-sub ${toneOf(cell.endChange)}`.trimEnd()} />
           <div className="sub">{cell.from}</div>
+          {preOpen !== null && (
+            <div className="sub" data-testid="fl-pre-open-line">
+              {preOpenResultLine(preOpen)}
+            </div>
+          )}
+          {day !== null && <Parts text={day} className="sub xf-start-sub" testId="fl-day-line" />}
         </>
       )
   }
@@ -196,8 +227,16 @@ const EightPmPill = () => (
   </span>
 )
 
+/** The Pre-market +30% pill (2026-12-29, lib/afterhours-flags isPreOpen): last of the pills. */
+const PreOpenPill = () => (
+  <span className="chip fl-preopen" title={PRE_OPEN_LINE} data-testid="fl-pre-open">
+    {PRE_OPEN_LABEL}
+  </span>
+)
+
 function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | null }) {
   const traded = tradedCell(row, night)
+  const preOpenNow = now === null ? null : preOpenNowOf(row, night, now)
   const eight = eightPmLine(row) // null without the 8 PM pill
   return (
     <tr role="row" data-testid="fl-row" className={traded.kind === 'thin' ? 'fl-thin' : undefined}>
@@ -208,6 +247,7 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
         {isPulledBack(row) && <PulledBackPill />}
         {isFlagWideRange(row) && <WideRangePill />}
         {eight !== null && <EightPmPill />}
+        {isPreOpen(preOpenNow ?? preOpenStored(row)) && <PreOpenPill />}
         {row.name && <div className="sub ch-name">{row.name}</div>}
         {eight !== null && (
           <div className="sub fl-eight-line" data-testid="fl-eight-line">
@@ -234,7 +274,7 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
       {now && (
         <td role="cell" className="ch-now r" data-testid="fl-now">
           <K>Price now</K>
-          <PriceNow row={row} now={now} />
+          <PriceNow row={row} now={now} preOpen={preOpenNow} />
         </td>
       )}
       <td role="cell" className="ch-result r" data-testid="fl-result">
@@ -248,9 +288,9 @@ function Row({ row, night, now }: { row: FlagRow; night: FlagNight; now: Now | n
 /**
  * A night's table: every flag in the order given (the loader's: lib/afterhours-flags sortFlags, by flag time, each new
  * flag at the bottom), its move in "Up at flag" after the stock, thin ones dimmed (class `fl-thin`), never hidden, and the
- * Pulled back, Wide range and 8 PM pills beside the symbol (thin flags too), an 8 PM flag's 8:00 PM price under its name;
- * with `now`
- * (the newest night, while a flag is open) a Price now column before the result. The forecasts' markup and styles
+ * Pulled back, Wide range, 8 PM and Pre-market +30% pills beside the symbol (thin flags too), an 8 PM flag's 8:00 PM
+ * price under its name; with `now` (the newest night, while a flag is open) a Price now column before the
+ * result. The forecasts' markup and styles
  * (components/extended/AfterhoursList): where it has less room than its columns need, each row becomes a stacked block,
  * each value under its label (K). No rank column: the order is a sort, not a rank.
  */

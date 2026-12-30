@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { EIGHT_PM_LINE, FLAGS_EMPTY_LINE, FLAG_WIDE_RANGE_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
+import { EIGHT_PM_LINE, FLAGS_EMPTY_LINE, FLAG_WIDE_RANGE_LINE, PRE_OPEN_LINE, PULLED_BACK_LINE } from '../lib/afterhours-flags'
 import { AH_PAGE_LINE } from '../lib/afterhours-forecast'
 import { E2E_NOW_COOKIE } from '../lib/clock'
 import { addDays } from '../lib/dates'
@@ -201,7 +201,7 @@ test('a settled night shows each result from the flag price, and the record', as
   await expect(results.nth(0)).toHaveText(/No price$/)
   await expect(results.nth(1)).toHaveText(/split, not counted$/)
   await expect(results.nth(2).locator('.xf-start-sub')).toHaveText('High +31.2% at 9:25 AM · 9:25 −8.0%')
-  await expect(results.nth(2).locator('div.sub')).toHaveText('from US$105.00 at 4:36 PM')
+  await expect(results.nth(2).locator('div.sub')).toHaveText(['from US$105.00 at 4:36 PM', '9:25 AM +1.7% over the close'])
   await expect(card(page).getByTestId('fl-now')).toHaveCount(0)
   await expect(card(page).getByTestId('fl-now-status')).toHaveCount(0)
   await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
@@ -216,6 +216,7 @@ test('a settled night shows each result from the flag price, and the record', as
   await expect(card(page).getByTestId('fl-pulled-back-record')).toHaveText('Pulled back: none settled yet')
   await expect(card(page).getByTestId('fl-wide-range-record')).toHaveText('Wide range: none settled yet')
   await expect(card(page).getByTestId('fl-eight-pm-record')).toHaveText('8 PM: none settled yet')
+  await expect(card(page).getByTestId('fl-pre-open-record')).toHaveText('Pre-market +30%: no day result stored yet.')
   // Friday's night was first checked after 4:35 PM: Monday's alone counts
   await expect(card(page).getByTestId('fl-check')).toHaveText('Check after 20 nights: 1 of 20 so far')
 
@@ -290,6 +291,31 @@ test('8 PM marks its flags, with the 8:00 PM price under the name, and has a rec
   await expect(record.getByTestId('fl-eight-pm-line')).toHaveText(EIGHT_PM_LINE)
 })
 
+test('Pre-market +30% marks its flags, with the day from the open under the result, and has a record line', async ({ page }) => {
+  // Monday's night, settled, each flag closed at US$95: ZO01 US$133 at 9:25 AM (+40%), then from a US$130 open to US$169
+  // (+30%) in the 10:10 AM bar and a US$117 close (−10%); ZO02 US$104.50 (+10%), its day not stored yet; ZO03 the same,
+  // from US$100 to US$110 (+10%)
+  const settled = { status: 'settled' as const, highChange: 0.4, endChange: 0.1 }
+  const day = { dayHighAt: nyAt('2026-11-24', '10:15').toISOString() }
+  await seedFlagNight({ flagged: 3, settledAt: '2026-11-24T14:51:00Z' })
+  await seedFlag({ ...settled, ...day, symbol: 'ZO01', name: 'Zo One Inc', end925: 133, dayOpen: 130, dayHigh: 169, dayClose: 117 })
+  await seedFlag({ ...settled, symbol: 'ZO02', name: 'Zo Two Inc', end925: 104.5 })
+  await seedFlag({ ...settled, ...day, symbol: 'ZO03', name: 'Zo Three Inc', end925: 104.5, dayOpen: 100, dayHigh: 110, dayClose: 100 })
+  await page.goto('/extended')
+
+  const flag = (symbol: string) => newestRows(page).filter({ has: page.locator('a.sym', { hasText: symbol }) })
+  await expect(flag('ZO01').getByTestId('fl-pre-open')).toHaveText('Pre-market +30%')
+  await expect(flag('ZO01').getByTestId('fl-pre-open')).toHaveAttribute('title', PRE_OPEN_LINE)
+  await expect(flag('ZO01').getByTestId('fl-pre-open-line')).toHaveText('9:25 AM +40.0% over the close')
+  await expect(flag('ZO01').getByTestId('fl-day-line')).toHaveText('From the open: high +30.0% at 10:10 AM · close −10.0%')
+  for (const symbol of ['ZO02', 'ZO03']) await expect(flag(symbol).getByTestId('fl-pre-open')).toHaveCount(0)
+  await expect(flag('ZO02').getByTestId('fl-pre-open-line')).toHaveText('9:25 AM +10.0% over the close')
+  await expect(flag('ZO02').getByTestId('fl-day-line')).toHaveCount(0)
+  await expect(card(page).getByTestId('fl-pre-open-record')).toHaveText(
+    'Pre-market +30%: 1 of 1 reached +20% above the open that day; the others, 0 of 1.',
+  )
+})
+
 test('after 20 counted nights the check says passed or failed', async ({ page }) => {
   // 20 nights from Mon Nov 2 (New York is on standard time: 21:06 UTC is 4:06 PM), each first checked at 4:06 PM and
   // settled, each with one flag that is not thin (the first 5 reaching +20%) and one thin flag (the first reaching it);
@@ -358,6 +384,8 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   // every flag carries the three pills beside its symbol and the longest 8:00 PM line under its name, the widest stock
   // cell
   await sql`update afterhours_flags set pullback = 0.85, ah_range = 0.4, price_8pm = base * 2.182, shares_out = 1200000, rsplit_60 = false, high_8pm = base * 2.865`
+  // the settled one is marked before the open too, with the longest day line
+  await sql`update afterhours_flags set end_925 = base * 2.341, day_open = 1, day_high = 2.412, day_high_at = '2026-11-23T17:15:00Z', day_close = 0.877 where status = 'settled'`
   await page.goto('/extended')
   await expect(newestRows(page).getByTestId('fl-wide-range')).toHaveCount(4)
   await expect(newestRows(page).getByTestId('fl-eight-pm')).toHaveCount(4)
@@ -407,7 +435,8 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   await expect(first.locator('[data-testid="fl-result"] .ch-k')).toBeVisible()
   // the settled flag in the opened fold: its result under its label, the high (under the flag price) with its sign
   const settled = folds(page).first().getByTestId('fl-row').first()
-  await expect(settled.getByTestId('fl-result').locator('.xf-start-sub')).toHaveText('High −1.2% at 9:25 AM · 9:25 −12.3%')
+  await expect(settled.getByTestId('fl-result').locator('.num.xf-start-sub')).toHaveText('High −1.2% at 9:25 AM · 9:25 −12.3%')
+  await expect(settled.getByTestId('fl-day-line')).toHaveText('From the open: high +141.2% at 12:10 PM · close −12.3%')
   await expect(settled.getByTestId('fl-result').locator('.ch-k')).toBeVisible()
   await expect(card(page).getByTestId('fl-record').locator('.ch-k').first()).toBeVisible()
 })

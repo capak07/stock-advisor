@@ -14,6 +14,7 @@ import {
   FLAGS_STUDY_TITLE,
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
+  PRE_OPEN_LINE,
   PULLED_BACK_LINE,
   flagCheckLine,
   flagCheckOf,
@@ -538,9 +539,67 @@ describe('the 8 PM pill, its line and its record (2026-12-28)', () => {
   })
 })
 
+describe('the Pre-market +30% pill, the day from the open and its record (2026-12-29)', () => {
+  const settled = { status: 'settled' as const, highChange: 0.3, endChange: -0.04, base: 1 }
+  const day = { dayOpen: 1.25, dayHigh: 1.765, dayHighAt: iso('2026-12-08', '10:15'), dayClose: 1.1 }
+  const pillsOf = (rowHtml: string): string[] => [...rowHtml.matchAll(/<span class="chip[^>]*data-testid="([^"]*)"/g)].map((m) => m[1])
+
+  it('marks a settled flag 30% over the close at 9:25 AM, last of the pills, and never one under it, unsettled or uncounted', () => {
+    const rows = [
+      row({ symbol: 'ZQ1', ...settled, end925: 1.3, ahRange: 0.4, price8pm: 1.5, sharesOut: 1_000_000 }),
+      row({ symbol: 'ZQ2', ...settled, end925: 1.29 }),
+      row({ symbol: 'ZQ3', base: 1, end925: 1.5 }),
+      row({ symbol: 'ZQ4', ...settled, status: 'void', end925: 1.5, ...day }),
+      row({ symbol: 'ZQ5', ...settled, status: 'no_price', end925: 1.5, ...day }),
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
+    expect(rowsOf(html).map(pillsOf)).toEqual([['fl-wide-range', 'fl-eight-pm', 'fl-pre-open'], [], [], [], []])
+    const pill = rowsOf(html)[0].match(/<span class="chip fl-preopen" title="([^"]*)" data-testid="fl-pre-open">(.*?)<\/span>/)
+    expect(text(pill?.[1] ?? '')).toBe(PRE_OPEN_LINE)
+    expect(pill?.[2]).toBe('Pre-market +30%')
+    for (const r of rowsOf(html).slice(2)) expect(r.split('</tr>')[0]).not.toMatch(/fl-pre-open|fl-day-line/)
+    expect(html).not.toMatch(/\b(buy|sell|should|will)\b/i)
+  })
+
+  it('says the 9:25 AM price over the close and the day from the open under the result, each once stored', () => {
+    const rows = [row({ symbol: 'ZQ1', ...settled, end925: 1.34, ...day }), row({ symbol: 'ZQ2', ...settled, end925: 0.95 }), row({ symbol: 'ZQ3', ...settled, ...day })]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
+    const [both, reading, dayOnly] = rowsOf(html).map((r) => cellOf(r, 'fl-result'))
+    expect(text(both)).toBe(
+      'Result (after 9:30 AM)High +30.0% · 9:25 −4.0%from US$1.42 at 4:36 PM9:25 AM +34.0% over the closeFrom the open: high +41.2% at 10:10 AM · close −12.0%',
+    )
+    expect(both).toContain('<div class="sub" data-testid="fl-pre-open-line">')
+    // breaks only between its pieces, so a phone column never scrolls sideways
+    expect(both).toMatch(/<div class="sub xf-start-sub" data-testid="fl-day-line"><span>From the open:<\/span> <span>high \+41\.2%<\/span> <span>at 10:10 AM ·<\/span> <span>close −12\.0%<\/span><\/div>/)
+    expect(text(reading)).toMatch(/at 4:36 PM9:25 AM −5\.0% over the close$/)
+    expect(text(dayOnly)).toMatch(/at 4:36 PMFrom the open: high \+41\.2% at 10:10 AM · close −12\.0%$/)
+  })
+
+  it("says its record right after the 8 PM pill's", () => {
+    const counted = [
+      result({ base: 1, end925: 1.34, ...day }),
+      result({ base: 1, end925: 1.5, ...day, dayHigh: 1.3 }),
+      result({ base: 1, end925: 1.1, ...day }),
+      result({ base: 1, end925: 1.1 }), // no day result yet: on neither side
+    ]
+    const html = renderToStaticMarkup(<FlagsCard data={data({ settled: counted })} />)
+    expect(lineOf(html, 'fl-pre-open-record')).toBe('Pre-market +30%: 1 of 2 reached +20% above the open that day; the others, 1 of 1.')
+    expect(html).toMatch(/data-testid="fl-eight-pm-record">[^<]*<\/p><p class="sub fl-pill-rec" data-testid="fl-pre-open-record">/)
+    const none = renderToStaticMarkup(<FlagsCard data={data()} />)
+    expect(lineOf(none, 'fl-pre-open-record')).toBe('Pre-market +30%: no day result stored yet.')
+  })
+
+  it('shows a settled flag without a reading or a day result as before', () => {
+    const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows: [row(settled)] }] })} />)
+    expect(text(cellOf(rowsOf(html)[0], 'fl-result'))).toBe('Result (after 9:30 AM)High +30.0% · 9:25 −4.0%from US$1.42 at 4:36 PM')
+    expect(rowsOf(html)[0].split('</tr>')[0]).not.toMatch(/fl-pre-open|fl-day-line|fl-now-close/)
+  })
+})
+
 describe('linePieces', () => {
   it('breaks a result between its parts and before the high\'s time, so a phone column never scrolls sideways', () => {
     expect(linePieces('High −1.2% at Mon 9:25 AM · 9:25 −12.3%')).toEqual(['High −1.2%', 'at Mon 9:25 AM ·', '9:25 −12.3%'])
     expect(linePieces('High 0.0% · 9:25 +5.0%')).toEqual(['High 0.0% ·', '9:25 +5.0%'])
+    expect(linePieces('From the open: high +1.0% · close 0.0%')).toEqual(['From the open:', 'high +1.0% ·', 'close 0.0%'])
   })
 })

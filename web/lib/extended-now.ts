@@ -75,9 +75,10 @@ export function extendedMessage(quotes: Record<string, NowQuote>, total: number)
   return { ok: true, message: `Live prices for ${got} of ${Math.min(total, NOW_MAX)}, pre- and after-hours included.${capped}` }
 }
 
-/** Yahoo's 5-minute chart for one stock with the extended sessions. Yahoo writes a class share's dot as a dash. */
+/** Yahoo's 5-minute chart for one stock with the extended sessions and the day's split events. Yahoo writes a class
+ * share's dot as a dash. */
 const nowUrl = (symbol: string): string =>
-  `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=5m&includePrePost=true`
+  `${chartBase()}/${encodeURIComponent(symbol.replaceAll('.', '-'))}?range=1d&interval=5m&includePrePost=true&events=split`
 
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 
@@ -85,6 +86,7 @@ interface ChartResult {
   meta?: Record<string, unknown>
   timestamp?: unknown
   indicators?: { quote?: { close?: unknown }[] }
+  events?: { splits?: unknown }
 }
 
 /** A five-minute bar in seconds; the regular session runs 9:30 AM to 4:00 PM New York time (minutes after midnight). */
@@ -169,17 +171,35 @@ function firstPremarketOf(stamps: unknown[], closes: unknown[], day: string): { 
 }
 
 /**
+ * The chart's latest split event (Yahoo keys them by their time; a split is dated at its day's 9:30 AM open, and the
+ * pre-market trades of that day are already post-split): its New York day and Yahoo's ratio. Null with none, or none
+ * with a time and two positive numbers.
+ */
+function splitOf(result: ChartResult): NowQuote['split'] | null {
+  const splits = result.events?.splits
+  if (!splits || typeof splits !== 'object') return null
+  let latest: { date: number; numerator: number; denominator: number } | null = null
+  for (const event of Object.values(splits as Record<string, unknown>)) {
+    const { date, numerator, denominator } = (event ?? {}) as { date?: unknown; numerator?: unknown; denominator?: unknown }
+    if (typeof date !== 'number' || !Number.isFinite(date) || !positive(numerator) || !positive(denominator)) continue
+    if (!latest || date > latest.date) latest = { date, numerator, denominator }
+  }
+  return latest ? { day: nyTime(isoOf(latest.date)).day, numerator: latest.numerator, denominator: latest.denominator } : null
+}
+
+/**
  * The latest trade from Yahoo's answer: the close of the last 5-minute bar that traded (any session), else the regular
  * session's price; null for anything but a positive US$ price. `at` is that bar's start (or Yahoo's regular-market
  * time). The day high and the open are left out: this page measures from the listing price. With a traded bar, also
  * the first traded pre-market bar of that bar's New York day (`firstPremarket`, the Pre-market forecast's R) when the
  * chart has one, and the close a broker measures that trade from (`fromClose`, owner 2026-12-08: "like on wealthsimple
- * I see 39% after hours") when Yahoo gives it.
+ * I see 39% after hours") when Yahoo gives it. Either way, the chart day's split when Yahoo dates one (`split`).
  */
 export function parseExtendedNow(body: unknown): NowQuote | null {
   const result = (body as { chart?: { result?: ChartResult[] | null } } | null)?.chart?.result?.[0]
   const meta = result?.meta
   if (!result || !meta || meta.currency !== 'USD') return null
+  const split = splitOf(result)
   const stamps = Array.isArray(result.timestamp) ? result.timestamp : []
   const closes = result.indicators?.quote?.[0]?.close
   if (Array.isArray(closes)) {
@@ -197,13 +217,14 @@ export function parseExtendedNow(body: unknown): NowQuote | null {
           at,
           ...(first ? { firstPremarket: first } : {}),
           ...(fromClose ? { fromClose } : {}),
+          ...(split ? { split } : {}),
         }
       }
     }
   }
   if (!positive(meta.regularMarketPrice)) return null
   const at = typeof meta.regularMarketTime === 'number' ? new Date(meta.regularMarketTime * 1000) : new Date()
-  return { price: meta.regularMarketPrice, dayHigh: null, open: null, at: at.toISOString() }
+  return { price: meta.regularMarketPrice, dayHigh: null, open: null, at: at.toISOString(), ...(split ? { split } : {}) }
 }
 
 /** The latest trade of each of the first `NOW_MAX` symbols (each asked once, 6 at a time). Never throws. */

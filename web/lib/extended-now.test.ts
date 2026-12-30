@@ -128,6 +128,34 @@ describe('parseExtendedNow', () => {
     // nor with no traded bar (the regular session's price)
     expect(parseExtendedNow(chart([s('04:05:00')], [null]))?.firstPremarket).toBeUndefined()
   })
+
+  /** The chart with Yahoo's split events: `splits` as Yahoo keys them, by their time in seconds. */
+  const withSplits = (stamps: number[], closes: (number | null)[], splits: unknown) => {
+    const body = chart(stamps, closes)
+    return { chart: { ...body.chart, result: [{ ...body.chart.result[0], events: { splits } }] } }
+  }
+
+  it("names the chart day's split: its New York day and Yahoo's ratio (1-for-20 is 1 over 20)", () => {
+    // a 1-for-20 reverse split dated at the 9:30 AM open, read at 8:05 AM: the pre-market trade is already post-split
+    const split = { date: s('09:30:00'), numerator: 1, denominator: 20, splitRatio: '1:20' }
+    const q = parseExtendedNow(withSplits([s('08:00:00'), s('08:05:00')], [5.7, 5.88], { [String(split.date)]: split }))
+    expect(q?.price).toBe(5.88)
+    expect(q?.split).toEqual({ day: '2026-12-08', numerator: 1, denominator: 20 })
+    // with no traded bar too (the regular session's price)
+    expect(parseExtendedNow(withSplits([], [], { a: split }))?.split).toEqual({ day: '2026-12-08', numerator: 1, denominator: 20 })
+  })
+
+  it('takes the latest of several splits, and none from an answer without a usable one', () => {
+    const early = { date: s('09:30:00', '2026-12-07'), numerator: 2, denominator: 1 }
+    const late = { date: s('09:30:00'), numerator: 1, denominator: 5 }
+    expect(parseExtendedNow(withSplits([s('08:05:00')], [3], { a: late, b: early }))?.split).toEqual({ day: '2026-12-08', numerator: 1, denominator: 5 })
+    const plain = parseExtendedNow(chart([s('08:05:00')], [3]))
+    expect(plain && 'split' in plain).toBe(false)
+    for (const bad of [{}, null, [], { a: { date: s('09:30:00'), numerator: 0, denominator: 20 } }, { a: { date: 'x', numerator: 1, denominator: 20 } }, { a: { date: s('09:30:00'), numerator: 1 } }]) {
+      const q = parseExtendedNow(withSplits([s('08:05:00')], [3], bad))
+      expect(q && 'split' in q).toBe(false)
+    }
+  })
 })
 
 describe('parseExtendedNow: the close the latest trade is measured from, as a broker shows it', () => {
@@ -244,7 +272,7 @@ describe('extendedMessage', () => {
 })
 
 describe('fetchExtendedNow', () => {
-  it('asks the 5-minute chart with the extended sessions, and leaves out a stock Yahoo did not price', async () => {
+  it('asks the 5-minute chart with the extended sessions and its splits, and leaves out a stock Yahoo did not price', async () => {
     const urls: string[] = []
     const fake = async (url: string) => {
       urls.push(url)
@@ -255,6 +283,6 @@ describe('fetchExtendedNow', () => {
     expect(Object.keys(quotes)).toEqual(['BRK.B'])
     expect(quotes['BRK.B'].price).toBe(412)
     expect(urls).toHaveLength(2)
-    expect(urls[0]).toMatch(/\/BRK-B\?range=1d&interval=5m&includePrePost=true$/)
+    expect(urls[0]).toMatch(/\/BRK-B\?range=1d&interval=5m&includePrePost=true&events=split$/)
   })
 })

@@ -117,7 +117,8 @@ function Parts({ text, className }: { text: string; className: string }) {
  * The Price now cell (lib/afterhours-flags flagNow): empty until asked (before the first answer, older than the newest 60
  * flags, or flagged after the last answer); while no session trades (a weekend or a holiday) when it starts ("From Sun
  * 8:00 PM"), nothing asked; "Ended at 9:30 AM" from the open; "No live price" for a stock nothing priced; "No trade since
- * the flag"; else the latest trade over its change from the flag price, an overnight one with its time in the tooltip.
+ * the flag"; else the latest trade over its change from the flag price, an overnight one with its time in the tooltip;
+ * after a split since the flag, the change is from the flag price as the split left it, and a line says so.
  */
 function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
   const cell = flagNowOf(row, now.result, now.asked)
@@ -138,9 +139,17 @@ function PriceNow({ row, now }: { row: FlagRow; now: Now }) {
           <span className="num" title={cell.overnightAt ? `An overnight trade at ${etClock(cell.overnightAt)}, about 15 minutes late` : undefined}>
             {fmtPrice(cell.price, 'USD')}
           </span>
-          <div className={`sub num ${toneOf(cell.change)}`.trimEnd()} title="The latest trade against the flag price">
+          <div
+            className={`sub num ${toneOf(cell.change)}`.trimEnd()}
+            title={cell.split ? `The latest trade against the flag price after the ${cell.split} split` : 'The latest trade against the flag price'}
+          >
             {fmtPct(cell.change * 100)}
           </div>
+          {cell.split && (
+            <div className="sub" data-testid="fl-now-split">
+              after a {cell.split} split
+            </div>
+          )}
         </>
       )
   }

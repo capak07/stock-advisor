@@ -305,8 +305,10 @@ export type FlagNow =
    * holiday between the night and its result day), nothing asked; over: from the 9:30 AM open; none: no price for it;
    * no_trade: no trade since the flag's bar began. */
   | { kind: 'blank' | 'wait' | 'over' | 'none' | 'no_trade' }
-  /** The latest trade, and its change from the flag price; an overnight one (8:00 PM to 4:00 AM) carries its time. */
-  | { kind: 'price'; price: number; change: number; overnightAt?: string }
+  /** The latest trade, and its change from the flag price; an overnight one (8:00 PM to 4:00 AM) carries its time.
+   * `split` ("1-for-20") when the stock split between its flag and that trade: the change is then from the flag price
+   * as the split left it (20 times higher after a 1-for-20). */
+  | { kind: 'price'; price: number; change: number; overnightAt?: string; split?: string }
 
 /** Five minutes, in ms: New York is a whole number of hours from UTC, so its five-minute bars start on UTC's. */
 const BAR_MS = 5 * 60_000
@@ -317,7 +319,10 @@ const MINUTE_MS = 60_000
  * A flag's Price now: not asked, blank; while no session trades ('early'), wait; from the open (no updates), over; no
  * quote, blank for a flag stored after the answer (until the next one) and none otherwise; a latest trade from before
  * the start of the five-minute bar in progress at the listing, no trade; else the latest trade and its change from the
- * flag price, with its time when it is an overnight trade (lib/overnight-now.ts).
+ * flag price, with its time when it is an overnight trade (lib/overnight-now.ts). When Yahoo dates a split after the
+ * flag's day and the trade is on or after the split's day (2026-12-29: JEM's 1-for-20 showed +1,653%), the flag price
+ * is first moved by the split and the cell names it. An overnight trade is never moved: its quote is Alpaca's, and
+ * Yahoo's chart of the night's own day names no split yet.
  */
 export function flagNow(row: FlagRow, quote: NowQuote | undefined, o: { asked: boolean; updates: Updates; answeredAt: number }): FlagNow {
   if (!o.asked) return { kind: 'blank' }
@@ -326,6 +331,11 @@ export function flagNow(row: FlagRow, quote: NowQuote | undefined, o: { asked: b
   if (!quote) return Date.parse(row.listedAt) > o.answeredAt ? { kind: 'blank' } : { kind: 'none' }
   const barStart = Math.floor(Date.parse(row.listedAt) / BAR_MS) * BAR_MS
   if (Date.parse(quote.at) < barStart) return { kind: 'no_trade' }
+  const split = quote.split
+  if (split && nyTime(row.listedAt).day < split.day && nyTime(quote.at).day >= split.day) {
+    const flagPrice = (row.listedPrice * split.denominator) / split.numerator
+    return { kind: 'price', price: quote.price, change: quote.price / flagPrice - 1, split: `${split.numerator}-for-${split.denominator}` }
+  }
   const price = { kind: 'price' as const, price: quote.price, change: quote.price / row.listedPrice - 1 }
   return quote.overnight ? { ...price, overnightAt: quote.at } : price
 }

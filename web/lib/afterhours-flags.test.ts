@@ -260,6 +260,33 @@ describe('Price now', () => {
     expect(flagNow(row(), quote, o)).toEqual({ kind: 'price', price: 1.5, change: 1.5 / 1.42 - 1, overnightAt: '2026-12-08T02:10:00.000Z' })
   })
 
+  it('measures from the flag price after a split, when the stock split after its flag (JEM, 2026-12-29)', () => {
+    // flagged Monday evening at US$0.3354; a 1-for-20 reverse split on Tuesday; the first trade since, 8:00 AM, at US$5.88
+    const flagged = row({ night: '2026-12-28', listedAt: iso('2026-12-28', '17:31'), listedPrice: 0.3354, base: 0.2476 })
+    const o = { asked: true, updates: 'minute' as const, answeredAt: Date.parse(iso('2026-12-29', '08:06')) }
+    const split = { day: '2026-12-29', numerator: 1, denominator: 20 }
+    const quote = { price: 5.88, dayHigh: null, open: null, at: iso('2026-12-29', '08:00'), split }
+    const cell = flagNow(flagged, quote, o)
+    expect(cell).toMatchObject({ kind: 'price', price: 5.88, split: '1-for-20' })
+    expect(cell.kind === 'price' && cell.change).toBeCloseTo(5.88 / (0.3354 * 20) - 1, 10) // −12.3%, not +1,653%
+    // a 3-for-1 split: one old share is three, so the flag price is a third
+    const forward = flagNow(flagged, { ...quote, price: 0.12, split: { ...split, numerator: 3, denominator: 1 } }, o)
+    expect(forward).toMatchObject({ kind: 'price', split: '3-for-1' })
+    expect(forward.kind === 'price' && forward.change).toBeCloseTo(0.12 / (0.3354 / 3) - 1, 10)
+  })
+
+  it('leaves the flag price alone when the split is not between the flag and the trade', () => {
+    const o = { asked: true, updates: 'minute' as const, answeredAt: Date.parse(iso('2026-12-29', '08:06')) }
+    const split = { day: '2026-12-29', numerator: 1, denominator: 20 }
+    const plain = (r: FlagRow, at: string) => flagNow(r, { price: 5.88, dayHigh: null, open: null, at, split }, o)
+    // flagged on the split's own morning: its flag price is already a post-split price
+    const morning = row({ night: '2026-12-28', listedAt: iso('2026-12-29', '08:02'), listedPrice: 5.6 })
+    expect(plain(morning, iso('2026-12-29', '08:05'))).toEqual({ kind: 'price', price: 5.88, change: 5.88 / 5.6 - 1 })
+    // a split dated on the night's own day (before the flag): the flag price is post-split too
+    const evening = row({ night: '2026-12-29', listedAt: iso('2026-12-29', '17:31'), listedPrice: 5.6 })
+    expect(plain(evening, iso('2026-12-29', '17:35'))).toEqual({ kind: 'price', price: 5.88, change: 5.88 / 5.6 - 1 })
+  })
+
   it.each([
     ['2026-12-07', '2026-12-08', iso('2026-12-07', '17:02'), 'minute', 60_000],
     ['2026-12-07', '2026-12-08', iso('2026-12-07', '20:00'), 'minute', 60_000], // Monday night: overnight trades

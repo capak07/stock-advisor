@@ -48,6 +48,12 @@ export interface NowQuote {
   breakout?: Breakout
   /** After-hours flags only (lib/overnight-now.ts): an overnight trade (8:00 PM to 4:00 AM), about 15 minutes late. */
   overnight?: true
+  /**
+   * Pre & after hours only (lib/extended-now.ts): the stock split Yahoo dates in the chart's day, the latest of them:
+   * its New York day and its ratio as Yahoo writes it (a 1-for-20 reverse split is numerator 1, denominator 20: a
+   * price from before it is 20 times higher after). Absent with none.
+   */
+  split?: { day: string; numerator: number; denominator: number }
 }
 
 /** What the page's Refresh gets back (the server action `refreshSpikeNow`). */

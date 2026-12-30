@@ -46,6 +46,14 @@ BREAKOUT_RECORD = (
     "In a five-year replay of this rule (2021 to Dec 2026), the day's first alert reached +20% above its alert price "
     "on 41% of days (median high +15%); held to the close it lost money on average."
 )
+# A float worth under this at the last close is a small float; its record is a replay's (both also in
+# web/lib/breakout-alerts.ts).
+SMALL_FLOAT_USD = 5_000_000
+SMALL_FLOAT_RECORD = (
+    "In a replay of Oct 1 to Dec 21 2026 (828 alerts with a float reading), alerts with a float worth under US$5M at "
+    "the last close reached +20% above the alert price on 38%, the others on 22%; they also closed lower (typically 6% "
+    "under the alert price, against 3% under). Past days, not a forecast."
+)
 BREAKOUT_LATE = timedelta(minutes=3)  # a first bar close over the level this much before the check is said in the email
 # The records behind the pills, from BEST_LINE and STRONG_LINE in web/lib/chance.ts.
 BEST_RECORD = (
@@ -257,9 +265,30 @@ def daytrade_email(
     )
 
 
+def _short(x: float) -> str:
+    """1.2B, 3.1M, 812.4K, 950: one decimal from a thousand up."""
+    for size, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if round(x / size, 1) >= 1:
+            return f"{x / size:.1f}{unit}"
+    return f"{x:.0f}"
+
+
+def small_float_line(r: Row) -> str | None:
+    """The line for an alert whose float was worth under SMALL_FLOAT_USD at the last close; None for any other alert
+    and for one without a reading."""
+    shares, value = r.get("float_shares"), r.get("float_value")
+    if shares is None or value is None or float(value) >= SMALL_FLOAT_USD:
+        return None
+    return (
+        f"Small float: about {_short(float(shares))} shares free to trade, worth US${_short(float(value))} at the last"
+        " close."
+    )
+
+
 def breakout_message(r: Row, app_url: str | None) -> tuple[str, str]:
     """The Breakouts email: the day's first breakout, where it was listed, when a bar first closed over its level when
-    that was more than BREAKOUT_LATE before the check, the replay's record, the link and the footer."""
+    that was more than BREAKOUT_LATE before the check, its small float when it has one (with that record), the replay's
+    record, the link and the footer."""
     move = float(r["move"])
     subject = f"First breakout: {r['symbol']} {pct(move)} from the open at {clock(r['seen_at'])}"
     where = f"On: {r['lists']}." if r.get("listed") and r.get("lists") else "Not on any of the morning's lists."
@@ -271,7 +300,12 @@ def breakout_message(r: Row, app_url: str | None) -> tuple[str, str]:
     crossed = r.get("crossed_at")
     if crossed is not None and r["seen_at"] - crossed > BREAKOUT_LATE:
         lines.append(f"A one-minute bar first closed over its level at {clock(crossed)}, before this check.")
-    body = [*lines, "", BREAKOUT_RECORD, "", *_link(app_url, "breakouts"), FOOTER]
+    records = [BREAKOUT_RECORD]
+    small = small_float_line(r)
+    if small is not None:
+        lines.append(small)
+        records.insert(0, SMALL_FLOAT_RECORD)
+    body = [*lines, "", *records, "", *_link(app_url, "breakouts"), FOOTER]
     return subject, "\n".join(body) + "\n"
 
 

@@ -206,3 +206,45 @@ def test_the_test_command_sends_one_email(capsys):
     assert subject == "stock-advisor: alert test"
     assert "https://example.app" in body
     assert body.rstrip().endswith(alerts.FOOTER)
+
+
+BREAKOUT = {
+    "symbol": "LIST", "move": 0.25, "seen_at": datetime(2026, 12, 30, 14, 33, 5, tzinfo=UTC), "crossed_at": None,
+    "listed": True, "lists": "Flag", "alert_price": Decimal("1.25"), "open": Decimal("1.00"),
+    "dollars": Decimal("375000"), "prev_close": Decimal("2.6"),
+}
+
+
+def test_a_small_float_first_breakout_says_so_with_its_record():
+    r = {**BREAKOUT, "float_shares": Decimal("1190000"), "float_value": Decimal("3094000"), "float_source": "yahoo"}
+    subject, body = alerts.breakout_message(r, "https://example.app")
+    assert (subject, body.splitlines()[0]) == (
+        alerts.breakout_message(BREAKOUT, None)[0], alerts.breakout_message(BREAKOUT, None)[1].splitlines()[0])
+    assert body.splitlines()[1:] == [
+        "Small float: about 1.2M shares free to trade, worth US$3.1M at the last close.", "",
+        alerts.SMALL_FLOAT_RECORD, alerts.BREAKOUT_RECORD, "", "https://example.app/breakouts", alerts.FOOTER,
+    ]
+    assert alerts.SMALL_FLOAT_RECORD == (
+        "In a replay of Oct 1 to Dec 21 2026 (828 alerts with a float reading), alerts with a float worth under US$5M at "
+        "the last close reached +20% above the alert price on 38%, the others on 22%; they also closed lower (typically "
+        "6% under the alert price, against 3% under). Past days, not a forecast."
+    )
+
+
+def test_the_small_float_line_shortens_its_numbers():
+    def line(shares, value):
+        r = {**BREAKOUT, "float_shares": shares, "float_value": value}
+        return alerts.breakout_message(r, None)[1].splitlines()[1]
+
+    assert line(812_400, 640_000) == (
+        "Small float: about 812.4K shares free to trade, worth US$640.0K at the last close.")
+    assert line(1_200_000_000, 4_999_999) == (
+        "Small float: about 1.2B shares free to trade, worth US$5.0M at the last close.")
+    assert line(999_960, 950) == "Small float: about 1.0M shares free to trade, worth US$950 at the last close."
+
+
+def test_a_breakout_without_a_small_float_reads_as_it_always_did():
+    plain = alerts.breakout_message(BREAKOUT, None)  # a row without the float columns
+    assert "float" not in plain[1]
+    for shares, value in ((None, None), (Decimal("2000000"), None), (Decimal("2000000"), Decimal("5000000"))):
+        assert alerts.breakout_message({**BREAKOUT, "float_shares": shares, "float_value": value}, None) == plain

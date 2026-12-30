@@ -225,6 +225,7 @@ def test_a_new_alert_s_float_is_stored_in_the_same_check_before_the_email_is_bui
     seen_by_the_email = []
 
     def mail(subject, body):
+        assert "Small float: about 2.0M shares free to trade, worth US$1.8M at the last close." in body
         seen_by_the_email.append(db.execute("select float_source from breakout_alerts").fetchone()["float_source"])
 
     out = run(db, m, start=et(9, 31), end_at=et(9, 34), mail=mail, float_lookup=lookup)

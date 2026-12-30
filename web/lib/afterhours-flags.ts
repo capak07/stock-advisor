@@ -190,10 +190,10 @@ export const FLAG_WIDE_RANGE_LINE =
 export const EIGHT_PM_LABEL = '8 PM'
 export const EIGHT_PM_LINE =
   '8 PM: flagged by 7:45 PM, 40% or more over the 4:00 PM close at 8:00 PM, and either 5 million shares or fewer outstanding or a reverse split in the last 60 trading days. On 235 nights of 2025 such stocks reached +20% above the 8:00 PM price before the open on 56%, against 43% of the other stocks up 40% at 8:00 PM; their typical 9:25 AM price was 13% under it. Past days, not a forecast.'
-/** The Pre-market +30% pill's name, and its tooltip (2026-12-29). */
+/** The Pre-market +30% pill's name, and its tooltip and fixed text (2026-12-29). */
 export const PRE_OPEN_LABEL = 'Pre-market +30%'
 export const PRE_OPEN_LINE =
-  'Pre-market +30%: the last trade before the open was 30% or more over the 4:00 PM close (live from 9:00 AM New York time, then fixed at the 9:25 AM price). On a year of nights (Dec 2025 to Dec 2026, 8,278 flags), such flags reached +20% above the 9:30 AM open that day on 40%, the others on 17%, in every quarter; their typical close was 8% under the open, against 1% under. Past days, not a forecast.'
+  'Pre-market +30%: the last trade before the open was 30% or more above the 4:00 PM close (live from 9:00 AM New York time, then fixed at the 9:25 AM price). On a year of nights (Dec 2025 to Dec 2026, 8,278 flags), 40% of such flags reached +20% above the 9:30 AM open that day, against 17% of the others; they were ahead in each of the five quarters (30% to 47%, against 13% to 18%). Their typical close was 8% under the open, against 1% under for the others. Past days, not a forecast.'
 export const FLAGS_NOTES: readonly string[] = [
   'The rule: a five-minute close 10% or more over the 4:00 PM close, on at least 2 of the last 3 traded bars, from the 5th traded bar after the close on. A stock is flagged once a night and stays listed whatever it does next.',
   'Flagged is when the list first showed the stock, and the flag price is its last trade then. Results count from that price, never from the close, and the high only from the first full minute after the flag: a trade before the flag never counts.',
@@ -212,8 +212,8 @@ export const FLAGS_NOTES: readonly string[] = [
  * The box above the newest night's list (owner 2026-12-22): what the test year (250 nights, the flag_order study's
  * 7,840 flags) showed by flag time, by pill and by the move at the flag, each as the share reaching +20% above the flag
  * price (the high after the flag); the pills' figures are their spec's (2026-12-19), and the 8 PM pill's are from a test
- * of its own, over 2025 and from the 8:00 PM price (2026-12-28); the price before the open is from the same year's nights,
- * judged from the 9:30 AM open (2026-12-29). Past days, not a forecast.
+ * of its own, over 2025 and from the 8:00 PM price (2026-12-28); the price before the open is a separate count
+ * over 258 nights, judged from the 9:30 AM open (2026-12-29). Past days, not a forecast.
  */
 export const FLAGS_STUDY_TITLE = 'What the test year showed'
 export const FLAGS_STUDY_LABEL = '250 nights, Dec 2025 to Dec 2026 · reached +20% above the flag price'
@@ -223,7 +223,7 @@ export const FLAGS_STUDY_LINES: readonly string[] = [
   '8 PM pill (a separate test, 235 nights of 2025): 56% reached +20% above the 8:00 PM price before the open, against 43% of the other stocks up 40% at 8:00 PM; 75% reached +10% and 24% reached +50%; their typical 9:25 AM price was 13% under the 8:00 PM price.',
   'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
   'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
-  'By the price before the open (the 9:25 AM price over the 4:00 PM close), the share that reached +20% above the 9:30 AM open that day: up 60% or more, 51%; up 30% to 60%, 33%; up 15% to 30%, 26%; up 5% to 15%, 15%; within 5%, 14%; down 5% or more, 22%. The further up before the open, the lower the close: those up 60% or more typically closed 12% under the open.',
+  'By the price before the open (a separate count: 258 nights, 8,278 flags, the 9:25 AM price against the 4:00 PM close, judged from the 9:30 AM open): the share that reached +20% above the open that day was 51% for flags up 60% or more; 33% for up 30% to 60%; 26% for up 15% to 30%; 15% for up 5% to 15%; 14% for within 5%; 22% for down 5% or more. The further up before the open, the lower the close: those up 60% or more typically closed 12% under the open.',
   'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
 ]
 
@@ -646,8 +646,8 @@ export function preOpenLive(row: Pick<FlagRow, 'listedMove'>, cell: FlagNow, at:
 /** Whether a reading carries the Pre-market +30% pill (exactly +30% does). A rule match, not a recommendation. */
 export const isPreOpen = (move: number | null): boolean => move !== null && move >= PRE_OPEN_MIN - EPS
 
-/** The stored reading in words: "9:25 AM +34.0% over the close". */
-export const preOpenResultLine = (move: number): string => `9:25 AM ${fmtPct(move * 100)} over the close`
+/** The stored reading in words: "9:25 AM +34.0% from the close" (it may be under it: "−5.1% from the close"). */
+export const preOpenResultLine = (move: number): string => `9:25 AM ${fmtPct(move * 100)} from the close`
 
 /** What the day's result reads of a flag. */
 type Day = Pick<FlagRow, 'dayOpen' | 'dayHigh' | 'dayHighAt' | 'dayClose'>

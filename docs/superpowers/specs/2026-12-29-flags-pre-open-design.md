@@ -19,9 +19,10 @@ sort them, the same way in both halves of the year and in every quarter: how far
 | up 60% or more | 327 | 51% | 20% | −12% |
 
 Up 30% or more: 40% of 812 reached +20% above the open, against 17% of the other 7,466 (30% to 47% against 13% to
-18% in each quarter). That is as good as the trained score the study also tested (42% against 17%), so the plain
-rule is built and no model. Money: buying such flags at the open lost after costs; they run higher and close lower.
-So this is a mark and a set of past odds, not a pick.
+18% in each of the five quarters). Their median close was 8% under the 9:30 AM open; the others' was 1% under. That is
+as good as the trained score the study also tested (42% against 17%), so the plain rule is built and no model. Money:
+buying such flags at the open lost after costs; they run higher and close lower. So this is a mark and a set of past
+odds, not a pick.
 
 ## What is built
 
@@ -48,7 +49,7 @@ Display only. Nothing here places an order, and nothing says what a price will d
 | column | meaning |
 | --- | --- |
 | `day_open` numeric | the open of the result day's first regular five-minute bar |
-| `day_high` numeric | the highest five-minute high from the 9:30 AM open to the close, each high guarded as in the settle |
+| `day_high` numeric | the highest five-minute high from the 9:30 AM open to the close, each high guarded as in the settle (the first bar's by its own open too), and never under the open |
 | `day_high_at` timestamptz | the end of the bar with that high |
 | `day_close` numeric | the close of the session's last five-minute bar |
 | `day_at` timestamptz | when the reading was written (also set, with the rest null, when the stock had no bar) |

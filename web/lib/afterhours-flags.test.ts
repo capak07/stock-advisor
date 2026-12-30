@@ -169,7 +169,7 @@ describe('the numbers and the copy', () => {
       '8 PM pill (a separate test, 235 nights of 2025): 56% reached +20% above the 8:00 PM price before the open, against 43% of the other stocks up 40% at 8:00 PM; 75% reached +10% and 24% reached +50%; their typical 9:25 AM price was 13% under the 8:00 PM price.',
       'Up 22% or more at the flag: 39%, against 18%, in both halves; but their typical 9:25 AM price was 18% under the flag price, against 7% under.',
       'Thin flags (under US$100,000 traded by the flag) did worst: 13%, against 26% for the rest.',
-      'By the price before the open (the 9:25 AM price over the 4:00 PM close), the share that reached +20% above the 9:30 AM open that day: up 60% or more, 51%; up 30% to 60%, 33%; up 15% to 30%, 26%; up 5% to 15%, 15%; within 5%, 14%; down 5% or more, 22%. The further up before the open, the lower the close: those up 60% or more typically closed 12% under the open.',
+      'By the price before the open (a separate count: 258 nights, 8,278 flags, the 9:25 AM price against the 4:00 PM close, judged from the 9:30 AM open): the share that reached +20% above the open that day was 51% for flags up 60% or more; 33% for up 30% to 60%; 26% for up 15% to 30%; 15% for up 5% to 15%; 14% for within 5%; 22% for down 5% or more. The further up before the open, the lower the close: those up 60% or more typically closed 12% under the open.',
       'All flags: 22% reached +20% and 8% reached +50%; the typical 9:25 AM price was 7% under the flag price. In the test no look time or simple exit made money after a 2% round trip. Past days, not a forecast.',
     ])
     expect(FLAGS_NOTES[9]).toBe(
@@ -634,7 +634,7 @@ describe('Pre-market +30% and the day from the open (2026-12-29)', () => {
     expect([PRE_OPEN_MIN, PRE_OPEN_FROM]).toEqual([0.3, 540])
     expect(PRE_OPEN_LABEL).toBe('Pre-market +30%')
     expect(PRE_OPEN_LINE).toBe(
-      'Pre-market +30%: the last trade before the open was 30% or more over the 4:00 PM close (live from 9:00 AM New York time, then fixed at the 9:25 AM price). On a year of nights (Dec 2025 to Dec 2026, 8,278 flags), such flags reached +20% above the 9:30 AM open that day on 40%, the others on 17%, in every quarter; their typical close was 8% under the open, against 1% under. Past days, not a forecast.',
+      'Pre-market +30%: the last trade before the open was 30% or more above the 4:00 PM close (live from 9:00 AM New York time, then fixed at the 9:25 AM price). On a year of nights (Dec 2025 to Dec 2026, 8,278 flags), 40% of such flags reached +20% above the 9:30 AM open that day, against 17% of the others; they were ahead in each of the five quarters (30% to 47%, against 13% to 18%). Their typical close was 8% under the open, against 1% under for the others. Past days, not a forecast.',
     )
     expect(FLAGS_NOTES[5]).toBe(
       'The Pre-market +30% pill marks a flag whose last trade before the open was 30% or more over the 4:00 PM close: live from 9:00 AM New York time, then fixed at the 9:25 AM price once the flag is settled. Between the 9:30 AM open and the 9:51 AM settle it is not shown. "From the open" is the regular session’s high and close over its 9:30 AM open, stored after the close. It is a mark, not a pick: in the test such flags ran higher from the open and also closed lower.',
@@ -689,8 +689,8 @@ describe('Pre-market +30% and the day from the open (2026-12-29)', () => {
   })
 
   it('says the stored reading in one line', () => {
-    expect(preOpenResultLine(0.34)).toBe('9:25 AM +34.0% over the close')
-    expect(preOpenResultLine(-0.051)).toBe('9:25 AM −5.1% over the close')
+    expect(preOpenResultLine(0.34)).toBe('9:25 AM +34.0% from the close')
+    expect(preOpenResultLine(-0.051)).toBe('9:25 AM −5.1% from the close')
   })
 
   it("reads the day's result from the open, with the start of the high's five-minute bar as its time", () => {

@@ -7,6 +7,7 @@ import {
   FLAGS_RECORD_LINE,
   FLAGS_TITLE,
   FLAG_WIDE_RANGE_LINE,
+  PRE_OPEN_LINE,
   PULLED_BACK_LINE,
   eightPmRecordLine,
   eightPmRecordOf,
@@ -88,7 +89,7 @@ function RecordRow({ label, testId, t }: { label: string; testId: string; t: Fla
  * settled flags with Pulled back, then with Wide range, reaching +20% against the other settled flags with that reading
  * (pulledBackRecordOf, flagWideRangeRecordOf), then with 8 PM (2026-12-28), from the 8:00 PM price against the others up
  * 40% then (eightPmRecordOf), then with Pre-market +30% (2026-12-29), from the 9:30 AM open against the others with a day
- * result (preOpenRecordOf); then what is counted, the first three pills' fixed text and the check after 20
+ * result (preOpenRecordOf); then what is counted, each pill's fixed text and the check after 20
  * nights (flagCheckOf, flagCheckLine).
  */
 function Record({ data }: { data: FlagsData }) {
@@ -151,6 +152,9 @@ function Record({ data }: { data: FlagsData }) {
         </p>
         <p className="sub ch-fine" data-testid="fl-eight-pm-line">
           {EIGHT_PM_LINE}
+        </p>
+        <p className="sub ch-fine" data-testid="fl-pre-open-about">
+          {PRE_OPEN_LINE}
         </p>
         <p className="sub ch-fine" data-testid="fl-check">
           {flagCheckLine(flagCheckOf(data.allNights, data.settled))}

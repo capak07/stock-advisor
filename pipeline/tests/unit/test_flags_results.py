@@ -235,6 +235,24 @@ def test_a_bad_print_in_the_day_counts_as_its_close_guarded_by_the_regular_bar_b
     assert day_result(first, D, CLOSE)["day_high"] == 2.0
 
 
+def test_the_first_bars_high_is_guarded_by_its_own_open_too():
+    # opened at 4.50 and fell to 2.00 in five minutes: 4.60 is over 2 x the close but not over 2 x the open
+    bars = [bar(D, 9, 30, 2.0, high=4.6, open=4.5), bar(D, 9, 35, 1.9)]
+    assert day_result(bars, D, CLOSE) == {
+        "day_open": 4.5, "day_high": 4.6, "day_high_at": et(D, 9, 35), "day_close": 1.9}
+
+
+def test_the_days_high_is_never_under_the_open():
+    # the first bar's high is over twice both its open and its close, so it counts as its close, 2.00: the open is higher
+    # than every high left, and is the high, in the first bar (stored as its end)
+    bars = [bar(D, 9, 30, 2.0, high=9.5, open=4.5), bar(D, 9, 35, 2.1, high=2.3)]
+    assert day_result(bars, D, CLOSE) == {
+        "day_open": 4.5, "day_high": 4.5, "day_high_at": et(D, 9, 35), "day_close": 2.1}
+    # a later high over the open still wins
+    later = [*bars, bar(D, 11, 0, 4.6, high=4.8)]
+    assert day_result(later, D, CLOSE)["day_high_at"] == et(D, 11, 5)
+
+
 def test_an_early_closes_day_stops_at_1_pm():
     d = date(2026, 11, 27)
     bars = [bar(d, 9, 30, 2.0, open=1.9), bar(d, 12, 55, 2.2), bar(d, 13, 0, 5.0), bar(d, 15, 0, 6.0)]

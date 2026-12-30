@@ -83,9 +83,10 @@ def _high(bar: SipBar, prev_close: float | None) -> float:
     return bar.close if over_own and over_prev else bar.high
 
 
-def _guarded_highs(done: Sequence[SipBar]) -> list[float]:
-    """Each bar's guarded high (`_high`), with the close of the bar before it in `done` (none for the first)."""
-    return [_high(b, done[i - 1].close if i else None) for i, b in enumerate(done)]
+def _guarded_highs(done: Sequence[SipBar], before: float | None = None) -> list[float]:
+    """Each bar's guarded high (`_high`), with the close of the bar before it in `done` (`before`, by default none, for
+    the first)."""
+    return [_high(b, done[i - 1].close if i else before) for i, b in enumerate(done)]
 
 
 def pullback_by(bars: Sequence[SipBar], night: Night, met_at: datetime) -> float | None:
@@ -157,18 +158,21 @@ def result(bars: Sequence[SipBar], night: Night, listed_at: datetime, listed_pri
 def day_result(bars: Sequence[SipBar], day: date, close: time) -> dict | None:
     """The regular session of `day` on five-minute `bars`, over those that start from 9:30 AM New York and before
     `close` (1:00 PM on an early close): `day_open`, the first bar's open (its close when it carries none); `day_high`,
-    the highest guarded high (`_guarded_highs` over these bars), and `day_high_at`, the end of its bar (the earliest on
-    equal highs); `day_close`, the last bar's close. None without such a bar."""
+    the highest guarded high (`_guarded_highs` over these bars, the first bar's guarded by its own open), and
+    `day_high_at`, the end of its bar (the earliest on equal highs); `day_close`, the last bar's close. The open was a
+    trade too: when every guarded high is under it, it is the high, in the first bar. None without such a bar."""
     start = datetime.combine(day, OPEN_AT, tzinfo=ET)
     stop = datetime.combine(day, close, tzinfo=ET)
     done = sorted((b for b in bars if start <= b.start < stop), key=lambda b: b.start)
     if not done:
         return None
-    highs = _guarded_highs(done)
-    high = max(highs)
     first = done[0]
+    highs = _guarded_highs(done, first.open)
+    day_open = first.close if first.open is None else first.open
+    highs[0] = max(highs[0], day_open)
+    high = max(highs)
     return {
-        "day_open": first.close if first.open is None else first.open,
+        "day_open": day_open,
         "day_high": high,
         "day_high_at": done[highs.index(high)].start + BAR,
         "day_close": done[-1].close,

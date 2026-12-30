@@ -567,6 +567,22 @@ def test_a_runs_summary_carries_the_days_result(db):
     assert "day_filled" not in run(db, et(D, 20, 16), calls)
 
 
+@pytest.mark.parametrize(("keys", "said"), [
+    (True, {"day_error": "HTTP 403", "day_filled": 0}), (False, {"day_skipped": "no Alpaca keys"})])
+def test_the_list_is_still_built_when_the_days_result_fails_or_is_skipped(db, keys, said):
+    settled(db, "ZUP")
+    answers = {"ZNEW": answer(2.0, every5(D, (16, 0), (16, 30), 2.5), base_day=D)}
+    universe(db, answers)
+    calls = Calls(answers)
+    calls.sip_error = httpx.HTTPStatusError("x", request=httpx.Request("GET", "https://example.test"),
+                                            response=httpx.Response(403))
+    got = run(db, et(D, 16, 36), calls, keys=keys)
+    assert {k: v for k, v in got.items() if k.startswith("day_")} == said
+    assert (got["built"], got["flagged"], got["listed"]) == ("2026-12-08 16:36", 1, 1) and "failed" not in got
+    stored_flags = flags(db)
+    assert stored_flags["ZNEW"]["night"] == D and stored_flags["ZUP"]["day_at"] is None
+
+
 # --- a morning when Yahoo sends no pre-market bars (2026-12-24): D's morning bars from Alpaca ---
 
 QUIET_EVENING = every5(T, (19, 40), (19, 55), 2.0)  # four evening bars, none up

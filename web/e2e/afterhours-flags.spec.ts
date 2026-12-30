@@ -46,6 +46,18 @@ async function seedLiveMonday(name = 'Ah One Corp') {
   await seedFlag({ symbol: 'NOPE', name: 'Nope Corp', base: 2, listedAt: '2026-11-23T21:31:20Z', listedPrice: 2.8, listedMove: 0.4 })
 }
 
+/** Neither the page nor any of its `tables` scrolls sideways, at each width from a desktop's to a phone's. */
+async function expectNoSidewaysScroll(page: Page, tables: number) {
+  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const sideways = await page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
+    )
+    expect(sideways, `at ${width}px`).toHaveLength(tables + 1)
+    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
+  }
+}
+
 test.beforeEach(resetData)
 
 test('the flags card is first, above both forecasts, under the page\'s new line', async ({ page }) => {
@@ -201,14 +213,14 @@ test('a settled night shows each result from the flag price, and the record', as
   await expect(results.nth(0)).toHaveText(/No price$/)
   await expect(results.nth(1)).toHaveText(/split, not counted$/)
   await expect(results.nth(2).locator('.xf-start-sub')).toHaveText('High +31.2% at 9:25 AM · 9:25 −8.0%')
-  await expect(results.nth(2).locator('div.sub')).toHaveText(['from US$105.00 at 4:36 PM', '9:25 AM +1.7% over the close'])
+  await expect(results.nth(2).locator('div.sub')).toHaveText(['from US$105.00 at 4:36 PM', '9:25 AM +1.7% from the close'])
   await expect(card(page).getByTestId('fl-now')).toHaveCount(0)
   await expect(card(page).getByTestId('fl-now-status')).toHaveCount(0)
   await expect(card(page).getByRole('button', { name: 'Refresh live prices' })).toHaveCount(0)
 
   // the record: AH01 (not thin, +31.2%, 9:25 −8.0%) and ZH05 (thin, +5.0%, 9:25 −10.0%); the void and no-price rows
   // are not counted
-  expect(await recordCells(page, 'fl-record-all')).toEqual(['2', '1 of 2', '0 of 2', '+18.1%', '−9.0%'])
+  await expect.poll(() => recordCells(page, 'fl-record-all')).toEqual(['2', '1 of 2', '0 of 2', '+18.1%', '−9.0%'])
   expect(await recordCells(page, 'fl-record-notthin')).toEqual(['1', '1 of 1', '0 of 1', '+31.2%', '−8.0%'])
   expect(await recordCells(page, 'fl-record-thin')).toEqual(['1', '0 of 1', '0 of 1', '+5.0%', '−10.0%'])
   await expect(card(page).getByTestId('fl-record-label')).toHaveText('since Nov 20 · 2 nights')
@@ -306,14 +318,15 @@ test('Pre-market +30% marks its flags, with the day from the open under the resu
   const flag = (symbol: string) => newestRows(page).filter({ has: page.locator('a.sym', { hasText: symbol }) })
   await expect(flag('ZO01').getByTestId('fl-pre-open')).toHaveText('Pre-market +30%')
   await expect(flag('ZO01').getByTestId('fl-pre-open')).toHaveAttribute('title', PRE_OPEN_LINE)
-  await expect(flag('ZO01').getByTestId('fl-pre-open-line')).toHaveText('9:25 AM +40.0% over the close')
+  await expect(flag('ZO01').getByTestId('fl-pre-open-line')).toHaveText('9:25 AM +40.0% from the close')
   await expect(flag('ZO01').getByTestId('fl-day-line')).toHaveText('From the open: high +30.0% at 10:10 AM · close −10.0%')
   for (const symbol of ['ZO02', 'ZO03']) await expect(flag(symbol).getByTestId('fl-pre-open')).toHaveCount(0)
-  await expect(flag('ZO02').getByTestId('fl-pre-open-line')).toHaveText('9:25 AM +10.0% over the close')
+  await expect(flag('ZO02').getByTestId('fl-pre-open-line')).toHaveText('9:25 AM +10.0% from the close')
   await expect(flag('ZO02').getByTestId('fl-day-line')).toHaveCount(0)
   await expect(card(page).getByTestId('fl-pre-open-record')).toHaveText(
     'Pre-market +30%: 1 of 1 reached +20% above the open that day; the others, 0 of 1.',
   )
+  await expect(card(page).getByTestId('fl-pre-open-about')).toHaveText(PRE_OPEN_LINE)
 })
 
 test('after 20 counted nights the check says passed or failed', async ({ page }) => {
@@ -393,16 +406,7 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   await expect(folds(page).first().getByTestId('fl-row').first()).toBeVisible()
   await expect(newestRows(page).nth(1).getByTestId('fl-now')).toContainText('US$112.00')
 
-  const overflows = () =>
-    page.evaluate(() =>
-      [document.documentElement, ...document.querySelectorAll('.dt-scroll')].map((el) => el.scrollWidth - el.clientWidth),
-    )
-  for (const width of [1440, 1200, 1120, 1080, 1024, 800, 768, 390]) {
-    await page.setViewportSize({ width, height: 900 })
-    const sideways = await overflows()
-    expect(sideways, `at ${width}px`).toHaveLength(3)
-    expect(sideways.filter((px) => px > 0), `at ${width}px`).toEqual([])
-  }
+  await expectNoSidewaysScroll(page, 2)
 
   // on a phone each flag is a block: the stock beside how far it was up at the flag, when flagged beside the flag
   // price under them, then the dollars traded beside Price now, and the result last; the values are labelled
@@ -439,4 +443,23 @@ test('nothing scrolls sideways at any width, and on a phone each flag is a block
   await expect(settled.getByTestId('fl-day-line')).toHaveText('From the open: high +141.2% at 12:10 PM · close −12.3%')
   await expect(settled.getByTestId('fl-result').locator('.ch-k')).toBeVisible()
   await expect(card(page).getByTestId('fl-record').locator('.ch-k').first()).toBeVisible()
+})
+
+test('before the open a live flag says how far it is from the close, and nothing scrolls sideways', async ({ page }) => {
+  // Monday's night at 9:10 AM on Tuesday, its result day: AH01, closed at US$48 and flagged at US$105, last traded at
+  // US$112 (+133.3% from the close); AH03, closed at US$96, at US$112 too (+16.7%), under the pill's line
+  await pinServerClock(page, nyAt('2026-11-24', '09:10'))
+  await seedFlagNight({ flagged: 2 })
+  await seedFlag({ name: 'A Rather Long Company Name Holdings Inc', base: 48, listedMove: 105 / 48 - 1 })
+  await seedFlag({ symbol: 'AH03', name: 'Ah Three Corp', base: 96, listedAt: '2026-11-23T21:51:20Z', listedPrice: 106.5, listedMove: 106.5 / 96 - 1 })
+  await sql`update afterhours_flags set pullback = 0.85, ah_range = 0.4, price_8pm = base * 2.182, shares_out = 1200000, rsplit_60 = false`
+  await page.goto('/extended')
+
+  const [ah01, ah03] = [newestRows(page).nth(0), newestRows(page).nth(1)]
+  await expect(ah01.getByTestId('fl-now-close')).toHaveText('+133.3% from the close')
+  await expect(ah01.getByTestId('fl-pre-open')).toHaveText('Pre-market +30%')
+  await expect(ah03.getByTestId('fl-now-close')).toHaveText('+16.7% from the close')
+  await expect(ah03.getByTestId('fl-pre-open')).toHaveCount(0)
+  await expectNoSidewaysScroll(page, 1)
+  await expect(ah01.getByTestId('fl-now-close')).toBeVisible() // on the phone's width, the last one
 })

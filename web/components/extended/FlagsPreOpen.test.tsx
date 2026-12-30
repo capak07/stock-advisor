@@ -82,7 +82,7 @@ describe('the live reading before the open (2026-12-29)', () => {
   it('marks a live flag at 9:10 AM on the result day and says how far it is over the close, under its change since the flag', () => {
     answered(iso('2026-12-08', '09:10'))
     const page = html()
-    expect(text(nowCell(page))).toBe('Price nowUS$1.68+18.0%+34.0% over the close')
+    expect(text(nowCell(page))).toBe('Price nowUS$1.68+18.0%+34.0% from the close')
     expect(nowCell(page)).toMatch(/<div class="sub num[^"]*" title="The latest trade against the 4:00 PM close" data-testid="fl-now-close">/)
     expect(page).toContain(`<span class="chip fl-preopen" title="${PRE_OPEN_LINE}" data-testid="fl-pre-open">Pre-market +30%</span>`)
   })
@@ -90,7 +90,7 @@ describe('the live reading before the open (2026-12-29)', () => {
   it('shows the line without the pill under +30%', () => {
     answered(iso('2026-12-08', '09:10'), {}, { price: 1.6 }) // +28.0% over the close
     const page = html()
-    expect(text(nowCell(page))).toContain('+28.0% over the close')
+    expect(text(nowCell(page))).toContain('+28.0% from the close')
     expect(page).not.toContain('fl-pre-open')
   })
 
@@ -116,7 +116,7 @@ describe('the live reading before the open (2026-12-29)', () => {
     // a 1-for-20 that morning: US$30 is +20.0% over US$25 (20 x US$1.25), not 24 times it
     answered(iso('2026-12-08', '09:10'), {}, { price: 30, split: { day: '2026-12-08', numerator: 1, denominator: 20 } })
     const page = html()
-    expect(text(nowCell(page))).toBe('Price nowUS$30.00+5.6%+20.0% over the close' + 'after a 1-for-20 split')
+    expect(text(nowCell(page))).toBe('Price nowUS$30.00+5.6%+20.0% from the close' + 'after a 1-for-20 split')
     expect(page).not.toContain('fl-pre-open')
   })
 

@@ -164,7 +164,7 @@ function PriceNow({ row, now, preOpen }: { row: FlagRow; now: Now; preOpen: numb
           </div>
           {preOpen !== null && (
             <div className="sub num xf-start-sub" title="The latest trade against the 4:00 PM close" data-testid="fl-now-close">
-              <span>{fmtPct(preOpen * 100)}</span> <span>over the close</span>
+              <span>{fmtPct(preOpen * 100)}</span> <span>from the close</span>
             </div>
           )}
           {cell.split && (

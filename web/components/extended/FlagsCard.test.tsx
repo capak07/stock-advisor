@@ -566,12 +566,12 @@ describe('the Pre-market +30% pill, the day from the open and its record (2026-1
     const html = renderToStaticMarkup(<FlagsCard data={data({ nights: [{ night: night(), rows }] })} />)
     const [both, reading, dayOnly] = rowsOf(html).map((r) => cellOf(r, 'fl-result'))
     expect(text(both)).toBe(
-      'Result (after 9:30 AM)High +30.0% · 9:25 −4.0%from US$1.42 at 4:36 PM9:25 AM +34.0% over the closeFrom the open: high +41.2% at 10:10 AM · close −12.0%',
+      'Result (after 9:30 AM)High +30.0% · 9:25 −4.0%from US$1.42 at 4:36 PM9:25 AM +34.0% from the closeFrom the open: high +41.2% at 10:10 AM · close −12.0%',
     )
     expect(both).toContain('<div class="sub" data-testid="fl-pre-open-line">')
     // breaks only between its pieces, so a phone column never scrolls sideways
     expect(both).toMatch(/<div class="sub xf-start-sub" data-testid="fl-day-line"><span>From the open:<\/span> <span>high \+41\.2%<\/span> <span>at 10:10 AM ·<\/span> <span>close −12\.0%<\/span><\/div>/)
-    expect(text(reading)).toMatch(/at 4:36 PM9:25 AM −5\.0% over the close$/)
+    expect(text(reading)).toMatch(/at 4:36 PM9:25 AM −5\.0% from the close$/)
     expect(text(dayOnly)).toMatch(/at 4:36 PMFrom the open: high \+41\.2% at 10:10 AM · close −12\.0%$/)
   })
 
@@ -587,6 +587,12 @@ describe('the Pre-market +30% pill, the day from the open and its record (2026-1
     expect(html).toMatch(/data-testid="fl-eight-pm-record">[^<]*<\/p><p class="sub fl-pill-rec" data-testid="fl-pre-open-record">/)
     const none = renderToStaticMarkup(<FlagsCard data={data()} />)
     expect(lineOf(none, 'fl-pre-open-record')).toBe('Pre-market +30%: no day result stored yet.')
+  })
+
+  it("says its fixed text after the 8 PM pill's, for a phone without tooltips", () => {
+    const html = renderToStaticMarkup(<FlagsCard data={data()} />)
+    expect(lineOf(html, 'fl-pre-open-about')).toBe(PRE_OPEN_LINE)
+    expect(html).toMatch(/data-testid="fl-eight-pm-line">[^<]*<\/p><p class="sub ch-fine" data-testid="fl-pre-open-about">/)
   })
 
   it('shows a settled flag without a reading or a day result as before', () => {

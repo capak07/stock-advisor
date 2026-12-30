@@ -259,6 +259,58 @@ def test_a_float_lookup_that_raises_never_stops_the_checks_the_alert_or_the_emai
     assert out["floats"] == 1
 
 
+def three_alerts(db):
+    """LIST (the day's first alert: its bar closed over the level first), then MOV1 and MOV2."""
+    lists(db)
+    m = Market()
+    m.set("LIST", 1.25, 300_000, bars=[MinuteBar(et(9, 30), 1.25, 1.22)])
+    m.set("MOV1", 1.35, 900_000)
+    m.set("MOV2", 1.35, 900_000)
+    return m
+
+
+def test_the_email_waits_for_the_first_alert_s_float_only_and_the_others_are_read_after_it(db):
+    m = three_alerts(db)
+    events = []
+
+    def lookup(symbols):
+        events.append(list(symbols))
+        return {s: FloatReading(2_000_000.0, 5e6, None, None, D) for s in symbols}
+
+    def mail(subject, body):
+        assert subject.startswith("First breakout: LIST") and "Small float: about 2.0M shares" in body
+        read = [r["symbol"] for r in store.alerts_on(db, D) if r["float_source"] is not None]
+        events.append(f"email, read by then: {read}")
+
+    out = run(db, m, start=et(9, 31), end_at=et(9, 33), mail=mail, float_lookup=lookup, movers=lambda: ["MOV1", "MOV2"])
+    assert events == [["LIST"], "email, read by then: ['LIST']", ["MOV1", "MOV2"]]
+    assert out["floats"] == 3 and out["checks"] == 2
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out after 5 s"), None])
+def test_a_first_alert_without_an_answer_still_sends_the_email_and_is_asked_once_a_check(db, error):
+    m = three_alerts(db)
+    events, logged = [], []
+
+    def lookup(symbols):
+        events.append(list(symbols))
+        if "LIST" in symbols:
+            if error is not None:
+                raise error
+            return {}
+        return {s: FloatReading(2_000_000.0, 5e6, None, None, D) for s in symbols}
+
+    out = run(db, m, start=et(9, 31), end_at=et(9, 36), mail=lambda subject, body: events.append("email"),
+              float_lookup=lookup, movers=lambda: ["MOV1", "MOV2"], log=logged.append)
+    # one ask a check for LIST, so its third is the third check's: then `unknown`, and nothing is asked again
+    assert events == [["LIST"], "email", ["MOV1", "MOV2"], ["LIST"], ["LIST"]]
+    assert out["emailed"] == "LIST" and out["checks"] == 5 and out["floats"] == 3
+    assert {r["symbol"]: r["float_source"] for r in store.alerts_on(db, D)} == {
+        "LIST": "unknown", "MOV1": "yahoo", "MOV2": "yahoo"}
+    said = [json.loads(line)["float_error"] for line in logged if "float_error" in line]
+    assert said == (["TimeoutError: timed out after 5 s"] * 3 if error is not None else [])
+
+
 def test_a_float_that_cannot_be_stored_never_stops_the_checks_either(db, monkeypatch):
     lists(db)
     m = Market()

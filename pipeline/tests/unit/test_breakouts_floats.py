@@ -151,6 +151,18 @@ def test_a_check_asks_for_eight_alerts_at_most_and_the_rest_wait_for_the_next(mo
     assert yahoo.asked[1] == symbols[8:] and tries == dict.fromkeys(symbols, 1)
 
 
+def test_one_alert_can_be_read_alone_and_then_left_out_of_the_check_s_other_reads(monkeypatch):
+    symbols = [f"S{i:02d}" for i in range(12)]
+    t = Table(monkeypatch, dict.fromkeys(symbols, 1.0))
+    yahoo, tries = Yahoo({s: reading(2e6) for s in symbols[1:]}), {}  # no answer for the first
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved, only="S00") == {"floats": 0}
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved, skip="S00") == {"floats": 8}
+    assert yahoo.asked == [["S00"], symbols[1:9]] and tries == dict.fromkeys(symbols[:9], 1)
+    t.written["S00"] = (None, "none", None, NOW)
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved, only="S00") == {"floats": 0}  # read: not asked
+    assert len(yahoo.asked) == 2
+
+
 def test_a_failed_saved_read_keeps_what_yahoo_answered(monkeypatch):
     t = Table(monkeypatch, {"GONE": 1.0, "AAA": 1.0})
 
@@ -196,3 +208,59 @@ def test_a_session_that_fails_to_open_is_tried_again_at_the_next_read():
     with pytest.raises(RuntimeError, match="no crumb"):
         lookup(["AAA"])
     assert set(lookup(["AAA"])) == {"AAA"} and set(lookup(["AAA"])) == {"AAA"} and len(tries) == 2
+
+
+def test_a_session_that_answers_nothing_is_replaced_at_the_next_read_and_one_that_answers_is_kept():
+    opened = []
+
+    def opener():
+        opened.append(1)
+        return Summary()
+
+    lookup = floats.yahoo_lookup(opener)
+    assert lookup([]) == {} and lookup(["AAA", "BAD"]).keys() == {"AAA"} and lookup(["AAA"]).keys() == {"AAA"}
+    assert len(opened) == 1  # one refusal among answers, or nothing asked, is not a dead session
+    assert lookup(["BAD"]) == {} and len(opened) == 1
+    assert lookup(["AAA"]).keys() == {"AAA"} and len(opened) == 2
+    assert lookup(["AAA"]).keys() == {"AAA"} and len(opened) == 2
+
+
+def test_a_read_that_raises_drops_the_session_too(monkeypatch):
+    opened, fail = [], [True]
+    real = floats.yahoo_float_pass
+
+    def broken(**kw):
+        if fail.pop() if fail else False:
+            raise OSError("the session broke")
+        return real(**kw)
+
+    monkeypatch.setattr(floats, "yahoo_float_pass", broken)
+    lookup = floats.yahoo_lookup(lambda: opened.append(1) or Summary())
+    with pytest.raises(OSError, match="broke"):
+        lookup(["AAA"])
+    assert lookup(["AAA"]).keys() == {"AAA"} and len(opened) == 2
+
+
+def test_the_job_s_own_yahoo_session_gives_each_request_five_seconds(monkeypatch):
+    from curl_cffi import requests as curl
+
+    calls = []
+
+    class Answer:
+        def __init__(self, text):
+            self.status_code, self.text = 200, text
+
+    class Session:
+        def __init__(self, **kw):
+            assert kw == {"impersonate": "chrome"}
+
+        def get(self, url, **kw):
+            calls.append((url.split("?")[0].rsplit("/", 1)[-1], kw["timeout"]))
+            if url.endswith("getcrumb"):
+                return Answer("crumb")
+            return Answer('{"quoteSummary": {"result": [{"defaultKeyStatistics": {"floatShares": {"raw": 2000000}}}]}}')
+
+    monkeypatch.setattr(curl, "Session", Session)
+    assert floats.yahoo_lookup()(["AAA"])["AAA"].float_shares == 2e6
+    # what the first-breakout email can wait for: the session's two requests and one read
+    assert calls == [("fc.yahoo.com", 5.0), ("getcrumb", 5.0), ("AAA", 5.0)]

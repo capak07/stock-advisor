@@ -2,11 +2,16 @@
 0047), so the page's "Small float" mark and its record never change afterwards (design
 2026-12-29-breakouts-small-float).
 
-Each check asks Yahoo for the day's alerts without a reading, at most FLOATS_A_CHECK of them, the first alert first; the
-others wait for the next check. An alert Yahoo does not answer for is asked again, FLOAT_TRIES checks of a run at most;
-after the last one a saved Spike watch reading (spike_floats, only read here) stands in when it is at most 30 days old,
-else the source is `unknown`. Yahoo is read as Spike watch does (advisor.spikes.floats). Display only: nothing here
-places an order.
+Each check reads the day's first alert alone, before the first-breakout email is built, then, after the email, the other
+alerts without a reading, at most FLOATS_A_CHECK of them in the page's order; the rest wait for the next check. An alert
+is asked at most once a check. One Yahoo does not answer for is asked again, FLOAT_TRIES checks of a run at most; after
+the last one a saved Spike watch reading (spike_floats, only read here) stands in when it is at most 30 days old, else
+the source is `unknown`.
+
+Yahoo is read as Spike watch does (advisor.spikes.floats), on a session of this job's own that gives each request
+REQUEST_TIMEOUT seconds: the email waits for three requests at most (the session's two and one read), about 15 seconds.
+A session that raises or answers nothing is dropped and the next read opens a new one, so a stale crumb never lasts the
+run. Display only: nothing here places an order.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -19,6 +24,7 @@ from advisor.breakouts import store
 from advisor.models import ET
 from advisor.spikes.floats import (
     FloatReading,
+    Get,
     YahooSummary,
     answered,
     reading_of,
@@ -28,8 +34,9 @@ from advisor.spikes.floats import (
 from advisor.store import repo
 
 FLOAT_TRIES = 3  # checks of one run that may ask Yahoo for an alert's float
-FLOATS_A_CHECK = 8  # alerts asked for in one check: the first check can store 10 to 30, and the email waits for them
-LOOKUP_BUDGET = 20.0  # seconds after which one check asks a slow Yahoo for no further float
+FLOATS_A_CHECK = 8  # alerts read in one check after the email: the first check can store 10 to 30
+REQUEST_TIMEOUT = 5.0  # seconds for one whole request to Yahoo
+LOOKUP_BUDGET = 20.0  # seconds after which one lookup asks a slow Yahoo for no further float
 
 Lookup = Callable[[Sequence[str]], Mapping[str, FloatReading]]  # answered symbols only; may raise
 
@@ -41,16 +48,35 @@ def float_value(shares: float | None, prev_close: float | None) -> float | None:
     return float(shares) * float(prev_close)
 
 
-def yahoo_lookup(opener: Callable[[], YahooSummary] = YahooSummary.open) -> Lookup:
-    """Yahoo's floats on a session of its own, opened at the first read and kept; a session that fails to open raises
-    and is tried again at the next read."""
+def _session() -> Get:
+    # imported lazily, as advisor.spikes.floats does; its session with this job's shorter timeout
+    from curl_cffi import requests as curl
+
+    session = curl.Session(impersonate="chrome")
+
+    def get(url: str, params: Mapping[str, str]) -> Any:
+        return session.get(url, params=dict(params), timeout=REQUEST_TIMEOUT, allow_redirects=True)
+
+    return get
+
+
+def _open() -> YahooSummary:
+    return YahooSummary.open(_session())
+
+
+def yahoo_lookup(opener: Callable[[], YahooSummary] = _open) -> Lookup:
+    """Yahoo's floats on a session of its own, opened at the first read and kept while it answers. One that fails to
+    open, raises, or answers none of the symbols asked is dropped: the next read opens a new one."""
     summary: YahooSummary | None = None
 
     def lookup(symbols: Sequence[str]) -> Mapping[str, FloatReading]:
         nonlocal summary
-        if summary is None:
-            summary = opener()
-        return yahoo_float_pass(info=summary.info, budget=LOOKUP_BUDGET)(symbols).found
+        current = summary if summary is not None else opener()
+        summary = None  # kept again below, once it is known to answer
+        found = yahoo_float_pass(info=current.info, budget=LOOKUP_BUDGET)(symbols).found
+        if found or not symbols:
+            summary = current
+        return found
 
     return lookup
 
@@ -62,10 +88,16 @@ def fill(
     lookup: Lookup,
     tries: dict[str, int],
     saved: Lookup | None = None,
+    *,
+    only: str | None = None,
+    skip: str | None = None,
 ) -> dict[str, Any]:
-    """One check's float readings (see the module doc): {"floats": rows written}, and "float_error" when the lookup
-    raised. `tries` counts the run's asks by symbol; `saved` reads the saved readings (default: spike_floats)."""
-    unread = {r["symbol"]: r["prev_close"] for r in store.without_float(conn, day)[:FLOATS_A_CHECK]}
+    """Read the floats of the day's unread alerts, at most FLOATS_A_CHECK in the page's order (see the module doc):
+    {"floats": rows written}, and "float_error" when the lookup raised. `only` reads that alert alone and `skip` leaves
+    one out: a check reads the first alert with `only`, then the others with `skip`. `tries` counts the run's asks by
+    symbol; `saved` reads the saved readings (default: spike_floats)."""
+    rows = [r for r in store.without_float(conn, day) if r["symbol"] != skip and only in (None, r["symbol"])]
+    unread = {r["symbol"]: r["prev_close"] for r in rows[:FLOATS_A_CHECK]}
     if not unread:
         return {"floats": 0}
     out: dict[str, Any] = {"floats": 0}

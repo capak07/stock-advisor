@@ -15,9 +15,10 @@ Before the first check a run settles the earlier days: each alert's high after i
 from Alpaca's consolidated one-minute bars (15 minutes delayed on the free plan, so only for days before today). A
 stock Alpaca has no bars for keeps what the checks saw. Without Alpaca's keys nothing is settled.
 
-After each check, and before the email, the job reads the float of the day's alerts that have none yet
-(advisor.breakouts.floats: a few a check, each stored once). A reading that fails is logged as `float_error` and tried
-again at the next check; it never stops a check, an alert or the email. Before migration 0047 is applied no float is
+After each check the job reads the float of the day's first alert when it has none yet, then sends the email, then reads
+the other alerts' floats (advisor.breakouts.floats: a few a check, each stored once), so the email waits for one reading
+at most, about 15 seconds when Yahoo hangs. A reading that fails is logged as `float_error` and tried again at the next
+check; it never stops a check, an alert or the email. Before migration 0047 is applied no float is
 read, and the summary says so (`floats_skipped`).
 
 Run as `python -m advisor.breakouts --job morning|afternoon` with DATABASE_URL set (Alpaca's keys and the email
@@ -259,6 +260,24 @@ def run_job(
     sent_here: set[str] = set()
     watched: dict[str, str] = {}
     checks = failures = 0
+
+    def read_floats(now: datetime, *, first: bool) -> None:
+        """The day's first alert's float (before the email), or the others' (after it)."""
+        if float_lookup is None:
+            return
+        try:
+            alerted = store.alerts_on(conn, day)
+            if not alerted:
+                return
+            which = {"only" if first else "skip": alerted[0]["symbol"]}
+            read = floats.fill(conn, day, now, float_lookup, tries, **which)
+            out["floats"] += read["floats"]
+            error = read.get("float_error")
+        except Exception as exc:  # noqa: BLE001 - a float never stops the checks or the email
+            error = f"{type(exc).__name__}: {exc}"
+        if error:
+            log(json.dumps({"float_error": error[:NOTE_CHARS]}))
+
     while True:
         now = clock()
         if now >= end:
@@ -279,15 +298,8 @@ def run_job(
                 raise
             result = None
         checks += 1
-        if float_lookup is not None and result is not None:
-            try:
-                read = floats.fill(conn, day, now, float_lookup, tries)
-                out["floats"] += read["floats"]
-                float_error = read.get("float_error")
-            except Exception as exc:  # noqa: BLE001 - a float never stops the checks or the email
-                float_error = f"{type(exc).__name__}: {exc}"
-            if float_error:
-                log(json.dumps({"float_error": float_error[:NOTE_CHARS]}))
+        if result is not None:
+            read_floats(now, first=True)
         if mail is not None and result is not None:
             try:
                 first = next(iter(store.alerts_on(conn, day)), None)
@@ -295,6 +307,8 @@ def run_job(
                     out["emailed"] = first["symbol"] if first else None
             except Exception as exc:  # noqa: BLE001 - an email never stops the checks
                 out["email_error"] = f"{type(exc).__name__}: {exc}"[:NOTE_CHARS]
+        if result is not None:
+            read_floats(now, first=False)
         sleep(max(MIN_PAUSE, EVERY - (clock() - now).total_seconds()))
     out |= {"checks": checks, "alerts": len(store.alerts_on(conn, day))}
     return out

@@ -240,7 +240,8 @@ def run_cycle(
     log: Log = print,
 ) -> dict[str, Any]:
     """One cycle at `now`. `full` scans `listings`; otherwise only `candidates` (the job's last
-    full scan's stage-1 candidates). `charted` is the job's stage-2 memory (see scan.py); the
+    full scan's stage-1 candidates, and the stocks it watched: above their range, short of the share
+    floor; returned as "watch"). `charted` is the job's stage-2 memory (see scan.py); the
     updated one is returned as "charted". Stocks that already have a signal today are tracked, not
     scanned. Per-symbol errors of any kind are counted and logged. A cycle whose scan got no
     data, or whose every stage-2 chart failed (or, with no scan, whose every tracking chart
@@ -262,7 +263,7 @@ def run_cycle(
         and (x.symbol, x.market.value) not in stored
     ]
     out: dict[str, Any] = {
-        "ok": True, "full": full, "candidates": [], "new": 0, "tracked": 0, "errors": 0,
+        "ok": True, "full": full, "candidates": [], "watch": [], "new": 0, "tracked": 0, "errors": 0,
         "charted": dict(charted or {}),
     }
 
@@ -299,6 +300,7 @@ def run_cycle(
                 )
     if failure is None:
         out["candidates"] = result.candidates
+        out["watch"] = result.watch
         for f in result.found:
             key = (f.listing.symbol, f.listing.market.value)
             if key in stored:
@@ -433,7 +435,8 @@ def run_job(
 ) -> dict[str, Any]:
     """Loop cycles 30 s after each 5-minute bar close until the job's last bar. Each job's first
     cycle is a full scan, then one every 15 minutes (and again after a failed one); the cycles
-    between re-check the last full scan's candidates. A cycle that raises is recorded as failed
+    between re-check the last full scan's candidates and the stocks it watched (above their range,
+    short of the share floor: scan.py). A cycle that raises is recorded as failed
     and the loop goes on. The job first closes any earlier unfinished day; the afternoon job
     finalizes today. After each cycle, with `mail`, today's signals with a target over +50% not
     emailed yet and still open go out in one email (alerts.daytrade_email, marked late when sent more than
@@ -475,9 +478,9 @@ def run_job(
         except Exception as e:  # noqa: BLE001 - record it and wait for the next bar
             reason = f"the cycle failed: {type(e).__name__}: {e}"
             _record_failure(conn, day, reason, log)
-            res = {"ok": False, "candidates": [], "new": 0, "tracked": 0, "errors": 0, "error": reason}
+            res = {"ok": False, "candidates": [], "watch": [], "new": 0, "tracked": 0, "errors": 0, "error": reason}
         if res["ok"] and full:
-            candidates, last_full = list(res["candidates"]), close
+            candidates, last_full = [*res["candidates"], *res.get("watch", ())], close
         prev = close
         summary = {
             "at": at, "full": full, "ok": res["ok"], "candidates": len(res["candidates"]),

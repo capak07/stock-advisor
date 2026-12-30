@@ -574,6 +574,38 @@ def test_the_job_remembers_charted_candidates_and_charts_again_on_a_breakout(db,
     assert _signals(db)["S0"]["trigger_at"] == et(10, 35)
 
 
+def test_a_cheap_stock_short_of_shares_at_a_full_scan_is_read_again_at_the_next_bar(db):
+    # BDAI 2026-12-28: above its range at the 9:50 full scan but under 500K shares, then 1.2M shares in the 9:50 bar.
+    # The 9:55 and 10:00 cycles read only the full scan's candidates, so it waited for the 10:05 full scan.
+    client, listings = _world(DAY, [("CHEAP", US, "open", 0), ("EEE", US, "none", 0)])
+    closes = [2.0, 2.0, 2.0, 2.1, 2.5]
+    shares = [1000, 1000, 1000, 30_000, 1_200_000]
+    bars = client.today["CHEAP"]
+    for i, b in enumerate(bars):
+        c = closes[i] if i < len(closes) else 2.5
+        bars[i] = Bar(b.start, c, c + 0.02, c - 0.02, c, shares[i] if i < len(shares) else 1000)
+    clock = SimClock(et(9, 35))
+    spark = client.spark_series
+
+    def live_spark(symbols, rng, interval):
+        # the day's shares so far, as Yahoo gives them: only the bars complete at the cycle's time
+        out = spark(symbols, rng, interval)
+        for s, series in out.items():
+            done = [b for b in client.today[s] if b.start + timedelta(minutes=5) <= clock.now()]
+            out[s] = SparkSeries(series.points, sum(b.volume for b in done))
+        return out
+
+    client.spark_series = live_spark
+    charted_at = []
+    client.on_request = lambda what, arg: charted_at.append(clock.now()) if (what, arg) == ("1d", "CHEAP") else None
+    out = run_job(db, client, listings, "morning", clock=clock.now, sleep=clock.sleep, news_get=FakeNews())
+    assert [(c["at"], c["full"], c["new"]) for c in out["cycles"][:2]] == [(et(9, 50, 30), True, 0), (et(9, 55, 30), False, 1)]
+    assert charted_at[0] == et(9, 55, 30)
+    assert _signals(db)["CHEAP"]["trigger_at"] == et(9, 55)
+    # the day's count of candidates is the full scan's own: the watched stock is not one of them
+    assert _day(db)["candidates"] == 0
+
+
 def test_a_cycle_whose_every_stage_two_chart_fails_is_recorded_as_failed(db):
     client, listings = _world(DAY, [("AAA", US, "open", 0), ("BBB", US, "open", 0)])
     client.on_request = lambda what, arg: setattr(client, "down", what == "1d")

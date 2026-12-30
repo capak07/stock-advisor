@@ -387,3 +387,57 @@ def test_a_charted_stock_that_breaks_out_is_re_checked_at_once_even_with_many_ne
     scan(fake, [Listing(s, Market.US) for s in fake.charts], NOW + timedelta(minutes=5), min_volume_x=100,
          max_confirm=2, charted=memory)
     assert fake.chart_calls == ["R", "N4"]
+
+
+def _day_bars(closes, volumes) -> list[Bar]:
+    """Bars from 9:30 on NOW's day with the given closes and shares, highs and lows a cent around the close."""
+    day = NOW.date()
+    out = []
+    for k, (c, v) in enumerate(zip(closes, volumes, strict=True)):
+        t0 = datetime(day.year, day.month, day.day, 9, 30, tzinfo=ET) + timedelta(minutes=5 * k)
+        out.append(Bar(t0, c, c + 0.01, c - 0.01, c, v))
+    return out
+
+
+def test_a_cheap_stock_above_its_range_but_short_of_shares_is_watched_not_charted():
+    # BDAI 2026-12-28: above its range at the 9:50 full scan on 45K shares, then 1.2M shares in one bar. It was not a
+    # candidate at 9:50, so the two cycles after it never read it: stored 10:08, emailed 10:09 for a 9:55 breakout.
+    charts = {
+        "THIN": _cheap_day(3.0, 50_000),  # 5% above its range, 450K shares: under the 500K floor
+        "BELOW": _day_bars([3.0] * 3 + [3.2] + [2.9] * 5, [50_000] * 9),  # was above; its last close is under it
+        "PENNY": _cheap_day(0.9, 50_000),  # under the US$1 price floor
+        "BUSY": _cheap_day(3.0, 60_000),  # 540K shares: a candidate, charted
+    }
+    fake = FakeClient(charts)
+    r = scan(fake, [Listing(s, Market.US) for s in charts], NOW, min_volume_x=0)
+    assert [c.symbol for c in r.candidates] == ["BUSY"]
+    assert [w.symbol for w in r.watch] == ["THIN"]
+    assert fake.chart_calls == ["BUSY"]
+
+
+def test_the_watch_keeps_the_stocks_furthest_above_their_range_under_its_cap():
+    def thin(up: float) -> list[Bar]:
+        return _day_bars([2.0] * 3 + [2.0 * (1 + up)] * 6, [1000] * 9)
+
+    charts = {"A": thin(0.05), "B": thin(0.30), "C": thin(0.10), "D": thin(0.10)}
+    r = scan(FakeClient(charts), [Listing(s, Market.US) for s in charts], NOW, watch_max=3)
+    assert [w.symbol for w in r.watch] == ["B", "C", "D"]  # a tie goes by symbol
+    assert r.candidates == []
+
+
+def test_a_candidate_whose_target_would_be_emailed_is_charted_before_busier_ones():
+    # The email goes to a target more than 50% above the entry: twice the entry's distance from the range's middle.
+    # WIDE's range closes run 1.34 to 1.68 (middle 1.51) and it is at 2.54: a target near +81%. Under a cap it is
+    # charted first, though the others have traded more dollars.
+    charts = {
+        "BUSY1": _day_bars([30.0] * 3 + [30.5] * 6, [900_000] * 9),
+        "BUSY2": _day_bars([50.0] * 3 + [50.5] * 6, [800_000] * 9),
+        "WIDE": _day_bars([1.34, 1.37, 1.68, 1.98, 2.54, 2.54, 2.54, 2.54, 2.54], [500, 100, 10_000, 33_000, 1_200_000] + [1000] * 4),
+    }
+    fake = FakeClient(charts)
+    r = scan(fake, [Listing(s, Market.US) for s in charts], NOW, max_confirm=2)
+    assert fake.chart_calls == ["WIDE", "BUSY2"]
+    # the order of the candidates themselves does not change: most traded first
+    assert [c.symbol for c in r.candidates] == ["BUSY2", "BUSY1", "WIDE"]
+    assert [f.listing.symbol for f in r.found] == ["WIDE"]
+    assert r.found[0].trigger.at == datetime(2026, 10, 19, 9, 55, tzinfo=ET)

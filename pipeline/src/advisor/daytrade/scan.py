@@ -12,6 +12,12 @@ bar it checked. A candidate is charted again only when a newer spark bar closed 
 (the trigger's price condition; only the volume needs the chart). Charts go oldest checked bar
 first (never charted counts as oldest), then most traded, so when the cap on charts per cycle
 binds, every candidate still takes its turn.
+
+Two things keep a big breakout from waiting (2026-12-29; BDAI on 2026-12-28 broke out at 9:55 and was
+stored at 10:08, its email sent at 10:09). A cheap stock above its range that has not traded the share
+floor yet is no candidate, but it is `watch`ed: the job reads it again in the cycles between its full
+scans, so the bar that brings the shares is seen at once and not at the next full scan. And a
+never-charted candidate whose target would be emailed (URGENT_TARGET) is charted before the busier ones.
 """
 
 from collections.abc import Mapping, Sequence
@@ -31,6 +37,7 @@ from advisor.daytrade.rule import (
     CHEAP_MIN_SHARES,
     CHEAP_PRICE,
     MIN_PRICE,
+    TARGET_R,
     OpeningRange,
     Plan,
     Session,
@@ -75,6 +82,8 @@ class ScanResult:
     charted: dict[str, tuple[float, datetime]] = field(default_factory=dict)  # for the next cycle
     confirm: int = 0  # stage-2 charts wanted this cycle
     confirm_failed: int = 0  # of those, failed (or not tried after the bail-out)
+    # Above their range but under the share floor: not candidates, read again between the full scans
+    watch: list[Listing] = field(default_factory=list)
 
 
 def _usable(bars: Sequence[Bar], s: Session) -> bool:
@@ -103,6 +112,25 @@ def _too_thin(bars: Sequence[Bar], day_volume: float, cheap_min_shares: float) -
 def _spark_bars(points: Sequence[tuple[datetime, float]]) -> list[Bar]:
     return [Bar(t, c, c, c, c, 0.0) for t, c in points]
 
+
+def _above_range(bars: Sequence[Bar], s: Session) -> float:
+    """The last close over the range's highest close, less 1."""
+    n = len(range_bars(bars, s))
+    return bars[-1].close / max(b.close for b in bars[:n]) - 1
+
+
+def _target_estimate(bars: Sequence[Bar], s: Session) -> float:
+    """The target a signal at the last close would have, over that close, from closes only: TARGET_R times the
+    close's distance from the middle of the range's closes (the plan's stop is the middle of the real range)."""
+    closes = [b.close for b in bars[: len(range_bars(bars, s))]]
+    last = bars[-1].close
+    return TARGET_R * (last - (max(closes) + min(closes)) / 2) / last
+
+
+WATCH_MAX = 300  # watched stocks kept from a scan at most (15 spark requests a cycle), the furthest above first
+# A never-charted candidate with a target estimate over this is charted first. Under the email's +50%
+# (alerts.TARGET_OVER): closes understate a range, so the estimate runs a little off the real target.
+URGENT_TARGET = 0.4
 MAX_FAILED_BATCHES = 5  # in a row: Yahoo is down, stop the cycle
 MAX_FAILED_CHARTS = 5  # the same for charts (stage 2 and tracking)
 _NEVER = datetime.min.replace(tzinfo=UTC)  # "last checked" of a candidate never charted
@@ -118,6 +146,7 @@ def scan(
     min_volume_x: float = 1.5,
     charted: Charted | None = None,
     cheap_min_shares: float = CHEAP_MIN_SHARES,
+    watch_max: int = WATCH_MAX,
 ) -> ScanResult:
     now_et = now.astimezone(ET)
     cutoff = now_et.replace(second=0, microsecond=0)
@@ -151,9 +180,10 @@ def scan(
             streak += 1
             if streak >= MAX_FAILED_BATCHES:
                 errors += len(todo) - (k + len(batch))
-                return ScanResult(scanned, usable, [], [], errors, charted=memory)
+                return ScanResult(scanned, usable, [], [], errors, charted=memory)  # no watch: the job scans in full again
 
     cands: list[tuple[Listing, str, Session, float, list[Bar]]] = []
+    waiting: list[tuple[float, Listing]] = []  # too thin so far, with how far the last close is above the range
     for lst, y, s in todo:
         if y in failed:
             continue
@@ -167,11 +197,18 @@ def scan(
             continue
         usable += 1
         last = bars[-1].close
-        if last < min_price or _too_thin(bars, series.volume, cheap_min_shares):
+        if last < min_price:
+            continue
+        if _too_thin(bars, series.volume, cheap_min_shares):
+            above = _above_range(bars, s)
+            if above >= 0:
+                waiting.append((above, lst))
             continue
         if _is_candidate(bars, s):
             cands.append((lst, y, s, last * series.volume, bars))
 
+    waiting.sort(key=lambda w: (-w[0], w[1].symbol))
+    watch = [lst for _, lst in waiting[:watch_max]]
     cands.sort(key=lambda c: (-c[3], c[0].symbol))
     queue: list[tuple[datetime, tuple[Listing, str, Session, float, list[Bar]]]] = []
     for c in cands:
@@ -188,9 +225,11 @@ def scan(
     # Re-checks (a charted stock whose newer bar closed above its range high: the likely triggers)
     # go first, oldest checked first; stocks never charted follow, most traded first (cands' order;
     # the sort is stable). Under a cap each kind is sure of half, so a trigger among the most traded
-    # is found within a cycle and the never-charted are still worked through.
+    # is found within a cycle and the never-charted are still worked through. Of the never-charted, those whose
+    # target would be emailed go first (a stable sort: most traded first within each kind).
     again = sorted((q for q in queue if q[0] is not _NEVER), key=lambda q: q[0])
     fresh = [q for q in queue if q[0] is _NEVER]
+    fresh.sort(key=lambda q: _target_estimate(q[1][4], q[1][2]) <= URGENT_TARGET)
     if max_confirm is not None:
         again = again[: max(max_confirm // 2, max_confirm - len(fresh))]
         fresh = fresh[: max_confirm - len(again)]
@@ -230,5 +269,5 @@ def scan(
     found.sort(key=lambda f: (f.trigger.at, f.listing.symbol))
     return ScanResult(
         scanned, usable, [c[0] for c in cands], found, errors, unusable_s2,
-        charted=memory, confirm=len(ranked), confirm_failed=failed_charts,
+        charted=memory, confirm=len(ranked), confirm_failed=failed_charts, watch=watch,
     )

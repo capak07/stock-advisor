@@ -2,10 +2,12 @@ name: plus5-order
 
 # The 9:25 order of the +5% Chance list (display only). advisor.plus5.order_job waits for 9:25:05 AM ET, reads the
 # pre-market of the day's 30 stored stocks and stores their order before the 9:30 open.
-# Started only by supabase/manual/plus5_order_dispatch_cron.sql (pg_cron calling GitHub's dispatch API) at 9:20 AM ET,
-# because GitHub's own schedules arrive hours late here. The job works out what is due on New York time: a start an
-# hour off (the other DST offset), on a holiday or outside 9:10 to 9:30 does nothing and exits 0, and a day that has
-# its order is never ordered again. A run that starts too late leaves the page on the pre-market order.
+# Started only by supabase/manual/plus5_order_dispatch_cron.sql (pg_cron calling GitHub's dispatch API) at
+# 9:12 and 9:20 AM ET, because GitHub's own schedules arrive hours late here. The 9:20 start is the backup: it waits
+# in the queue below until the 9:12 run ends, then finds the day ordered and stops, or orders it when that run never
+# started or failed early. The job works out what is due on New York time: a start an hour off (the other DST
+# offset), on a holiday or outside 9:10 to 9:30 does nothing and exits 0, and a day that has its order is never
+# ordered again. A run that starts too late leaves the page on the pre-market order.
 on:
   workflow_dispatch:
 

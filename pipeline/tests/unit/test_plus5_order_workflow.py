@@ -1,4 +1,4 @@
-"""The 9:25 order's workflow and its pg_cron start: dispatch only, at 9:20 AM New York time all year."""
+"""The 9:25 order's workflow and its pg_cron starts: dispatch only, at 9:12 and 9:20 AM New York time all year."""
 
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -38,23 +38,33 @@ def test_the_sql_dispatches_the_workflow_on_main_and_is_locked_down():
     assert """body := '{"ref": "main"}'::jsonb""" in SQL
     assert "security definer set search_path = ''" in SQL and "where name = 'github_dispatch_token'" in SQL
     assert "revoke all on function public.dispatch_plus5_order_workflow() from public, anon, authenticated" in SQL
-    assert ("cron.schedule('plus5-order-dispatch', '20 13,14 * * 1-5', "
+    assert ("cron.schedule('plus5-order-dispatch', '12,20 13,14 * * 1-5', "
             "'select public.dispatch_plus5_order_workflow()')") in SQL
     assert SQL.count("cron.schedule(") == 1
 
 
 @pytest.mark.parametrize("day", [date(2026, 12, 8), date(2026, 7, 7)])  # EST, EDT
-def test_one_of_the_two_starts_is_nine_twenty_and_the_other_does_nothing(day):
-    waited = []
+def test_the_starts_of_one_hour_wait_for_nine_twenty_five_and_the_other_hour_does_nothing(day):
+    minutes = [int(m) for m in SQL.split("cron.schedule('plus5-order-dispatch', '")[1].split(" ")[0].split(",")]
+    assert minutes == [12, 20]
+    started, waited = [], []
     for hour in (13, 14):
-        start = datetime(day.year, day.month, day.day, hour, 20, tzinfo=UTC)
-        slept = []
-        why = wait_for_start(lambda at=start: at, slept.append)
-        if why is None:
-            waited.append((start + timedelta(seconds=slept[0])).astimezone(ET).strftime("%H:%M:%S"))
-        else:
-            assert slept == [] and "nothing is due" in why
-    assert waited == ["09:25:05"]
+        for minute in minutes:
+            start = datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC)
+            slept = []
+            why = wait_for_start(lambda at=start: at, slept.append)
+            if why is None:
+                started.append(start.astimezone(ET).strftime("%H:%M"))
+                waited.append((start + timedelta(seconds=slept[0])).astimezone(ET).strftime("%H:%M:%S"))
+            else:
+                assert slept == [] and "nothing is due" in why
+    assert started == ["09:12", "09:20"] and waited == ["09:25:05", "09:25:05"]
+
+
+def test_the_backup_start_waits_in_the_queue_and_both_files_say_why():
+    assert "cancel-in-progress: false" in WORKFLOW  # the 9:20 start runs after the 9:12 one, never beside it
+    assert "9:12 and 9:20 AM ET" in WORKFLOW and "9:12 and 9:20 AM ET" in SQL
+    assert "backup" in WORKFLOW and "backup" in SQL
 
 
 def test_the_sql_names_its_migration_and_says_how_to_check_and_remove_it():

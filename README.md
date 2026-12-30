@@ -90,7 +90,8 @@ record what they sent, so each Day trade cycle would email the same stock again.
 `0046` for the +5% Chance page's 9:25 order; apply it **before** deploying its code, or the next morning run stores no
 +5% list and both +5% pages fail (the reverse is harmless: the columns are nullable). Deploy outside 8:00 to 9:30 AM
 New York time. Then run `train.yml` by hand with `order_only`, which stores the first order model (until then the page
-keeps the pre-market order), and add the 9:20 AM trigger from `supabase/manual/plus5_order_dispatch_cron.sql`.
+keeps the pre-market order), and add the 9:12 and 9:20 AM triggers from
+`supabase/manual/plus5_order_dispatch_cron.sql`.
 
 **Email alerts (optional).** The morning run emails the +5% Chance list's Best and Strong stocks, and the Day trade
 job emails any stock whose target is more than +50% above its entry. Each stock goes out once a day, to your own inbox,

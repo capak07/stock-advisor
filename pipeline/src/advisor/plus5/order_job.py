@@ -1,10 +1,11 @@
 """The 9:25 order of the +5% Chance list: the day's 30 stored stocks re-ranked once, minutes before the open.
 
 `python -m advisor.plus5.order_job` starts from 9:10 AM New York time on a US session day (pg_cron dispatches the
-workflow at 9:20) and waits for 9:25:05, when Yahoo's last five-minute bar is whole. It then reads Alpaca's bars from
-noon of the session before to 9:10 (its free plan answers 15 minutes late) and Yahoo's closes from 9:10 to 9:25, scores
-the stocks with the newest stored model (`advisor.plus5.order`) and stores each one's place, score, price, move and
-time. The morning run's own order (`rank`) is never changed: the page falls back to it on a day without this one.
+workflow at 9:12 and, as a backup, 9:20) and waits for 9:25:05, when Yahoo's last five-minute bar is whole. It then
+reads Alpaca's bars from noon of the session before to 9:10 (its free plan answers 15 minutes late) and Yahoo's closes
+from 9:10 to 9:25, scores the stocks with the newest stored model (`advisor.plus5.order`) and stores each one's place,
+score, price, move and time. The morning run's own order (`rank`) is never changed: the page falls back to it on a day
+without this one.
 
 A day is ordered once and only before 9:30. Nothing is written when Alpaca does not answer by 9:29, when it has the last
 session's bars for under MIN_ANSWERED of the stocks, when no stock has a pre-market price, or when the morning run

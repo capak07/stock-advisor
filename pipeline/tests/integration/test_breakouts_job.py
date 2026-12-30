@@ -2,16 +2,20 @@
 stocks' highs followed, the first breakout emailed once, the earlier days settled from Alpaca's minute bars, the
 morning's lists read, and the start window."""
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from advisor import alerts
-from advisor.breakouts import job, rule, store
+from advisor.breakouts import floats, job, rule, store
 from advisor.breakouts.rule import MinuteBar, Quote
 from advisor.flags.alpaca import SipBar
 from advisor.models import ET
+from advisor.spikes.floats import FloatReading
+from advisor.store import repo
 
 D = date(2026, 12, 22)  # a Tuesday
 PREV = date(2026, 12, 21)
@@ -120,7 +124,7 @@ def test_a_check_with_no_answer_says_so_and_failing_movers_leave_the_list_stocks
     assert db.execute("select note from breakout_days").fetchone()["note"] == out["note"]
 
 
-def run(db, market, *, start, end_at, mail=None, sip=None, movers=None):
+def run(db, market, *, start, end_at, mail=None, sip=None, movers=None, **more):
     """run_job on a fake clock that moves on with each sleep."""
     clock = {"now": start}
 
@@ -129,7 +133,8 @@ def run(db, market, *, start, end_at, mail=None, sip=None, movers=None):
 
     win = (et(9, 30), end_at)
     return job.run_job(db, "morning", win, clock=lambda: clock["now"], sleep=sleep, fetch=market.fetch,
-                       movers=movers, sip=sip, mail=mail, app_url="https://app.example", log=lambda line: None)
+                       movers=movers, sip=sip, mail=mail, app_url="https://app.example",
+                       **{"log": lambda line: None, **more})
 
 
 def test_the_job_waits_for_the_first_bar_checks_each_minute_and_emails_the_first_breakout_once(db):
@@ -196,6 +201,122 @@ def test_a_plus5_stock_is_labelled_by_the_rank_its_page_shows(db):
         [(PREV, 1, "AAA", 12, None), (PREV, 2, "BBB", 2, None), (D, 1, "AAA", 12, 2), (D, 2, "BBB", 2, 1)])
     assert rule.labels(**store.morning_lists(db, PREV)) == {"AAA": "+5% #1", "BBB": "+5% #2 / Model #2"}
     assert rule.labels(**store.morning_lists(db, D)) == {"BBB": "+5% #1 / Model #2", "AAA": "+5% #2"}
+
+
+def answer(shares):
+    """A float lookup that answers every symbol with `shares`, and what it was asked."""
+    asked = []
+
+    def lookup(symbols):
+        asked.append(list(symbols))
+        return {s: FloatReading(shares, 5e6, None, None, D) for s in symbols}
+
+    return lookup, asked
+
+
+FLOAT = ("float_shares", "float_source", "float_value", "float_at")
+
+
+def test_a_new_alert_s_float_is_stored_in_the_same_check_before_the_email_is_built(db):
+    lists(db)
+    m = Market()
+    m.set("LIST", 1.25, 300_000)
+    lookup, asked = answer(2_000_000.0)
+    seen_by_the_email = []
+
+    def mail(subject, body):
+        seen_by_the_email.append(db.execute("select float_source from breakout_alerts").fetchone()["float_source"])
+
+    out = run(db, m, start=et(9, 31), end_at=et(9, 34), mail=mail, float_lookup=lookup)
+    assert out["floats"] == 1 and out["checks"] == 3 and seen_by_the_email == ["yahoo"]
+    r = store.alerts_on(db, D)[0]
+    assert tuple(r[c] for c in FLOAT) == (Decimal("2000000"), "yahoo", Decimal("1800000"), et(9, 31))
+    assert asked == [["LIST"]]  # read once: the later checks never ask again
+    again, asked_again = answer(9.0)
+    run(db, m, start=et(9, 34), end_at=et(9, 36), float_lookup=again)  # nor does a restart
+    assert asked_again == [] and tuple(store.alerts_on(db, D)[0][c] for c in FLOAT)[0] == Decimal("2000000")
+
+
+def test_a_float_lookup_that_raises_never_stops_the_checks_the_alert_or_the_email(db):
+    lists(db)
+    m = Market()
+    m.set("LIST", 1.25, 300_000)
+    repo.save_floats(db, [{"symbol": "LIST", "float_shares": 3_000_000, "read_on": date(2026, 12, 10)}])
+    asked, logged, mail = [], [], Mail()
+
+    def broken(symbols):
+        asked.append(list(symbols))
+        raise RuntimeError("x" * 500)
+
+    out = run(db, m, start=et(9, 31), end_at=et(9, 36), mail=mail, float_lookup=broken, log=logged.append)
+    assert out["checks"] == 5 and out["alerts"] == 1 and out["emailed"] == "LIST" and len(mail.sent) == 1
+    errors = [json.loads(line)["float_error"] for line in logged if "float_error" in line]
+    assert asked == [["LIST"]] * 3 and len(errors) == 3  # asked again twice, then the saved reading is used
+    assert all(e.startswith("RuntimeError: xxx") and len(e) == job.NOTE_CHARS for e in errors)
+    r = store.alerts_on(db, D)[0]
+    assert (r["float_shares"], r["float_source"], r["float_value"]) == (Decimal("3000000"), "saved", Decimal("2700000"))
+    assert out["floats"] == 1
+
+
+def test_a_float_that_cannot_be_stored_never_stops_the_checks_either(db, monkeypatch):
+    lists(db)
+    m = Market()
+    m.set("LIST", 1.25, 300_000)
+    logged, mail = [], Mail()
+
+    def broken(*args, **kw):
+        raise OSError("the write failed")
+
+    monkeypatch.setattr(store, "set_float", broken)
+    out = run(db, m, start=et(9, 31), end_at=et(9, 33), mail=mail, float_lookup=answer(2e6)[0], log=logged.append)
+    assert out["checks"] == 2 and out["floats"] == 0 and len(mail.sent) == 1
+    assert [json.loads(line) for line in logged if "float_error" in line] == [
+        {"float_error": "OSError: the write failed"}] * 2
+
+
+def test_without_a_float_lookup_the_job_reads_no_float(db):
+    lists(db)
+    m = Market()
+    m.set("LIST", 1.25, 300_000)
+    out = run(db, m, start=et(9, 31), end_at=et(9, 33))
+    assert "floats" not in out and [store.alerts_on(db, D)[0][c] for c in FLOAT] == [None] * 4
+
+
+def test_the_command_reads_floats_only_once_migration_0047_is_applied(db, monkeypatch, capsys):
+    lists(db)
+    m = Market()
+    m.set("LIST", 1.25, 300_000)
+    lookup, asked = answer(2_000_000.0)
+    monkeypatch.setattr(floats, "yahoo_lookup", lambda: lookup)
+
+    class Conn:
+        def __enter__(self):
+            return db
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(job, "connect", lambda url: Conn())
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+
+    def main(start):
+        clock = {"now": start}
+
+        def sleep(s):
+            clock["now"] += timedelta(seconds=max(s, 1800))  # a few checks to the window's end
+
+        assert job.main(["--job", "morning"], clock=lambda: clock["now"], sleep=sleep, fetch=m.fetch, env={}) == 0
+        return json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    db.prepare_threshold = None  # a statement prepared before the columns change would fail after it
+    db.execute("alter table breakout_alerts drop column float_shares, drop column float_source,"
+               " drop column float_value, drop column float_at")
+    out = main(et(9, 31))
+    assert out["floats_skipped"] == "apply migration 0047" and "floats" not in out and out["alerts"] == 1
+    assert asked == []
+    db.execute((Path(__file__).parents[3] / "supabase/migrations/0047_breakout_float.sql").read_text(encoding="utf-8"))
+    out = main(et(9, 31))
+    assert out["floats"] == 1 and "floats_skipped" not in out and asked == [["LIST"]]
 
 
 def settle_rows(db):

@@ -15,6 +15,11 @@ Before the first check a run settles the earlier days: each alert's high after i
 from Alpaca's consolidated one-minute bars (15 minutes delayed on the free plan, so only for days before today). A
 stock Alpaca has no bars for keeps what the checks saw. Without Alpaca's keys nothing is settled.
 
+After each check, and before the email, the job reads the float of the day's alerts that have none yet
+(advisor.breakouts.floats: a few a check, each stored once). A reading that fails is logged as `float_error` and tried
+again at the next check; it never stops a check, an alert or the email. Before migration 0047 is applied no float is
+read, and the summary says so (`floats_skipped`).
+
 Run as `python -m advisor.breakouts --job morning|afternoon` with DATABASE_URL set (Alpaca's keys and the email
 settings optional). It prints one JSON line per alert and a summary, and exits 0 when it ran, when nothing was due and
 while the tables are missing; an error that repeats CHECK_FAILURES checks in a row is raised. Display only: nothing
@@ -36,7 +41,7 @@ import httpx
 import psycopg
 
 from advisor import alerts
-from advisor.breakouts import rule, store
+from advisor.breakouts import floats, rule, store
 from advisor.config import Settings
 from advisor.daytrade.bars import YahooClient, YahooError
 from advisor.flags.alpaca import SipBar, error_line, sip_bars
@@ -235,6 +240,7 @@ def run_job(
     mail: alerts.Send | None,
     app_url: str | None,
     log: Log = print,
+    float_lookup: floats.Lookup | None = None,
 ) -> dict[str, Any]:
     begin, end = win
     day = begin.date()
@@ -247,6 +253,9 @@ def run_job(
         out["movers_skipped"] = "no Alpaca keys"
     if mail is None:
         out["email_skipped"] = "email settings missing"
+    if float_lookup is not None:
+        out["floats"] = 0
+    tries: dict[str, int] = {}
     sent_here: set[str] = set()
     watched: dict[str, str] = {}
     checks = failures = 0
@@ -270,6 +279,15 @@ def run_job(
                 raise
             result = None
         checks += 1
+        if float_lookup is not None and result is not None:
+            try:
+                read = floats.fill(conn, day, now, float_lookup, tries)
+                out["floats"] += read["floats"]
+                float_error = read.get("float_error")
+            except Exception as exc:  # noqa: BLE001 - a float never stops the checks or the email
+                float_error = f"{type(exc).__name__}: {exc}"
+            if float_error:
+                log(json.dumps({"float_error": float_error[:NOTE_CHARS]}))
         if mail is not None and result is not None:
             try:
                 first = next(iter(store.alerts_on(conn, day)), None)
@@ -326,13 +344,17 @@ def main(
         if not store.tables_ready(conn):
             print(json.dumps({"skipped": store.MISSING}))
             return 0
+        floats_ready = store.floats_ready(conn)
         out = run_job(
             conn, args.job, win, clock=now_fn, sleep=sleep, fetch=fetch or yahoo_fetch(YahooClient()),
             movers=alpaca_movers(key_id, secret) if keys else None,
             sip=alpaca_minutes(key_id, secret) if keys else None,
             mail=alerts.mailer_from_env(env), app_url=alerts.app_url_from_env(env),
             log=lambda line: print(line, flush=True),
+            float_lookup=floats.yahoo_lookup() if floats_ready else None,
         )
+        if not floats_ready:
+            out["floats_skipped"] = store.FLOATS_MISSING
     print(json.dumps(out), flush=True)
     return 0
 

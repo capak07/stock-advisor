@@ -1,0 +1,198 @@
+"""The Breakouts float reading, with fakes only (no network, no database): what an alert's float is worth, which source
+a reading gets, how often an alert is asked again, and the Yahoo session kept for a run."""
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from advisor.breakouts import floats, store
+from advisor.spikes.floats import FloatReading
+
+D = date(2026, 12, 30)
+NOW = datetime(2026, 12, 30, 14, 33, 5, tzinfo=UTC)  # 9:33 in New York
+
+
+def reading(shares: float | None, shares_out: float | None = 5e6, read_on: date = D) -> FloatReading:
+    return FloatReading(float_shares=shares, shares_out=shares_out, market_cap=None, short_pct=None, read_on=read_on)
+
+
+class Table:
+    """The day's alerts as the store has them: symbol -> last close, and the readings written."""
+
+    def __init__(self, monkeypatch, closes):
+        self.closes = dict(closes)
+        self.written: dict[str, tuple] = {}
+        monkeypatch.setattr(store, "without_float", self.without_float)
+        monkeypatch.setattr(store, "set_float", self.set_float)
+
+    def without_float(self, conn, day):
+        assert day == D
+        return [{"symbol": s, "prev_close": c} for s, c in self.closes.items() if s not in self.written]
+
+    def set_float(self, conn, day, symbol, *, shares, source, value, at):
+        assert day == D and symbol not in self.written
+        self.written[symbol] = (shares, source, value, at)
+
+
+class Yahoo:
+    """A lookup that records what it was asked; `answers` is changed by the test between checks."""
+
+    def __init__(self, answers=None, error=None):
+        self.answers = answers or {}
+        self.error = error
+        self.asked: list[list[str]] = []
+
+    def __call__(self, symbols):
+        self.asked.append(list(symbols))
+        if self.error is not None:
+            raise self.error
+        return {s: self.answers[s] for s in symbols if s in self.answers}
+
+
+def none_saved(symbols):
+    return {}
+
+
+@pytest.mark.parametrize(("shares", "close", "value"), [
+    (2_000_000.0, 1.5, 3_000_000.0),
+    (2_000_000.0, Decimal("1.5"), 3_000_000.0),  # the database's numeric
+    (None, 1.5, None),
+    (2_000_000.0, None, None),
+    (0.0, 1.5, None),
+    (-1.0, 1.5, None),
+    (2_000_000.0, 0, None),
+    (2_000_000.0, -1.0, None),
+])
+def test_a_float_is_worth_its_shares_at_the_last_close_when_both_are_known(shares, close, value):
+    assert floats.float_value(shares, close) == value
+
+
+def test_yahoo_s_answers_are_stored_with_a_float_or_as_none(monkeypatch):
+    t = Table(monkeypatch, {"AAA": Decimal("1.5"), "NOFL": 2.0, "ZERO": 2.0, "NOCL": None})
+    yahoo = Yahoo({"AAA": reading(2e6), "NOFL": reading(None), "ZERO": reading(0.0), "NOCL": reading(1e6)})
+    assert floats.fill(None, D, NOW, yahoo, {}, none_saved) == {"floats": 4}
+    assert t.written == {
+        "AAA": (2e6, "yahoo", 3e6, NOW),
+        "NOFL": (None, "none", None, NOW),
+        "ZERO": (None, "none", None, NOW),  # a float of 0 is no float
+        "NOCL": (1e6, "yahoo", None, NOW),  # no last close: a float, no value
+    }
+
+
+def test_a_row_already_read_is_never_asked_again(monkeypatch):
+    t = Table(monkeypatch, {"AAA": 1.0})
+    yahoo = Yahoo({"AAA": reading(2e6)})
+    tries: dict[str, int] = {}
+    floats.fill(None, D, NOW, yahoo, tries, none_saved)
+    t.closes["BBB"] = 1.0
+    floats.fill(None, D, NOW, yahoo, tries, none_saved)
+    assert yahoo.asked == [["AAA"], ["BBB"]]
+    yahoo.answers["BBB"] = reading(3e6)
+    floats.fill(None, D, NOW, yahoo, tries, none_saved)
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved) == {"floats": 0}
+    assert yahoo.asked == [["AAA"], ["BBB"], ["BBB"]]  # nothing unread: Yahoo is not asked at all
+
+
+def test_no_answer_is_asked_again_and_the_third_time_a_saved_reading_is_used(monkeypatch):
+    t = Table(monkeypatch, {"FRESH": 1.0, "LIMIT": 1.0, "OLD": 1.0, "NEVER": 1.0, "NOFL": 1.0})
+    saved = {
+        "FRESH": reading(2e6, read_on=D - timedelta(days=3)),
+        "LIMIT": reading(3e6, read_on=D - timedelta(days=30)),
+        "OLD": reading(4e6, read_on=D - timedelta(days=31)),
+        "NOFL": reading(None, read_on=D - timedelta(days=3)),
+    }
+    asked_saved = []
+
+    def saved_of(symbols):
+        asked_saved.append(list(symbols))
+        return saved
+
+    yahoo, tries = Yahoo({"NEVER": reading(None, None)}), {}  # NEVER: a refusal (neither a float nor shares out)
+    for _ in range(floats.FLOAT_TRIES - 1):
+        assert floats.fill(None, D, NOW, yahoo, tries, saved_of) == {"floats": 0}
+    assert t.written == {} and asked_saved == []
+    assert floats.fill(None, D, NOW, yahoo, tries, saved_of) == {"floats": 5}
+    assert {s: w[:3] for s, w in t.written.items()} == {
+        "FRESH": (2e6, "saved", 2e6), "LIMIT": (3e6, "saved", 3e6), "OLD": (None, "unknown", None),
+        "NEVER": (None, "unknown", None), "NOFL": (None, "none", None),
+    }
+    assert len(yahoo.asked) == 3 and asked_saved == [["FRESH", "LIMIT", "OLD", "NEVER", "NOFL"]]
+
+
+def test_the_saved_reading_s_age_is_counted_on_new_york_s_calendar(monkeypatch):
+    t = Table(monkeypatch, {"AAA": 1.0})
+    saved = lambda symbols: {"AAA": reading(2e6, read_on=D - timedelta(days=30))}  # noqa: E731
+    late = datetime(2026, 12, 31, 2, 0, tzinfo=UTC)  # still Dec 30 in New York
+    floats.fill(None, D, late, Yahoo(), {"AAA": floats.FLOAT_TRIES - 1}, saved)
+    assert t.written["AAA"][1] == "saved"
+
+
+def test_a_lookup_that_raises_writes_nothing_says_so_and_counts_the_try(monkeypatch):
+    t = Table(monkeypatch, {"AAA": 1.0})
+    yahoo, tries = Yahoo(error=RuntimeError("no crumb: HTTP 429")), {}
+    out = floats.fill(None, D, NOW, yahoo, tries, none_saved)
+    assert out == {"floats": 0, "float_error": "RuntimeError: no crumb: HTTP 429"}
+    assert t.written == {} and tries == {"AAA": 1}
+    floats.fill(None, D, NOW, yahoo, tries, none_saved)
+    out = floats.fill(None, D, NOW, yahoo, tries, none_saved)
+    assert out["floats"] == 1 and "float_error" in out and t.written["AAA"][1] == "unknown"
+
+
+def test_a_check_asks_for_eight_alerts_at_most_and_the_rest_wait_for_the_next(monkeypatch):
+    symbols = [f"S{i:02d}" for i in range(12)]
+    t = Table(monkeypatch, dict.fromkeys(symbols, 1.0))
+    yahoo, tries = Yahoo({s: reading(2e6) for s in symbols}), {}
+    assert floats.FLOATS_A_CHECK == 8
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved) == {"floats": 8}
+    assert yahoo.asked == [symbols[:8]] and list(tries) == symbols[:8]  # a waiting alert's tries are not raised
+    assert list(t.written) == symbols[:8]
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved) == {"floats": 4}
+    assert yahoo.asked[1] == symbols[8:] and tries == dict.fromkeys(symbols, 1)
+
+
+def test_a_failed_saved_read_keeps_what_yahoo_answered(monkeypatch):
+    t = Table(monkeypatch, {"GONE": 1.0, "AAA": 1.0})
+
+    def broken(symbols):
+        raise OSError("down")
+
+    with pytest.raises(OSError):
+        floats.fill(None, D, NOW, Yahoo({"AAA": reading(2e6)}), {"GONE": 2}, broken)
+    assert list(t.written) == ["AAA"]
+
+
+class Summary:
+    def info(self, symbol):
+        if symbol == "BAD":
+            raise RuntimeError("HTTP 404")
+        return {"floatShares": 2e6, "sharesOutstanding": 5e6}
+
+
+def test_the_yahoo_session_is_opened_at_the_first_read_and_kept():
+    opened = []
+
+    def opener():
+        opened.append(1)
+        return Summary()
+
+    lookup = floats.yahoo_lookup(opener)
+    assert opened == []
+    assert {s: r.float_shares for s, r in lookup(["AAA", "BAD"]).items()} == {"AAA": 2e6}  # answered symbols only
+    assert set(lookup(["BBB"])) == {"BBB"}
+    assert opened == [1]
+
+
+def test_a_session_that_fails_to_open_is_tried_again_at_the_next_read():
+    tries = []
+
+    def opener():
+        tries.append(1)
+        if len(tries) == 1:
+            raise RuntimeError("no crumb")
+        return Summary()
+
+    lookup = floats.yahoo_lookup(opener)
+    with pytest.raises(RuntimeError, match="no crumb"):
+        lookup(["AAA"])
+    assert set(lookup(["AAA"])) == {"AAA"} and set(lookup(["AAA"])) == {"AAA"} and len(tries) == 2

@@ -11,6 +11,8 @@ import {
   NONE_YET_LINE,
   PRICE_NOW,
   RECORD_TITLE,
+  SMALL_FLOAT,
+  SMALL_FLOAT_RECORD,
   recordRows,
   type BreakoutAlert,
   type BreakoutDay,
@@ -37,6 +39,9 @@ const alert = (over: Partial<BreakoutAlert> = {}): BreakoutAlert => ({
   lastAt: '2026-12-22T19:00:00+00:00',
   close: null,
   settledAt: null,
+  floatShares: null,
+  floatValue: null,
+  floatSource: null,
   ...over,
 })
 
@@ -52,6 +57,11 @@ const day = (over: Partial<BreakoutDay> = {}): BreakoutDay => ({
   note: null,
   ...over,
 })
+
+/** A float of 1.2M shares worth US$3.1M at the last close, and one worth US$20M. */
+const SMALL = { floatShares: 1_190_000, floatValue: 3_094_000, floatSource: 'yahoo' as const }
+const LARGE = { floatShares: 9_000_000, floatValue: 20_000_000, floatSource: 'yahoo' as const }
+const SMALL_LINE = 'Small float: about 1.2M shares free to trade, worth US$3.1M at the last close.'
 
 /** The markup's text, tags gone and spaces folded. */
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
@@ -148,6 +158,31 @@ describe('BreakoutsToday', () => {
     }
   })
 
+  it('marks the alerts with a small float, live or not, and gives the first alert its line', () => {
+    for (const live of [true, false]) {
+      const [ezgo, juns, cphi, nci] = four()
+      const alerts = [{ ...ezgo, ...SMALL }, { ...juns, ...LARGE }, { ...cphi, ...SMALL, floatSource: 'saved' as const }, nci]
+      const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={alerts} live={live} />)
+      const rows = Object.fromEntries(rowsOf(html, 'bo-row').map((r) => [links(r)[0], r]))
+      expect(rows.EZGO).toContain(`title="${SMALL_LINE} ${SMALL_FLOAT_RECORD}" data-testid="bo-small-float">${SMALL_FLOAT}<`)
+      expect(rows.EZGO.indexOf('bo-first-mark')).toBeLessThan(rows.EZGO.indexOf('bo-small-float'))
+      expect(rows.CPHI).toContain('data-testid="bo-small-float"')
+      expect(rows.CPHI).toContain('a saved reading')
+      expect(rows.EZGO).not.toContain('a saved reading')
+      expect(rows.JUNS).not.toContain('bo-small-float')
+      expect(rows.NCI).not.toContain('bo-small-float')
+      expect(part(html, 'bo-first-float')).toContain(SMALL_LINE)
+    }
+  })
+
+  it('gives a first alert without a small float no line and no mark', () => {
+    for (const over of [{}, LARGE]) {
+      const html = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={[alert(over), alert({ symbol: 'JUNS' })]} live />)
+      expect(html).not.toContain('bo-first-float')
+      expect(html).not.toContain('bo-small-float')
+    }
+  })
+
   it('says no breakout yet while live, and none for a past day', () => {
     expect(part(renderToStaticMarkup(<BreakoutsToday day={day()} alerts={[]} live />), 'bo-none')).toContain(NONE_YET_LINE)
     const past = renderToStaticMarkup(<BreakoutsToday day={day()} alerts={[]} live={false} />)
@@ -197,6 +232,27 @@ describe('BreakoutsRecord', () => {
     expect(html.match(/data-testid="bo-first-mark"/g)).toHaveLength(1)
     for (const bit of ['Movers #1', 'Not on a morning list', '9:45 AM']) expect(html).toContain(bit)
     expect(part(html, 'bo-tally-all')).toContain('6 of 6 reached +20%')
+  })
+
+  it('marks the small floats and counts them beside the others with a reading, with the replay’s line', () => {
+    const on = (symbol: string, over: Partial<BreakoutAlert>) => alert({ day: '2026-12-21', symbol, close: 2.5, ...over })
+    const data = { days: [day({ day: '2026-12-21' })], alerts: [on('S1', SMALL), on('L1', { ...LARGE, highAfter: 3 }), on('OLD', {})] }
+    const html = renderToStaticMarkup(<BreakoutsRecord rows={recordRows(data, '2026-12-22')} />)
+    const rows = Object.fromEntries(rowsOf(html, 'bo-record-row').map((r) => [links(r)[0], r]))
+    expect(rows.S1).toContain('data-testid="bo-small-float"')
+    expect(rows.L1).not.toContain('bo-small-float')
+    expect(rows.OLD).not.toContain('bo-small-float')
+    expect(part(html, 'bo-tally-float')).toContain(
+      'Small float: 1 of 1 reached +20% after the alert; the others with a float reading, 0 of 1.',
+    )
+    expect(html).toContain(`<p class="sub ch-fine" data-testid="bo-float-replay">${SMALL_FLOAT_RECORD}</p>`)
+  })
+
+  it('leaves the small-float lines out while no alert has a reading', () => {
+    const data = { days: [day({ day: '2026-12-21' })], alerts: [alert({ day: '2026-12-21', close: 2.5 })] }
+    const html = renderToStaticMarkup(<BreakoutsRecord rows={recordRows(data, '2026-12-22')} />)
+    expect(html).not.toContain('bo-tally-float')
+    expect(html).not.toContain(SMALL_FLOAT_RECORD)
   })
 
   it('gives the record the same phone layout', () => {

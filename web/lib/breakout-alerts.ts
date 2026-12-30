@@ -7,6 +7,8 @@
  * page leads with the day's first alert, then lists every alert of the day: while the day's checks go on, in the order
  * they came (a new one added below) with each one's price now, the last check's; once the day is over, by the high
  * since the alert, highest first (owner 2026-12-29). The record lists every alert of each earlier day by its high.
+ * An alert whose float was worth under US$5M at the last close is marked "Small float" (owner 2026-12-29; its float is
+ * read once, at the alert), and the record counts those alerts beside the others with a reading.
  * Display only: rule matches, not picks; nothing is ordered.
  */
 import { etClock, nyTime } from './daytrade'
@@ -36,6 +38,13 @@ export interface BreakoutAlert {
   /** The session's last close, once settled. */
   close: number | null
   settledAt: string | null
+  /** The float (shares free to trade), read once at the alert; null when not known. */
+  floatShares: number | null
+  /** What the float was worth at the last close, in US dollars; null without a float or a last close. */
+  floatValue: number | null
+  /** yahoo: read at the alert; saved: a reading at most 30 days old; none: Yahoo has no float; unknown: no answer; null
+   * until read, and on an alert stored before the readings existed. */
+  floatSource: 'yahoo' | 'saved' | 'none' | 'unknown' | null
 }
 
 export interface BreakoutDay {
@@ -81,6 +90,14 @@ export const RECORD_TITLE = 'Record: each day’s alerts, highest first'
 /** The mark on the day's first alert in a table sorted by the high. */
 export const FIRST_ALERT = 'First alert'
 export const FIRST_ALERT_LINE = 'The first stock to break out that day: the one emailed.'
+/** A float worth under this at the last close is a small float (SMALL_FLOAT_USD in pipeline/src/advisor/alerts.py). */
+export const SMALL_FLOAT_USD = 5_000_000
+export const SMALL_FLOAT = 'Small float'
+/** The replay behind the mark (SMALL_FLOAT_RECORD in pipeline/src/advisor/alerts.py). */
+export const SMALL_FLOAT_RECORD =
+  'In a replay of Oct 1 to Dec 21 2026 (828 alerts with a float reading), alerts with a float worth under US$5M at the last close reached +20% above the alert price on 38%, the others on 22%; they also closed lower (typically 6% under the alert price, against 3% under). Past days, not a forecast.'
+/** In the mark's tooltip when Yahoo did not answer at the alert. */
+export const SAVED_FLOAT_LINE = 'The float is a saved reading, at most 30 days old at the alert.'
 /** The record shows this many days. */
 export const RECORD_DAYS = 30
 /** A high after the alert of +20% or more (a float's 0.19999... counts). */
@@ -95,6 +112,7 @@ export const NOTES = [
   'Once the day is over, and in the record, the alerts are listed by the high since the alert, highest first; an alert with no reading yet comes last. “First alert” marks the day’s first one.',
   'Each stock alerts once a day; a later, higher move by the same stock is not a new alert.',
   'The morning job checks from 9:30 AM to 12:38 PM and the afternoon job from 12:38 PM to the close, so a stock that breaks out in the minutes between can be seen a few minutes late.',
+  '“Small float” marks an alert whose float (the shares free to trade) was worth under US$5M at the last close. The float is Yahoo’s count, read once at the alert, and can be out of date after a share sale or a split; alerts from before the reading existed have none.',
   'Rule matches, not recommendations. Past days, not a forecast. Nothing is ordered.',
 ]
 
@@ -161,6 +179,23 @@ export function seenLine(a: BreakoutAlert): string {
 
 /** Where it was listed, or that it was on none of the morning lists. */
 export const listsLine = (a: BreakoutAlert): string => (a.listed && a.lists ? a.lists : 'Not on a morning list')
+
+/** An alert whose float was worth under SMALL_FLOAT_USD at the last close. */
+export const isSmallFloat = (a: BreakoutAlert): boolean => a.floatValue !== null && a.floatValue < SMALL_FLOAT_USD
+
+/** "1.2B", "3.1M", "812.4K", "950": one decimal from a thousand up, as the email writes it. */
+function short(n: number): string {
+  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
+    if (Number((n / size).toFixed(1)) >= 1) return `${(n / size).toFixed(1)}${unit}`
+  }
+  return n.toFixed(0)
+}
+
+/** "Small float: about 1.2M shares free to trade, worth US$3.1M at the last close."; null for any other alert. */
+export function smallFloatLine(a: BreakoutAlert): string | null {
+  if (!isSmallFloat(a) || a.floatShares === null || a.floatValue === null) return null
+  return `Small float: about ${short(a.floatShares)} shares free to trade, worth US$${short(a.floatValue)} at the last close.`
+}
 
 const weekday = (day: string): string =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'short', timeZone: 'UTC' })
@@ -244,6 +279,24 @@ export function alertsTallyLine(rows: readonly RecordRow[]): string | null {
   if (highs.length === 0) return null
   const mid = median(highs)
   return `Every alert: ${highs.filter((h) => h >= UP20).length} of ${highs.length} reached +20% after the alert${mid === null ? '' : `; median high ${wholePct(mid)}`}.`
+}
+
+/** "Small float: 9 of 21 reached +20% after the alert; the others with a float reading, 14 of 60." (every alert the
+ * record shows, with a float reading and a high read; null when there is none). */
+export function smallFloatTallyLine(rows: readonly RecordRow[]): string | null {
+  const read = rows.flatMap((r) => r.alerts).filter((a) => a.floatValue !== null && highPct(a) !== null)
+  if (read.length === 0) return null
+  const count = (alerts: readonly BreakoutAlert[]) => `${alerts.filter((a) => (highPct(a) ?? 0) >= UP20).length} of ${alerts.length}`
+  const small = count(read.filter(isSmallFloat))
+  const others = count(read.filter((a) => !isSmallFloat(a)))
+  return `Small float: ${small} reached +20% after the alert; the others with a float reading, ${others}.`
+}
+
+/** Migration 0047 not applied yet: a "missing column" error naming one of the float columns. */
+export function isMissingFloats(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return code === '42703' && typeof message === 'string' && message.includes('float_')
 }
 
 /** Migration 0040 not applied yet: a "missing table" error naming the Breakouts tables. */

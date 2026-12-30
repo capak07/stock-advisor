@@ -17,6 +17,7 @@ import {
   lastAsOf,
   listsLine,
   seenLine,
+  smallFloatLine,
   type BreakoutAlert,
   type BreakoutDay,
 } from '@/lib/breakout-alerts'
@@ -24,6 +25,7 @@ import { etClock } from '@/lib/daytrade'
 import { fmtPct, fmtPrice, fmtUsdShort } from '@/lib/format'
 import { tickerHref } from '@/lib/ticker'
 import { FirstMark } from './FirstMark'
+import { SmallFloatMark } from './SmallFloatMark'
 
 const usd = (n: number) => fmtPrice(n, 'USD')
 
@@ -37,12 +39,13 @@ function Pct({ value, testId }: { value: number | null; testId?: string }) {
   )
 }
 
-/** The day's first alert, large: when and at what price it was seen, its move, where it was listed, the high since
- * and the last price (the price now while the day's checks go on, `asOf` its time when it is old; the close once
- * settled). */
+/** The day's first alert, large: when and at what price it was seen, its move, where it was listed, its small float
+ * when it has one, the high since and the last price (the price now while the day's checks go on, `asOf` its time when
+ * it is old; the close once settled). */
 function First({ a, live, asOf }: { a: BreakoutAlert; live: boolean; asOf: string | null }) {
   const high = highPct(a)
   const end = a.close ?? a.lastPrice
+  const smallFloat = smallFloatLine(a)
   return (
     <div className="bo-first" data-testid="bo-first">
       <div className="label">First breakout</div>
@@ -58,6 +61,11 @@ function First({ a, live, asOf }: { a: BreakoutAlert; live: boolean; asOf: strin
       <p className="sub" data-testid="bo-first-lists">
         {listsLine(a)}
       </p>
+      {smallFloat !== null && (
+        <p className="sub" data-testid="bo-first-float">
+          {smallFloat}
+        </p>
+      )}
       <div className="bo-first-stats">
         <div>
           <div className="label">High since alert</div>
@@ -102,6 +110,7 @@ function Row({ a, n, first, live, asOf }: { a: BreakoutAlert; n: number; first: 
           {a.symbol}
         </Link>
         {first && <FirstMark />}
+        <SmallFloatMark a={a} />
         <div className="sub">{listsLine(a)}</div>
       </td>
       <td role="cell" className="bo-alert r">

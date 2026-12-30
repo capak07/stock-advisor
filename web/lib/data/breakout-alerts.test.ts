@@ -61,6 +61,9 @@ const ROW = {
   last_at: '2026-12-22T19:00:00+00:00',
   close: null,
   settled_at: null,
+  float_shares: '1190000',
+  float_source: 'yahoo',
+  float_value: '2856000',
 }
 
 describe('loadBreakouts', () => {
@@ -81,6 +84,46 @@ describe('loadBreakouts', () => {
       'day',
       ['2026-12-22', '2026-12-21'],
     ])
+  })
+
+  it('reads each alert’s float, and none for an alert stored before the readings existed', async () => {
+    const { client, calls } = fakeClient({
+      breakout_days: [{ data: [DAY], error: null }],
+      breakout_alerts: [
+        { data: [ROW, { ...ROW, symbol: 'OLD', float_shares: null, float_source: null, float_value: null }], error: null },
+      ],
+    })
+    const data = await loadBreakouts(client)
+    expect(data?.alerts.map((a) => [a.symbol, a.floatShares, a.floatValue, a.floatSource])).toEqual([
+      ['EZGO', 1_190_000, 2_856_000, 'yahoo'],
+      ['OLD', null, null, null],
+    ])
+    expect(calls.filter((c) => c.table === 'breakout_alerts' && c.method === 'select')).toHaveLength(1)
+  })
+
+  it('loads without the floats before migration 0047, and throws any other error of the alerts', async () => {
+    const { float_shares: _s, float_source: _o, float_value: _v, ...before } = ROW
+    void [_s, _o, _v]
+    const missing = { code: '42703', message: 'column breakout_alerts.float_shares does not exist' }
+    const { client, calls } = fakeClient({
+      breakout_days: [{ data: [DAY], error: null }],
+      breakout_alerts: [
+        { data: null, error: missing },
+        { data: [before], error: null },
+      ],
+    })
+    const data = await loadBreakouts(client)
+    expect(data?.alerts.map((a) => [a.symbol, a.alertPrice, a.floatShares, a.floatValue, a.floatSource])).toEqual([
+      ['EZGO', 2.95, null, null, null],
+    ])
+    const selects = calls.filter((c) => c.table === 'breakout_alerts' && c.method === 'select').map((c) => String(c.args[0]))
+    expect(selects).toHaveLength(2)
+    expect(selects[0]).toContain('float_shares, float_source, float_value')
+    expect(selects[1]).not.toContain('float_')
+    for (const error of [{ code: '42703', message: 'column breakout_alerts.lists does not exist' }, { code: '500', message: 'boom' }]) {
+      const broken = fakeClient({ breakout_days: [{ data: [DAY], error: null }], breakout_alerts: [{ data: null, error }] })
+      await expect(loadBreakouts(broken.client)).rejects.toThrow(error.message)
+    }
   })
 
   it('is null before migration 0040 and throws any other error', async () => {

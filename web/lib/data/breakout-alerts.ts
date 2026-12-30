@@ -1,5 +1,13 @@
 import 'server-only'
-import { RECORD_DAYS, alertOrder, isMissingBreakouts, type BreakoutAlert, type BreakoutDay, type BreakoutsData } from '../breakout-alerts'
+import {
+  RECORD_DAYS,
+  alertOrder,
+  isMissingBreakouts,
+  isMissingFloats,
+  type BreakoutAlert,
+  type BreakoutDay,
+  type BreakoutsData,
+} from '../breakout-alerts'
 import type { Supabase } from '../supabase/server'
 import { fetchAll } from './fetch'
 
@@ -42,11 +50,16 @@ type AlertDb = {
   last_at: string | null
   close: unknown
   settled_at: string | null
+  /** Absent before migration 0047. */
+  float_shares?: unknown
+  float_source?: BreakoutAlert['floatSource']
+  float_value?: unknown
 }
 
 const DAY_COLUMNS = 'day, first_check_at, last_check_at, checks, watched, movers, answered, asked, note'
 const ALERT_COLUMNS =
   'day, symbol, seen_at, crossed_at, listed, lists, open, prev_close, alert_price, move, dollars, high_after, high_at, last_price, last_at, close, settled_at'
+const FLOAT_COLUMNS = 'float_shares, float_source, float_value'
 
 const toDay = (d: DayDb): BreakoutDay => ({
   day: d.day,
@@ -78,11 +91,15 @@ const toAlert = (r: AlertDb): BreakoutAlert => ({
   lastAt: r.last_at ?? null,
   close: num(r.close),
   settledAt: r.settled_at ?? null,
+  floatShares: num(r.float_shares),
+  floatValue: num(r.float_value),
+  floatSource: r.float_source ?? null,
 })
 
 /**
  * The Breakouts page: the newest checked days (today and the record's) and every alert of them, read in full a page
- * at a time. Null when the tables are missing (migration 0040 not applied yet). Any other error throws.
+ * at a time. Null when the tables are missing (migration 0040 not applied yet); without the float readings when their
+ * columns are (migration 0047). Any other error throws.
  */
 export async function loadBreakouts(supabase: Supabase): Promise<BreakoutsData | null> {
   const newest = await supabase.from('breakout_days').select(DAY_COLUMNS).order('day', { ascending: false }).limit(DAYS)
@@ -92,15 +109,23 @@ export async function loadBreakouts(supabase: Supabase): Promise<BreakoutsData |
   }
   const days = (newest.data as DayDb[]).map(toDay)
   if (days.length === 0) return { days: [], alerts: [] }
-  const rows = await fetchAll((from, to) =>
-    supabase
-      .from('breakout_alerts')
-      .select(ALERT_COLUMNS)
-      .in('day', days.map((d) => d.day))
-      .order('day', { ascending: false })
-      .order('seen_at')
-      .order('symbol')
-      .range(from, to),
-  )
+  let floatsMissing = false
+  const read = (columns: string) =>
+    fetchAll<unknown>(async (from, to) => {
+      const answer = await supabase
+        .from('breakout_alerts')
+        .select(columns)
+        .in('day', days.map((d) => d.day))
+        .order('day', { ascending: false })
+        .order('seen_at')
+        .order('symbol')
+        .range(from, to)
+      if (isMissingFloats(answer.error)) floatsMissing = true
+      return answer
+    })
+  const rows = await read(`${ALERT_COLUMNS}, ${FLOAT_COLUMNS}`).catch((error: unknown) => {
+    if (!floatsMissing) throw error
+    return read(ALERT_COLUMNS)
+  })
   return { days, alerts: (rows as AlertDb[]).map(toAlert).sort((a, b) => (a.day === b.day ? alertOrder(a, b) : a.day < b.day ? 1 : -1)) }
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  NOTES,
+  SMALL_FLOAT_RECORD,
   alertsOf,
   alertsTallyLine,
   byHigh,
@@ -10,11 +12,15 @@ import {
   highPct,
   isLiveNow,
   isMissingBreakouts,
+  isMissingFloats,
+  isSmallFloat,
   lastAsOf,
   listsLine,
   recordRows,
   recordTally,
   seenLine,
+  smallFloatLine,
+  smallFloatTallyLine,
   tallyLine,
   type BreakoutAlert,
   type BreakoutDay,
@@ -41,6 +47,9 @@ function alert(over: Partial<BreakoutAlert> = {}): BreakoutAlert {
     lastAt: '2026-12-22T19:00:00+00:00',
     close: null,
     settledAt: null,
+    floatShares: null,
+    floatValue: null,
+    floatSource: null,
     ...over,
   }
 }
@@ -203,6 +212,67 @@ describe('the record', () => {
       'Every alert: 1 of 3 reached +20% after the alert; median high +5%.',
     )
     expect(alertsTallyLine([])).toBeNull()
+  })
+})
+
+describe('a small float', () => {
+  it('is a float worth under US$5M at the last close; no reading is none', () => {
+    expect(isSmallFloat(alert({ floatShares: 1_000_000, floatValue: 4_999_999, floatSource: 'yahoo' }))).toBe(true)
+    expect(isSmallFloat(alert({ floatShares: 1_000_000, floatValue: 5_000_000, floatSource: 'yahoo' }))).toBe(false)
+    expect(isSmallFloat(alert({ floatShares: 1_000_000, floatValue: null, floatSource: 'yahoo' }))).toBe(false) // no last close
+    expect(isSmallFloat(alert())).toBe(false) // stored before the readings existed
+  })
+
+  it('has a line with its shares and what they were worth, as the email says it', () => {
+    const line = (floatShares: number | null, floatValue: number | null) =>
+      smallFloatLine(alert({ floatShares, floatValue, floatSource: 'yahoo' }))
+    expect(line(1_190_000, 3_094_000)).toBe(
+      'Small float: about 1.2M shares free to trade, worth US$3.1M at the last close.',
+    )
+    expect(line(812_400, 640_000)).toBe('Small float: about 812.4K shares free to trade, worth US$640.0K at the last close.')
+    expect(line(1_200_000_000, 4_999_999)).toBe('Small float: about 1.2B shares free to trade, worth US$5.0M at the last close.')
+    expect(line(999_960, 950)).toBe('Small float: about 1.0M shares free to trade, worth US$950 at the last close.')
+    expect(line(2_000_000, 5_000_000)).toBeNull()
+    expect(line(null, 3_000_000)).toBeNull()
+    expect(smallFloatLine(alert())).toBeNull()
+  })
+
+  it('has the replay’s figures and a note, the last note kept last', () => {
+    expect(SMALL_FLOAT_RECORD).toBe(
+      'In a replay of Oct 1 to Dec 21 2026 (828 alerts with a float reading), alerts with a float worth under US$5M at the last close reached +20% above the alert price on 38%, the others on 22%; they also closed lower (typically 6% under the alert price, against 3% under). Past days, not a forecast.',
+    )
+    expect(NOTES.filter((n) => n.includes('Small float'))).toHaveLength(1)
+    expect(NOTES[NOTES.length - 1]).toBe('Rule matches, not recommendations. Past days, not a forecast. Nothing is ordered.')
+  })
+
+  it('is counted in the record beside the other alerts with a float reading', () => {
+    const small = { floatShares: 1_000_000, floatValue: 2_000_000, floatSource: 'yahoo' as const }
+    const large = { floatShares: 9_000_000, floatValue: 20_000_000, floatSource: 'saved' as const }
+    const on = (symbol: string, over: Partial<BreakoutAlert>) => alert({ day: '2026-12-21', symbol, ...over })
+    const rows = (alerts: BreakoutAlert[]) => recordRows({ days: [day({ day: '2026-12-21' })], alerts }, '2026-12-22')
+    expect(
+      smallFloatTallyLine(
+        rows([
+          on('S1', { ...small, highAfter: 2.95 * 1.2 }), // +20% exactly counts
+          on('S2', { ...small, highAfter: 3.0 }),
+          on('S3', { ...small, highAfter: null }), // no high read: not counted
+          on('L1', { ...large, highAfter: 5.9 }),
+          on('L2', { ...large, highAfter: 3.0 }),
+          on('L3', { ...large, highAfter: 3.1 }),
+          on('OLD', { highAfter: 5.9 }), // no reading: in neither count
+          on('NOCLOSE', { floatShares: 1_000_000, floatSource: 'yahoo', highAfter: 5.9 }), // a float, no value
+        ]),
+      ),
+    ).toBe('Small float: 1 of 2 reached +20% after the alert; the others with a float reading, 1 of 3.')
+    expect(smallFloatTallyLine(rows([on('OLD', {})]))).toBeNull()
+    expect(smallFloatTallyLine([])).toBeNull()
+  })
+
+  it('is not readable before migration 0047: a missing column naming a float one', () => {
+    expect(isMissingFloats({ code: '42703', message: 'column breakout_alerts.float_shares does not exist' })).toBe(true)
+    expect(isMissingFloats({ code: '42703', message: 'column breakout_alerts.lists does not exist' })).toBe(false)
+    expect(isMissingFloats({ code: '500', message: 'float_shares' })).toBe(false)
+    expect(isMissingFloats(null)).toBe(false)
   })
 })
 

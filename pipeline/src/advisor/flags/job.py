@@ -1,5 +1,5 @@
-"""The After-hours flags job: settle the nights due, read the thin mark's dollars and the 8:00 PM prices, then build the
-night's list.
+"""The After-hours flags job: settle the nights due, read the thin mark's dollars, the 8:00 PM prices and the result
+days' sessions, then build the night's list.
 
 A night is a US session T and the next session D (`advisor.flags.rule`). Its list is built every five minutes while
 its window is open: from T's close plus OPEN_AFTER to EVENING_END (8:10 PM), then on D from MORNING_FROM (4:00 AM) to
@@ -34,7 +34,10 @@ Each run, in this order:
    old (from 8:16 PM; one request a night, T's close to 8:00 PM): its price then and, only when that is EIGHT_MOVE or
    more over the base, its shares outstanding from Yahoo and whether it had a reverse split in the
    EIGHT_SHARES_SESSIONS sessions before.
-4. `build`, when a window is open.
+4. `fill_day`: the open, the high with its time and the close of D's regular session for each settled flag, read once
+   D's close is `alpaca.LAG` old (one request a night, the newest DAY_NIGHTS nights a run); skipped, and the summary
+   says so, before migration 0048.
+5. `build`, when a window is open.
 
 Without Alpaca's keys flags are still listed and the summary says what was skipped. Run as `python -m
 advisor.flags.job` with DATABASE_URL (and ALPACA_API_KEY_ID, ALPACA_API_SECRET_KEY) set. It prints one JSON summary
@@ -44,7 +47,8 @@ morning without bars from Yahoo and from Alpaca); an
 unexpected error is raised. Display only: nothing here places an order or sends an alert, and nothing says what a
 price will do.
 
-Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md ("The job and its schedule").
+Specs: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md ("The job and its schedule") and
+docs/superpowers/specs/2026-12-29-flags-pre-open-design.md (`fill_day`).
 """
 
 import json
@@ -94,8 +98,13 @@ MORNING_END = dtime(7, 10)  # no morning build from here: the 6:55 AM bar ended 
 NO_BARS_BELOW = 0.02
 EIGHT_MOVE = 0.40  # a flag this far over its base at 8:00 PM has its shares and its splits read too
 EIGHT_SHARES_SESSIONS = 60  # its reverse split counts when dated at most this many sessions before T, T included
+DAY_NIGHTS = 3  # the day's result is read for at most this many nights a run, the newest first
 MISSING = "tables missing: apply migration 0035"
+DAY_MISSING = "apply migration 0048"
 NO_KEYS = "no Alpaca keys"
+
+# The day's result of a stock without a bar that session.
+NO_DAY = {"day_open": None, "day_high": None, "day_high_at": None, "day_close": None}
 
 # A symbol's shares outstanding, None when the source has none; it may raise.
 Shares = Callable[[str], float | None]
@@ -506,6 +515,46 @@ def fill_eight(
     return {"eight_filled": len(writes), "eight_up40": len(up), **out}
 
 
+def fill_day(conn: psycopg.Connection, now_utc: datetime, fetch: SipFetch | None) -> dict:
+    """Read the regular session of the result day (`results.day_result`) of every settled flag it is not read for yet
+    (`store.day_due`), once: the newest DAY_NIGHTS nights whose result day's close (1:00 PM on an early close) is at least
+    `LAG` old. A stock with no bar in an answered request is stored empty and not asked again.
+
+    One `fetch` a night, from the result day's 9:30 AM to its close. Returns {} when nothing is due; `day_skipped`
+    without keys or before migration 0048; else `day_filled` (rows written, in one transaction) and `day_error` naming a
+    night whose request failed (its flags wait for a later run)."""
+    try:
+        rows = store.day_due(conn, now_utc.astimezone(ET).date())
+    except psycopg.errors.UndefinedColumn:  # migration 0048 not applied yet: the rest of the job still runs
+        return {"day_skipped": DAY_MISSING}
+    due: list[tuple[date, dtime, list[Mapping[str, Any]]]] = []  # result day, its close, its flags; newest first
+    for its in _by_night(rows).values():
+        day = its[0]["result_day"]
+        close = market_close_et(day)
+        if close is not None and datetime.combine(day, close, tzinfo=ET) + LAG <= now_utc:
+            due.append((day, close, its))
+            if len(due) == DAY_NIGHTS:
+                break
+    if not due:
+        return {}
+    if fetch is None:
+        return {"day_skipped": NO_KEYS}
+    out: dict = {}
+    writes: list[tuple[int, dict]] = []
+    for day, close, its in due:
+        symbols = sorted({row["symbol"] for row in its})
+        try:
+            got = fetch(symbols, _open_of(day), datetime.combine(day, close, tzinfo=ET))
+        except Exception as exc:  # noqa: BLE001 - display only: the night's flags wait for a later run
+            out["day_error"] = error_line(exc)
+            continue
+        writes.extend((row["id"], results.day_result(got.get(row["symbol"], []), day, close) or NO_DAY) for row in its)
+    with conn.transaction():
+        for row_id, fields in writes:
+            store.set_day(conn, row_id, **fields)
+    return {"day_filled": len(writes), **out}
+
+
 def run_job(
     conn: psycopg.Connection,
     now_utc: datetime,
@@ -518,9 +567,10 @@ def run_job(
     now: Clock | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict:
-    """Settle, read the dollars and the 8:00 PM prices at `now_utc`, then build the night whose window is open; returns
-    the summary (see the module docstring) with `seconds`. `fetch` asks the five-minute bars (the dollars, the
-    pullback and the range, the 8:00 PM price, and D's morning bars on a morning Yahoo sends none), `minutes` the
+    """Settle, read the dollars, the 8:00 PM prices and the result days' sessions at `now_utc`, then build the night whose
+    window is open; returns the summary (see the module docstring) with `seconds`. `fetch` asks the five-minute bars (the
+    dollars, the pullback and the range, the 8:00 PM price, the result day's session, and D's morning bars on a morning
+    Yahoo sends none), `minutes` the
     one-minute bars the settle reads; None means no Alpaca keys. `shares` answers a symbol's shares outstanding (by
     default Yahoo's, `yahoo_shares`). `now` is the wall clock (by default the real one), read after the settle and
     the readings for the night due and the cutoff. The first statement reads afterhours_flag_nights, so missing
@@ -534,6 +584,7 @@ def run_job(
     summary = settle(conn, now_utc, minutes, splits)
     summary.update(fill_dollars(conn, now_utc, fetch))
     summary.update(fill_eight(conn, now_utc, fetch, splits, shares or yahoo_shares()))
+    summary.update(fill_day(conn, now_utc, fetch))
     due = due_build(wall())  # the settle and the readings can take a while: the scan starts now
     if due is None:
         summary.update(built=None, skipped="nothing due")

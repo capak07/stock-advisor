@@ -1,5 +1,6 @@
-"""After-hours flags: the thin mark's dollars, the cross-check price, the 8:00 PM price and each flag's settled result
-(guarded high, 9:25 AM price from the flag price and the high from 8:00 PM), on made-up Alpaca consolidated bars."""
+"""After-hours flags: the thin mark's dollars, the cross-check price, the 8:00 PM price, each flag's settled result
+(guarded high, 9:25 AM price from the flag price and the high from 8:00 PM) and the result day's regular session, on
+made-up Alpaca consolidated bars."""
 
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -8,6 +9,7 @@ import pytest
 from advisor.flags import alpaca, results
 from advisor.flags.alpaca import SipBar
 from advisor.flags.results import (
+    day_result,
     dollars_by,
     price_at_eight,
     pullback_by,
@@ -21,10 +23,10 @@ from flags_data import NIGHT, D, T, et
 
 
 def bar(day: date, hh: int, mm: int, close: float, volume: float = 1000.0, high: float | None = None,
-        low: float | None = None, vw: float | None = None) -> SipBar:
+        low: float | None = None, vw: float | None = None, open: float | None = None) -> SipBar:
     """A five-minute bar starting at hh:mm New York on `day`, as Alpaca gives it (UTC)."""
     start: datetime = et(day, hh, mm).astimezone(UTC)
-    return SipBar(start, close if high is None else high, close, volume, low, vw)
+    return SipBar(start, close if high is None else high, close, volume, low, vw, open)
 
 
 def minute(day: date, hh: int, mm: int, close: float, high: float | None = None) -> SipBar:
@@ -201,3 +203,49 @@ def test_a_bar_in_the_hours_between_8_pm_and_4_am_is_left_out_of_both():
     (et(D, 9, 49, 59), T), (et(D, 9, 50), D), (et(D, 23, 0), D), (et(date(2026, 7, 7), 9, 50), date(2026, 7, 7))])
 def test_the_settle_is_due_from_9_50_new_york(now, through):
     assert settle_through(now.astimezone(UTC)) == through
+
+
+# --- the result day's regular session ---
+
+CLOSE = time(16, 0)
+
+
+def test_the_days_result_is_read_from_the_regular_sessions_bars_only():
+    bars = [bar(D, 9, 25, 3.0, high=9.0, open=8.0),   # before the open
+            bar(D, 15, 55, 2.2, high=2.3, open=2.1), bar(D, 9, 30, 2.5, high=2.6, open=2.4),  # in any order
+            bar(D, 10, 10, 3.0, high=3.4, open=2.6),
+            bar(D, 16, 0, 7.0, high=9.0, open=7.0),   # from the close on
+            bar(T, 10, 0, 7.0, high=9.0, open=7.0)]   # another day
+    assert day_result(bars, D, CLOSE) == {
+        "day_open": 2.4, "day_high": 3.4, "day_high_at": et(D, 10, 15), "day_close": 2.2}
+
+
+def test_the_earliest_bar_wins_on_equal_highs_of_the_day():
+    bars = [bar(D, 9, 30, 2.0, open=2.0), bar(D, 9, 35, 2.5, high=3.0), bar(D, 11, 0, 2.6, high=3.0)]
+    assert day_result(bars, D, CLOSE)["day_high_at"] == et(D, 9, 40)
+
+
+def test_a_bad_print_in_the_day_counts_as_its_close_guarded_by_the_regular_bar_before_it():
+    bars = [bar(D, 9, 30, 2.0, open=2.0), bar(D, 9, 35, 2.1, high=4.3),  # over 2 x 2.1 and 2 x 2.0
+            bar(D, 9, 40, 2.05, high=4.15)]                              # over 2 x 2.05 but not 2 x 2.1: kept
+    assert day_result(bars[:2], D, CLOSE)["day_high"] == 2.1
+    assert day_result(bars, D, CLOSE)["day_high"] == 4.15
+    # the first regular bar is guarded by its own close alone: the pre-market bar before it is not one of them
+    first = [bar(D, 9, 25, 5.0), bar(D, 9, 30, 2.0, high=4.5, open=2.0)]
+    assert day_result(first, D, CLOSE)["day_high"] == 2.0
+
+
+def test_an_early_closes_day_stops_at_1_pm():
+    d = date(2026, 11, 27)
+    bars = [bar(d, 9, 30, 2.0, open=1.9), bar(d, 12, 55, 2.2), bar(d, 13, 0, 5.0), bar(d, 15, 0, 6.0)]
+    assert day_result(bars, d, time(13, 0)) == {
+        "day_open": 1.9, "day_high": 2.2, "day_high_at": et(d, 13, 0), "day_close": 2.2}
+
+
+def test_without_a_regular_bar_there_is_no_days_result():
+    assert day_result([], D, CLOSE) is None
+    assert day_result([bar(D, 9, 25, 2.0), bar(D, 16, 0, 2.0)], D, CLOSE) is None
+
+
+def test_a_first_bar_without_an_open_opens_at_its_close():
+    assert day_result([bar(D, 9, 45, 2.5), bar(D, 9, 50, 2.6, open=9.0)], D, CLOSE)["day_open"] == 2.5

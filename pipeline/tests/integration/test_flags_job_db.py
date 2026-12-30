@@ -1,5 +1,5 @@
 """The After-hours flags job against a real database: an evening of builds listing each flag once, the thin mark and
-the 8:00 PM reading read once their bars are old enough, the settle, and the job's failures."""
+the 8:00 PM reading read once their bars are old enough, the settle, the result day's session, and the job's failures."""
 
 import json
 from datetime import UTC, date, datetime
@@ -25,9 +25,9 @@ STORED = {item["symbol"]: item["response"][0]
 
 
 def sip(day: date, hh: int, mm: int, close: float, volume: float, high: float | None = None,
-        low: float | None = None, vw: float | None = None) -> SipBar:
+        low: float | None = None, vw: float | None = None, open: float | None = None) -> SipBar:
     """One consolidated five-minute bar starting at hh:mm New York time on `day` (its high the close unless given)."""
-    return SipBar(et(day, hh, mm).astimezone(UTC), close if high is None else high, close, volume, low, vw)
+    return SipBar(et(day, hh, mm).astimezone(UTC), close if high is None else high, close, volume, low, vw, open)
 
 
 class Calls:
@@ -440,6 +440,131 @@ def test_the_settle_stores_the_high_from_8_pm(db):
     assert run(db, et(D, 9, 51), calls)["settled"] == 2
     got = flags(db)
     assert (got["ZUP"]["high"], got["ZUP"]["high_8pm"], got["ZNIL"]["high_8pm"]) == (Decimal("5.0"), Decimal("3.6"), None)
+
+
+# --- the result day's regular session ---
+
+DAY = ("day_open", "day_high", "day_high_at", "day_close")
+
+
+def settled(db, *symbols: str, status: str = "settled", end_925: float | None = 2.2, **over) -> None:
+    """Flags of a night (`listed`'s), settled with a 9:25 AM price unless told otherwise."""
+    listed(db, *symbols, **over)
+    with db.transaction():
+        for symbol in symbols:
+            store.settle_row(db, flags(db)[symbol]["id"], status=status, end_925=end_925)
+
+
+def day(db, now: datetime, calls: Calls, *, keys: bool = True) -> dict:
+    """The day's result alone, at `now`."""
+    return job.fill_day(db, now.astimezone(UTC), calls.sip if keys else None)
+
+
+def read_day(db) -> dict[str, tuple]:
+    """Each flag's stored day's result, None while it is not read."""
+    return {s: tuple(r[c] for c in DAY) if r["day_at"] else None for s, r in flags(db).items()}
+
+
+def session(day_: date, close: float = 2.4) -> list[SipBar]:
+    """A regular session opening at 2.0 with its high, 3.0, in the 10:10 AM bar."""
+    return [sip(day_, 9, 30, 2.1, 100, high=2.2, open=2.0), sip(day_, 10, 10, 2.8, 100, high=3.0, open=2.1),
+            sip(day_, 12, 55, close, 100, open=2.8)]
+
+
+def stored(day_: date, close: str = "2.4") -> tuple:
+    return (Decimal("2.0"), Decimal("3.0"), et(day_, 10, 15), Decimal(close))
+
+
+def test_the_days_result_is_read_once_from_16_minutes_past_the_close(db):
+    settled(db, "ZUP", "ZNIL")
+    calls = Calls({})
+    calls.sip_bars = {"ZUP": session(D)}
+    assert day(db, et(D, 16, 15, 59), calls) == {} and calls.sips == []
+    assert day(db, et(D, 16, 16), calls) == {"day_filled": 2}
+    assert calls.sips == [(["ZNIL", "ZUP"], et(D, 9, 30), et(D, 16, 0))]
+    got = flags(db)
+    assert read_day(db) == {"ZUP": stored(D), "ZNIL": (None,) * 4}  # no bar: written empty
+    calls.sip_bars = {s: session(D, 9.0) for s in ("ZUP", "ZNIL")}
+    assert day(db, et(D, 16, 21), calls) == {}  # both read: never asked again
+    assert len(calls.sips) == 1 and flags(db) == got
+
+
+def test_an_open_a_void_and_a_no_price_flag_have_no_days_result(db):
+    listed(db, "ZOPEN")
+    settled(db, "ZVOID", status="void", end_925=None)
+    settled(db, "ZNONE", status="no_price", end_925=None)
+    calls = Calls({})
+    assert day(db, et(D, 18, 0), calls) == {} and calls.sips == []
+    assert read_day(db) == {"ZOPEN": None, "ZVOID": None, "ZNONE": None}
+
+
+def test_a_failed_request_leaves_its_nights_days_result_for_a_later_run(db):
+    t = date(2026, 12, 4)
+    settled(db, "ZFRI", night=t, result_day=T)
+    settled(db, "ZMON")
+    calls = Calls({})
+    calls.sip_bars = {"ZFRI": session(T), "ZMON": session(D)}
+
+    def fetch(symbols, start, end):
+        if start == et(D, 9, 30):
+            raise httpx.HTTPStatusError("x", request=httpx.Request("GET", "https://example.test"),
+                                        response=httpx.Response(403))
+        return calls.sip(symbols, start, end)
+
+    assert job.fill_day(db, et(D, 16, 16).astimezone(UTC), fetch) == {"day_filled": 1, "day_error": "HTTP 403"}
+    assert read_day(db) == {"ZFRI": stored(T), "ZMON": None}
+    assert day(db, et(D, 16, 21), calls) == {"day_filled": 1} and read_day(db)["ZMON"] == stored(D)
+
+
+def test_without_alpacas_keys_the_days_result_waits(db):
+    settled(db, "ZUP")
+    assert day(db, et(D, 16, 15), Calls({}), keys=False) == {}  # nothing due yet
+    assert day(db, et(D, 16, 16), Calls({}), keys=False) == {"day_skipped": "no Alpaca keys"}
+    assert read_day(db) == {"ZUP": None}
+
+
+def test_at_most_3_nights_a_run_the_newest_first(db):
+    days = [date(2026, 12, d) for d in (1, 2, 3, 4, 7, 8)]
+    calls = Calls({})
+    for i, (t, d) in enumerate(zip(days, days[1:], strict=False)):  # five nights: Dec 1 to 7
+        settled(db, f"ZN{i}", night=t, result_day=d)
+        calls.sip_bars[f"ZN{i}"] = session(d)
+    # Tuesday's session is not over: the newest three that are, then the one left
+    assert day(db, et(D, 12, 0), calls) == {"day_filled": 3}
+    assert [start for _, start, _ in calls.sips] == [et(d, 9, 30) for d in (T, date(2026, 12, 4), date(2026, 12, 3))]
+    assert day(db, et(D, 12, 5), calls) == {"day_filled": 1}
+    assert day(db, et(D, 16, 16), calls) == {"day_filled": 1}
+    assert read_day(db) == {f"ZN{i}": stored(d) for i, d in enumerate(days[1:])} and len(calls.sips) == 5
+
+
+def test_an_early_closes_days_result_is_read_from_1_16_pm(db):
+    t, d = date(2026, 11, 25), date(2026, 11, 27)
+    settled(db, "ZEC", night=t, result_day=d)
+    calls = Calls({})
+    calls.sip_bars = {"ZEC": [*session(d, 2.6), sip(d, 13, 0, 9.0, 100, open=9.0)]}
+    assert day(db, et(d, 13, 15), calls) == {}
+    assert day(db, et(d, 13, 16), calls) == {"day_filled": 1}
+    assert calls.sips == [(["ZEC"], et(d, 9, 30), et(d, 13, 0))] and read_day(db) == {"ZEC": stored(d, "2.6")}
+
+
+def test_before_migration_0048_the_job_runs_and_says_so(db):
+    settled(db, "ZUP")
+    db.execute("alter table afterhours_flags drop column day_open, drop column day_high, drop column day_high_at,"
+               " drop column day_close, drop column day_at")
+    calls = Calls({})
+    assert day(db, et(D, 16, 16), calls) == {"day_skipped": "apply migration 0048"}
+    got = run(db, et(D, 20, 11), calls)
+    assert (got["day_skipped"], got["skipped"]) == ("apply migration 0048", "nothing due") and calls.sips == []
+
+
+def test_a_runs_summary_carries_the_days_result(db):
+    settled(db, "ZUP")
+    calls = Calls({})
+    calls.sip_bars = {"ZUP": session(D)}
+    got = run(db, et(D, 20, 11), calls)
+    assert (got["day_filled"], got["skipped"]) == (1, "nothing due")
+    assert not {"day_error", "day_skipped"} & set(got)
+    assert "day_filled" not in run(db, et(D, 20, 16), calls)
 
 
 # --- a morning when Yahoo sends no pre-market bars (2026-12-24): D's morning bars from Alpaca ---

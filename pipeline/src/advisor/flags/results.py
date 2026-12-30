@@ -12,12 +12,15 @@
   the last bar before D's 9:30 AM open, a high more than twice both its close and the previous bar's close counted as
   its close (the study's bad-print guard), and the close of the last bar before D's open, both from the flag price;
   and the highest high from 8:00 PM to D's open, guarded the same way, whenever the flag was listed.
+- The day's result (`day_result`), on five-minute bars: the open, the high with its time (guarded the same way) and the
+  close of D's regular session, 9:30 AM to its close.
 
 A stock Alpaca has nothing for is US$0 traded (thin), no cross-check price, and a result that keeps the flag price.
 The settle is due from 9:50 AM New York (Alpaca serves D's 9:25 bar from about 9:45). Display only: nothing here
 places an order or says what a price will do.
 
-Spec: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md ("The thin mark", "Results and settle").
+Specs: docs/superpowers/specs/2026-12-17-afterhours-flags-design.md ("The thin mark", "Results and settle") and
+docs/superpowers/specs/2026-12-29-flags-pre-open-design.md (the day's result).
 """
 
 from collections.abc import Sequence
@@ -148,4 +151,25 @@ def result(bars: Sequence[SipBar], night: Night, listed_at: datetime, listed_pri
         "end_925": end,
         "end_change": end / listed_price - 1,
         "high_8pm": late,
+    }
+
+
+def day_result(bars: Sequence[SipBar], day: date, close: time) -> dict | None:
+    """The regular session of `day` on five-minute `bars`, over those that start from 9:30 AM New York and before
+    `close` (1:00 PM on an early close): `day_open`, the first bar's open (its close when it carries none); `day_high`,
+    the highest guarded high (`_guarded_highs` over these bars), and `day_high_at`, the end of its bar (the earliest on
+    equal highs); `day_close`, the last bar's close. None without such a bar."""
+    start = datetime.combine(day, OPEN_AT, tzinfo=ET)
+    stop = datetime.combine(day, close, tzinfo=ET)
+    done = sorted((b for b in bars if start <= b.start < stop), key=lambda b: b.start)
+    if not done:
+        return None
+    highs = _guarded_highs(done)
+    high = max(highs)
+    first = done[0]
+    return {
+        "day_open": first.close if first.open is None else first.open,
+        "day_high": high,
+        "day_high_at": done[highs.index(high)].start + BAR,
+        "day_close": done[-1].close,
     }

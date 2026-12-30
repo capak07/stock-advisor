@@ -1,5 +1,5 @@
 """Every SQL statement of the After-hours flags job (tables afterhours_flag_nights and afterhours_flags, migration
-0035; the 8:00 PM reading and high_8pm, migration 0044).
+0035; the 8:00 PM reading and high_8pm, migration 0044; the day's result, migration 0048).
 
 Functions take an open autocommit connection; the caller holds the transaction. SQL names come only from the
 column tuples here, never from a caller's keys.
@@ -166,4 +166,34 @@ def set_eight(
         "update afterhours_flags set price_8pm = %s, shares_out = %s, rsplit_60 = %s, eight_at = now()"
         " where id = %s and eight_at is null",
         (price_8pm, shares_out, rsplit_60, id),
+    )
+
+
+def day_due(conn: psycopg.Connection, through: date) -> list[dict]:
+    """The settled flags with a 9:25 AM price whose day's result is not read yet, of the nights whose result day is on or
+    before `through`: the newest night first, then first listing. Raises psycopg.errors.UndefinedColumn before
+    migration 0048."""
+    return conn.execute(
+        "select f.id, f.night, n.result_day, f.symbol"
+        " from afterhours_flags f join afterhours_flag_nights n on n.night = f.night"
+        " where f.day_at is null and f.status = 'settled' and f.end_925 is not null and n.result_day <= %s"
+        " order by f.night desc, f.listed_at, f.id",
+        (through,),
+    ).fetchall()
+
+
+def set_day(
+    conn: psycopg.Connection,
+    id: int,
+    day_open: float | None,
+    day_high: float | None,
+    day_high_at: datetime | None,
+    day_close: float | None,
+) -> None:
+    """Store the open, the high with its time and the close of a flag's result day (migration 0048), once: a stored
+    reading is fixed, an empty one (a stock without a bar) too."""
+    conn.execute(
+        "update afterhours_flags set day_open = %s, day_high = %s, day_high_at = %s, day_close = %s, day_at = now()"
+        " where id = %s and day_at is null",
+        (day_open, day_high, day_high_at, day_close, id),
     )

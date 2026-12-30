@@ -1,5 +1,5 @@
 """The After-hours flags store against a real database: a build stored per night, each flag once and never moved, the
-thin mark and the 8:00 PM reading stored once, the settle."""
+thin mark, the 8:00 PM reading and the day's result stored once, the settle."""
 
 from datetime import date
 from decimal import Decimal
@@ -113,6 +113,44 @@ def test_the_8_pm_reading_is_stored_once(db):
     assert [got["ZAA"][c] for c in ("price_8pm", "shares_out", "rsplit_60")] == [Decimal("2.9"), 4_000_000, True]
     assert [got["ZBB"][c] for c in ("price_8pm", "shares_out", "rsplit_60")] == [None, None, None]
     assert got["ZAA"]["eight_at"] and got["ZBB"]["eight_at"] and store.eight_due(db, et(T, 20, 0)) == []
+
+
+DAY = ("day_open", "day_high", "day_high_at", "day_close")
+
+
+def test_the_days_result_is_due_for_settled_flags_newest_night_first(db):
+    t, d = date(2026, 12, 4), T
+    friday = night(night=t, result_day=d, close_at=et(t, 16, 0), cutoff=et(t, 16, 36))
+    done = {"status": "settled", "end_925": 2.2}
+    with db.transaction():
+        store.store_build(db, friday, [stock("ZFRI", night=t)])
+        store.store_build(db, night(), [stock("ZLATE", listed_at=et(T, 17, 1)), stock("ZAA"), stock("ZOPEN"),
+                                        stock("ZVOID"), stock("ZNONE"), stock("ZNO925")])
+        for symbol, fields in {"ZFRI": done, "ZLATE": done, "ZAA": done, "ZVOID": {"status": "void"},
+                               "ZNONE": {"status": "no_price"}, "ZNO925": {"status": "settled"}}.items():
+            store.settle_row(db, flags(db)[symbol]["id"], **fields)
+    assert store.day_due(db, t) == []
+    assert [r["symbol"] for r in store.day_due(db, d)] == ["ZFRI"]
+    due = store.day_due(db, D)
+    assert [r["symbol"] for r in due] == ["ZAA", "ZLATE", "ZFRI"]
+    assert due[0] == {"id": flags(db)["ZAA"]["id"], "night": T, "result_day": D, "symbol": "ZAA"}
+
+
+def test_the_days_result_is_stored_once(db):
+    with db.transaction():
+        store.store_build(db, night(), [stock("ZAA"), stock("ZBB")])
+        for symbol in ("ZAA", "ZBB"):
+            store.settle_row(db, flags(db)[symbol]["id"], status="settled", end_925=2.2)
+    zaa, zbb = flags(db)["ZAA"]["id"], flags(db)["ZBB"]["id"]
+    with db.transaction():
+        store.set_day(db, zaa, 2.0, 3.0, et(D, 10, 15), 1.8)
+        store.set_day(db, zaa, 9.0, 9.0, et(D, 11, 0), 9.0)  # fixed once stored
+        store.set_day(db, zbb, None, None, None, None)  # no bar: read all the same
+        store.set_day(db, zbb, 9.0, 9.0, et(D, 11, 0), 9.0)
+    got = flags(db)
+    assert [got["ZAA"][c] for c in DAY] == [Decimal("2.0"), Decimal("3.0"), et(D, 10, 15), Decimal("1.8")]
+    assert [got["ZBB"][c] for c in DAY] == [None] * 4
+    assert got["ZAA"]["day_at"] and got["ZBB"]["day_at"] and store.day_due(db, D) == []
 
 
 def test_a_night_closes_once_none_of_its_flags_is_open_and_an_empty_night_closes_too(db):

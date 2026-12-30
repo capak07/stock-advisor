@@ -197,6 +197,13 @@ def test_a_session_that_does_not_open_is_the_symbols_error_and_is_tried_again():
     assert shares("ZAA") == 4e6
 
 
+# --- the day's result ---
+
+
+def test_the_days_result_reads_at_most_3_nights_a_run():
+    assert job.DAY_NIGHTS == 3
+
+
 # --- main ---
 
 

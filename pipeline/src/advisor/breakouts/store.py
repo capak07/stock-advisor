@@ -1,5 +1,5 @@
-"""Every SQL statement of the Breakouts job (tables breakout_days and breakout_alerts, migration 0040; the morning's
-lists it reads). Functions take an open autocommit connection with dict rows."""
+"""Every SQL statement of the Breakouts job (tables breakout_days and breakout_alerts, migration 0040; an alert's float
+reading, migration 0047; the morning's lists it reads). Functions take an open autocommit connection with dict rows."""
 
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -10,6 +10,7 @@ import psycopg
 from advisor.schedule import previous_sessions
 
 MISSING = "tables missing: apply migration 0040"
+FLOATS_MISSING = "apply migration 0047"
 ALERT_COLUMNS = (
     "day", "symbol", "seen_at", "crossed_at", "listed", "lists", "open", "prev_close", "alert_price", "move", "dollars",
     "high_after", "high_at", "last_price", "last_at",
@@ -21,6 +22,15 @@ def tables_ready(conn: psycopg.Connection) -> bool:
     row = conn.execute(
         "select to_regclass('public.breakout_alerts') is not null and to_regclass('public.breakout_days') is not null"
         " as ok"
+    ).fetchone()
+    return bool(row["ok"])
+
+
+def floats_ready(conn: psycopg.Connection) -> bool:
+    """True once migration 0047 is applied."""
+    row = conn.execute(
+        "select exists (select 1 from information_schema.columns where table_schema = 'public'"
+        " and table_name = 'breakout_alerts' and column_name = 'float_source') as ok"
     ).fetchone()
     return bool(row["ok"])
 
@@ -76,6 +86,27 @@ def track(
         " last_at = greatest(last_at, %(last_at)s)"
         " where day = %(day)s and symbol = %(symbol)s and settled_at is null",
         {"day": day, "symbol": symbol, "high": high, "high_at": high_at, "last": last, "last_at": last_at},
+    )
+
+
+def without_float(conn: psycopg.Connection, day: date) -> list[dict]:
+    """The day's alerts with no float reading yet (symbol, prev_close), in the page's order."""
+    return conn.execute(
+        "select symbol, prev_close from breakout_alerts where day = %s and float_source is null"
+        " order by seen_at, crossed_at nulls last, symbol",
+        (day,),
+    ).fetchall()
+
+
+def set_float(
+    conn: psycopg.Connection, day: date, symbol: str, *, shares: float | None, source: str, value: float | None,
+    at: datetime,
+) -> None:
+    """An alert's float reading, settled or not: written once, a later one changes nothing."""
+    conn.execute(
+        "update breakout_alerts set float_shares = %s, float_source = %s, float_value = %s, float_at = %s"
+        " where day = %s and symbol = %s and float_source is null",
+        (shares, source, value, at, day, symbol),
     )
 
 

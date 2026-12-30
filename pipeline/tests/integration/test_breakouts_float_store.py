@@ -1,6 +1,7 @@
 """The Breakouts float columns (migration 0047) against a real database: a reading is written once, only the unread
 alerts are asked for, and the alert's own insert is unchanged."""
 
+import os
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -38,6 +39,20 @@ def test_the_columns_exist_once_migrated_and_a_stored_alert_starts_unread(db):
     assert {row(db, "AAA")[c] for c in FLOAT_COLUMNS} == {None}
     db.execute("alter table breakout_alerts drop column float_source")
     assert store.floats_ready(db) is False
+
+
+def test_the_day_s_alerts_are_still_read_after_a_column_is_added_under_a_running_job(db):
+    alert(db, "AAA")
+    for _ in range(8):  # psycopg prepares a statement once it has run five times
+        store.alerts_on(db, D)
+    # from a connection of its own, as a migration is: psycopg forgets its statements when its own connection alters
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"], autocommit=True) as migration:
+        migration.execute("alter table breakout_alerts add column throwaway text")
+        try:
+            assert [r["symbol"] for r in store.alerts_on(db, D)] == ["AAA"]
+        finally:
+            migration.execute("alter table breakout_alerts drop column throwaway")
+    assert [r["symbol"] for r in store.alerts_on(db, D)] == ["AAA"]
 
 
 def test_a_reading_is_written_once_and_never_replaced(db):

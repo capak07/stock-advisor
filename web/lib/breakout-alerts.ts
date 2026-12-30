@@ -183,18 +183,20 @@ export const listsLine = (a: BreakoutAlert): string => (a.listed && a.lists ? a.
 /** An alert whose float was worth under SMALL_FLOAT_USD at the last close. */
 export const isSmallFloat = (a: BreakoutAlert): boolean => a.floatValue !== null && a.floatValue < SMALL_FLOAT_USD
 
-/** "1.2B", "3.1M", "812.4K", "950": one decimal from a thousand up, as the email writes it. */
-function short(n: number): string {
+/** "1.2B", "3.1M", "812.4K", "950": one decimal from a thousand up, cut and never rounded up, so a float worth just
+ * under the limit does not read as the limit; as the email writes it. */
+function cut(value: number): string {
+  const n = Number(value.toFixed(6)) // a product's last-digit noise (2,099,999.9999999998) is not cut to 2.0M
   for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as const) {
-    if (Number((n / size).toFixed(1)) >= 1) return `${(n / size).toFixed(1)}${unit}`
+    if (n >= size) return `${(Math.floor(n / (size / 10)) / 10).toFixed(1)}${unit}`
   }
-  return n.toFixed(0)
+  return String(Math.floor(n))
 }
 
 /** "Small float: about 1.2M shares free to trade, worth US$3.1M at the last close."; null for any other alert. */
 export function smallFloatLine(a: BreakoutAlert): string | null {
   if (!isSmallFloat(a) || a.floatShares === null || a.floatValue === null) return null
-  return `Small float: about ${short(a.floatShares)} shares free to trade, worth US$${short(a.floatValue)} at the last close.`
+  return `Small float: about ${cut(a.floatShares)} shares free to trade, worth US$${cut(a.floatValue)} at the last close.`
 }
 
 const weekday = (day: string): string =>
@@ -282,14 +284,16 @@ export function alertsTallyLine(rows: readonly RecordRow[]): string | null {
 }
 
 /** "Small float: 9 of 21 reached +20% after the alert; the others with a float reading, 14 of 60." (every alert the
- * record shows, with a float reading and a high read; null when there is none). */
+ * record shows, with a float reading and a high read). Null without a small float among them; the sentence ends after
+ * the small floats when no other alert has a reading. */
 export function smallFloatTallyLine(rows: readonly RecordRow[]): string | null {
   const read = rows.flatMap((r) => r.alerts).filter((a) => a.floatValue !== null && highPct(a) !== null)
-  if (read.length === 0) return null
+  const small = read.filter(isSmallFloat)
+  const others = read.filter((a) => !isSmallFloat(a))
+  if (small.length === 0) return null
   const count = (alerts: readonly BreakoutAlert[]) => `${alerts.filter((a) => (highPct(a) ?? 0) >= UP20).length} of ${alerts.length}`
-  const small = count(read.filter(isSmallFloat))
-  const others = count(read.filter((a) => !isSmallFloat(a)))
-  return `Small float: ${small} reached +20% after the alert; the others with a float reading, ${others}.`
+  const rest = others.length === 0 ? '' : `; the others with a float reading, ${count(others)}`
+  return `Small float: ${count(small)} reached +20% after the alert${rest}.`
 }
 
 /** Migration 0047 not applied yet: a "missing column" error naming one of the float columns. */

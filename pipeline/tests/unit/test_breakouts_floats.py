@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from advisor.breakouts import floats, store
-from advisor.spikes.floats import FloatReading
+from advisor.spikes.floats import FloatPass, FloatReading
 
 D = date(2026, 12, 30)
 NOW = datetime(2026, 12, 30, 14, 33, 5, tzinfo=UTC)  # 9:33 in New York
@@ -36,9 +36,11 @@ class Table:
 
 
 class Yahoo:
-    """A lookup that records what it was asked; `answers` is changed by the test between checks."""
+    """A lookup that records what it was given; `answers` is changed by the test between checks. It asks the first
+    `reach` symbols only, as one whose time budget is spent."""
 
-    def __init__(self, answers=None, error=None):
+    def __init__(self, answers=None, error=None, reach=None):
+        self.reach = reach
         self.answers = answers or {}
         self.error = error
         self.asked: list[list[str]] = []
@@ -47,7 +49,9 @@ class Yahoo:
         self.asked.append(list(symbols))
         if self.error is not None:
             raise self.error
-        return {s: self.answers[s] for s in symbols if s in self.answers}
+        asked = list(symbols)[:self.reach]
+        found = {s: self.answers[s] for s in asked if s in self.answers}
+        return FloatPass(found, len(asked), None if len(asked) == len(symbols) else "budget")
 
 
 def none_saved(symbols):
@@ -151,6 +155,18 @@ def test_a_check_asks_for_eight_alerts_at_most_and_the_rest_wait_for_the_next(mo
     assert yahoo.asked[1] == symbols[8:] and tries == dict.fromkeys(symbols, 1)
 
 
+def test_an_alert_the_lookup_never_reached_keeps_its_tries_and_is_asked_at_the_next_check(monkeypatch):
+    symbols = [f"S{i}" for i in range(8)]
+    t = Table(monkeypatch, dict.fromkeys(symbols, 1.0))
+    yahoo, tries = Yahoo({s: reading(2e6) for s in symbols}, reach=4), {}
+    tries.update(dict.fromkeys(symbols[4:], floats.FLOAT_TRIES - 1))  # one more try would be their last
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved) == {"floats": 4}
+    assert list(t.written) == symbols[:4]  # the others are not stored as unknown: they were never asked
+    assert tries == dict.fromkeys(symbols[:4], 1) | dict.fromkeys(symbols[4:], floats.FLOAT_TRIES - 1)
+    assert floats.fill(None, D, NOW, yahoo, tries, none_saved) == {"floats": 4}
+    assert yahoo.asked[1] == symbols[4:] and {w[1] for w in t.written.values()} == {"yahoo"}
+
+
 def test_one_alert_can_be_read_alone_and_then_left_out_of_the_check_s_other_reads(monkeypatch):
     symbols = [f"S{i:02d}" for i in range(12)]
     t = Table(monkeypatch, dict.fromkeys(symbols, 1.0))
@@ -190,8 +206,8 @@ def test_the_yahoo_session_is_opened_at_the_first_read_and_kept():
 
     lookup = floats.yahoo_lookup(opener)
     assert opened == []
-    assert {s: r.float_shares for s, r in lookup(["AAA", "BAD"]).items()} == {"AAA": 2e6}  # answered symbols only
-    assert set(lookup(["BBB"])) == {"BBB"}
+    assert {s: r.float_shares for s, r in lookup(["AAA", "BAD"]).found.items()} == {"AAA": 2e6}  # answered symbols only
+    assert set(lookup(["BBB"]).found) == {"BBB"} and lookup(["AAA", "BAD"]).asked == 2
     assert opened == [1]
 
 
@@ -207,7 +223,7 @@ def test_a_session_that_fails_to_open_is_tried_again_at_the_next_read():
     lookup = floats.yahoo_lookup(opener)
     with pytest.raises(RuntimeError, match="no crumb"):
         lookup(["AAA"])
-    assert set(lookup(["AAA"])) == {"AAA"} and set(lookup(["AAA"])) == {"AAA"} and len(tries) == 2
+    assert set(lookup(["AAA"]).found) == {"AAA"} and set(lookup(["AAA"]).found) == {"AAA"} and len(tries) == 2
 
 
 def test_a_session_that_answers_nothing_is_replaced_at_the_next_read_and_one_that_answers_is_kept():
@@ -218,11 +234,12 @@ def test_a_session_that_answers_nothing_is_replaced_at_the_next_read_and_one_tha
         return Summary()
 
     lookup = floats.yahoo_lookup(opener)
-    assert lookup([]) == {} and lookup(["AAA", "BAD"]).keys() == {"AAA"} and lookup(["AAA"]).keys() == {"AAA"}
+    got = lambda symbols: set(lookup(symbols).found)  # noqa: E731
+    assert got([]) == set() and got(["AAA", "BAD"]) == {"AAA"} and got(["AAA"]) == {"AAA"}
     assert len(opened) == 1  # one refusal among answers, or nothing asked, is not a dead session
-    assert lookup(["BAD"]) == {} and len(opened) == 1
-    assert lookup(["AAA"]).keys() == {"AAA"} and len(opened) == 2
-    assert lookup(["AAA"]).keys() == {"AAA"} and len(opened) == 2
+    assert got(["BAD"]) == set() and len(opened) == 1
+    assert got(["AAA"]) == {"AAA"} and len(opened) == 2
+    assert got(["AAA"]) == {"AAA"} and len(opened) == 2
 
 
 def test_a_read_that_raises_drops_the_session_too(monkeypatch):
@@ -238,7 +255,7 @@ def test_a_read_that_raises_drops_the_session_too(monkeypatch):
     lookup = floats.yahoo_lookup(lambda: opened.append(1) or Summary())
     with pytest.raises(OSError, match="broke"):
         lookup(["AAA"])
-    assert lookup(["AAA"]).keys() == {"AAA"} and len(opened) == 2
+    assert lookup(["AAA"]).found.keys() == {"AAA"} and len(opened) == 2
 
 
 def test_the_job_s_own_yahoo_session_gives_each_request_five_seconds(monkeypatch):
@@ -261,6 +278,6 @@ def test_the_job_s_own_yahoo_session_gives_each_request_five_seconds(monkeypatch
             return Answer('{"quoteSummary": {"result": [{"defaultKeyStatistics": {"floatShares": {"raw": 2000000}}}]}}')
 
     monkeypatch.setattr(curl, "Session", Session)
-    assert floats.yahoo_lookup()(["AAA"])["AAA"].float_shares == 2e6
+    assert floats.yahoo_lookup()(["AAA"]).found["AAA"].float_shares == 2e6
     # what the first-breakout email can wait for: the session's two requests and one read
     assert calls == [("fc.yahoo.com", 5.0), ("getcrumb", 5.0), ("AAA", 5.0)]

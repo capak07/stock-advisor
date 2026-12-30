@@ -68,7 +68,7 @@ function AlertRow({ a, n, first }: { a: BreakoutAlert; n: number; first: boolean
  * Every alert of each earlier day, under the day, by its high after the alert, highest first (owner 2026-12-29), the
  * day's first alert marked: when and at what price, how high each went after its alert and its close (or the last price
  * a check saw, before the day is settled), with the tally of the first alerts since the first day, the tally of every
- * alert shown, the small floats' beside the others with a float reading (once one has a reading, with that replay's
+ * alert shown, the small floats' beside the others with a float reading (once there is a small float, with that replay's
  * line) and the five-year replay's line. On a phone each alert is a stacked block, as in the day's table. A
  * list's record, not a strategy's: nothing is ordered.
  */

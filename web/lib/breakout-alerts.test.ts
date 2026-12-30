@@ -227,11 +227,14 @@ describe('a small float', () => {
     const line = (floatShares: number | null, floatValue: number | null) =>
       smallFloatLine(alert({ floatShares, floatValue, floatSource: 'yahoo' }))
     expect(line(1_190_000, 3_094_000)).toBe(
-      'Small float: about 1.2M shares free to trade, worth US$3.1M at the last close.',
+      'Small float: about 1.1M shares free to trade, worth US$3.0M at the last close.',
     )
     expect(line(812_400, 640_000)).toBe('Small float: about 812.4K shares free to trade, worth US$640.0K at the last close.')
-    expect(line(1_200_000_000, 4_999_999)).toBe('Small float: about 1.2B shares free to trade, worth US$5.0M at the last close.')
-    expect(line(999_960, 950)).toBe('Small float: about 1.0M shares free to trade, worth US$950 at the last close.')
+    expect(line(1_200_000_000, 4_999_999)).toBe('Small float: about 1.2B shares free to trade, worth US$4.9M at the last close.')
+    expect(line(1_000_000, 4_970_000)).toContain('worth US$4.9M') // cut, not rounded: never the limit itself
+    expect(line(999_960, 950)).toBe('Small float: about 999.9K shares free to trade, worth US$950 at the last close.')
+    expect(line(3_000_000, 2_099_999.9999999998)).toContain('worth US$2.1M') // a float's noise is not cut
+    expect(line(3_100_000, 3_100_000)).toContain('about 3.1M shares free to trade, worth US$3.1M')
     expect(line(2_000_000, 5_000_000)).toBeNull()
     expect(line(null, 3_000_000)).toBeNull()
     expect(smallFloatLine(alert())).toBeNull()
@@ -265,6 +268,11 @@ describe('a small float', () => {
       ),
     ).toBe('Small float: 1 of 2 reached +20% after the alert; the others with a float reading, 1 of 3.')
     expect(smallFloatTallyLine(rows([on('OLD', {})]))).toBeNull()
+    // never "0 of 0": no small float with a high read is no line, and no other reading ends the sentence early
+    expect(smallFloatTallyLine(rows([on('L1', large), on('S3', { ...small, highAfter: null })]))).toBeNull()
+    expect(smallFloatTallyLine(rows([on('S1', small), on('S2', { ...small, highAfter: 3.0 }), on('OLD', {})]))).toBe(
+      'Small float: 1 of 2 reached +20% after the alert.',
+    )
     expect(smallFloatTallyLine([])).toBeNull()
   })
 

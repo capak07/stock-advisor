@@ -221,7 +221,7 @@ def test_a_small_float_first_breakout_says_so_with_its_record():
     assert (subject, body.splitlines()[0]) == (
         alerts.breakout_message(BREAKOUT, None)[0], alerts.breakout_message(BREAKOUT, None)[1].splitlines()[0])
     assert body.splitlines()[1:] == [
-        "Small float: about 1.2M shares free to trade, worth US$3.1M at the last close.", "",
+        "Small float: about 1.1M shares free to trade, worth US$3.0M at the last close.", "",
         alerts.SMALL_FLOAT_RECORD, alerts.BREAKOUT_RECORD, "", "https://example.app/breakouts", alerts.FOOTER,
     ]
     assert alerts.SMALL_FLOAT_RECORD == (
@@ -231,7 +231,7 @@ def test_a_small_float_first_breakout_says_so_with_its_record():
     )
 
 
-def test_the_small_float_line_shortens_its_numbers():
+def test_the_small_float_line_cuts_its_numbers_so_it_never_prints_the_limit():
     def line(shares, value):
         r = {**BREAKOUT, "float_shares": shares, "float_value": value}
         return alerts.breakout_message(r, None)[1].splitlines()[1]
@@ -239,8 +239,11 @@ def test_the_small_float_line_shortens_its_numbers():
     assert line(812_400, 640_000) == (
         "Small float: about 812.4K shares free to trade, worth US$640.0K at the last close.")
     assert line(1_200_000_000, 4_999_999) == (
-        "Small float: about 1.2B shares free to trade, worth US$5.0M at the last close.")
-    assert line(999_960, 950) == "Small float: about 1.0M shares free to trade, worth US$950 at the last close."
+        "Small float: about 1.2B shares free to trade, worth US$4.9M at the last close.")
+    assert "worth US$4.9M" in line(1_000_000, 4_970_000)
+    assert line(999_960, 950) == "Small float: about 999.9K shares free to trade, worth US$950 at the last close."
+    assert "worth US$2.1M" in line(3_000_000, 2_099_999.9999999998)  # 2.1M with a float's noise is not cut to 2.0M
+    assert "about 3.1M shares" in line(3_100_000, 3_100_000.0) and "worth US$3.1M" in line(1, 3_100_000.0)
 
 
 def test_a_breakout_without_a_small_float_reads_as_it_always_did():

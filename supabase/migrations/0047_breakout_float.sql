@@ -3,6 +3,7 @@
 -- replaced, so the record grades what the page showed. The page marks an alert whose float was worth under US$5M at the
 -- last close: over Oct 1 to Dec 21 2026 such alerts reached +20% above the alert price on 38%, the others on 22%, and
 -- they closed lower. All nullable: null until read, and on alerts stored before this migration.
+-- Apply it outside 9:30 AM to 4:00 PM New York time: a Breakouts job already running would fail.
 -- Nothing here places an order.
 -- Units: float_shares is shares; float_value is US dollars (float_shares times prev_close).
 alter table breakout_alerts

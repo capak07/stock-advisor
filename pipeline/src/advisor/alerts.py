@@ -265,12 +265,15 @@ def daytrade_email(
     )
 
 
-def _short(x: float) -> str:
-    """1.2B, 3.1M, 812.4K, 950: one decimal from a thousand up."""
-    for size, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
-        if round(x / size, 1) >= 1:
-            return f"{x / size:.1f}{unit}"
-    return f"{x:.0f}"
+def _cut(x: float) -> str:
+    """1.2B, 3.1M, 812.4K, 950: one decimal from a thousand up, cut and never rounded up, so a float worth just under
+    SMALL_FLOAT_USD does not read as the limit."""
+    n = round(x, 6)  # a product's last-digit noise (2,099,999.9999999998) is not cut to 2.0M
+    for size, unit in ((10**9, "B"), (10**6, "M"), (10**3, "K")):
+        if n >= size:
+            tenths = int(n / (size // 10))
+            return f"{tenths // 10}.{tenths % 10}{unit}"
+    return str(int(n))
 
 
 def small_float_line(r: Row) -> str | None:
@@ -280,7 +283,7 @@ def small_float_line(r: Row) -> str | None:
     if shares is None or value is None or float(value) >= SMALL_FLOAT_USD:
         return None
     return (
-        f"Small float: about {_short(float(shares))} shares free to trade, worth US${_short(float(value))} at the last"
+        f"Small float: about {_cut(float(shares))} shares free to trade, worth US${_cut(float(value))} at the last"
         " close."
     )
 

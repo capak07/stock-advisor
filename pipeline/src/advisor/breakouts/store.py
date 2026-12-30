@@ -54,9 +54,11 @@ def morning_lists(conn: psycopg.Connection, day: date) -> dict[str, Any]:
 
 
 def alerts_on(conn: psycopg.Connection, day: date) -> list[dict]:
-    """The day's alerts in the page's order: seen first, then the earlier bar close over the level, then symbol."""
+    """The day's alerts in the page's order: seen first, then the earlier bar close over the level, then symbol. Never
+    prepared: a prepared `select *` fails for the rest of the run once a migration adds a column to the table."""
     return conn.execute(
-        "select * from breakout_alerts where day = %s order by seen_at, crossed_at nulls last, symbol", (day,)
+        "select * from breakout_alerts where day = %s order by seen_at, crossed_at nulls last, symbol", (day,),
+        prepare=False,
     ).fetchall()
 
 

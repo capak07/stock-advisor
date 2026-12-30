@@ -14,7 +14,7 @@ from advisor.breakouts import floats, job, rule, store
 from advisor.breakouts.rule import MinuteBar, Quote
 from advisor.flags.alpaca import SipBar
 from advisor.models import ET
-from advisor.spikes.floats import FloatReading
+from advisor.spikes.floats import FloatPass, FloatReading
 from advisor.store import repo
 
 D = date(2026, 12, 22)  # a Tuesday
@@ -203,13 +203,18 @@ def test_a_plus5_stock_is_labelled_by_the_rank_its_page_shows(db):
     assert rule.labels(**store.morning_lists(db, D)) == {"BBB": "+5% #1 / Model #2", "AAA": "+5% #2"}
 
 
+def passed(symbols, shares):
+    """A float pass that asked every symbol and got `shares` for each."""
+    return FloatPass({s: FloatReading(shares, 5e6, None, None, D) for s in symbols}, len(symbols), None)
+
+
 def answer(shares):
     """A float lookup that answers every symbol with `shares`, and what it was asked."""
     asked = []
 
     def lookup(symbols):
         asked.append(list(symbols))
-        return {s: FloatReading(shares, 5e6, None, None, D) for s in symbols}
+        return passed(symbols, shares)
 
     return lookup, asked
 
@@ -275,7 +280,7 @@ def test_the_email_waits_for_the_first_alert_s_float_only_and_the_others_are_rea
 
     def lookup(symbols):
         events.append(list(symbols))
-        return {s: FloatReading(2_000_000.0, 5e6, None, None, D) for s in symbols}
+        return passed(symbols, 2_000_000.0)
 
     def mail(subject, body):
         assert subject.startswith("First breakout: LIST") and "Small float: about 2.0M shares" in body
@@ -297,8 +302,8 @@ def test_a_first_alert_without_an_answer_still_sends_the_email_and_is_asked_once
         if "LIST" in symbols:
             if error is not None:
                 raise error
-            return {}
-        return {s: FloatReading(2_000_000.0, 5e6, None, None, D) for s in symbols}
+            return FloatPass({}, len(symbols), None)
+        return passed(symbols, 2_000_000.0)
 
     out = run(db, m, start=et(9, 31), end_at=et(9, 36), mail=lambda subject, body: events.append("email"),
               float_lookup=lookup, movers=lambda: ["MOV1", "MOV2"], log=logged.append)
@@ -361,7 +366,6 @@ def test_the_command_reads_floats_only_once_migration_0047_is_applied(db, monkey
         assert job.main(["--job", "morning"], clock=lambda: clock["now"], sleep=sleep, fetch=m.fetch, env={}) == 0
         return json.loads(capsys.readouterr().out.splitlines()[-1])
 
-    db.prepare_threshold = None  # a statement prepared before the columns change would fail after it
     db.execute("alter table breakout_alerts drop column float_shares, drop column float_source,"
                " drop column float_value, drop column float_at")
     out = main(et(9, 31))

@@ -17,8 +17,9 @@ stock Alpaca has no bars for keeps what the checks saw. Without Alpaca's keys no
 
 After each check the job reads the float of the day's first alert when it has none yet, then sends the email, then reads
 the other alerts' floats (advisor.breakouts.floats: a few a check, each stored once), so the email waits for one reading
-at most, about 15 seconds when Yahoo hangs. A reading that fails is logged as `float_error` and tried again at the next
-check; it never stops a check, an alert or the email. Before migration 0047 is applied no float is
+at most, about 15 seconds when Yahoo hangs. A reading that fails is tried again at the next check and never stops a
+check, an alert or the email: a single read that times out or is refused is logged as the float pass's warning, and a
+lookup that raises (the session will not open, for example) as a `float_error` line. Before migration 0047 is applied no float is
 read, and the summary says so (`floats_skipped`).
 
 Run as `python -m advisor.breakouts --job morning|afternoon` with DATABASE_URL set (Alpaca's keys and the email

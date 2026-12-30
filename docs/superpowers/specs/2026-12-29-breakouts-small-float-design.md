@@ -46,9 +46,12 @@ A row is "small float" when `float_value` is not null and under 5,000,000.
 - An alert Yahoo does not answer for is asked again at the next check, at most 3 checks a run. After the third, a
   saved `spike_floats` reading is used when it is at most 30 days old (`advisor.spikes.floats.resolve`), else the
   source is `unknown`. Both are final: the row is not asked again.
-- A reading never stops or delays a check, an alert or the email: every failure is caught, logged as one JSON line
-  (`float_error`) and tried again at the next check.
-- Before migration 0047 is applied the job skips the readings and says so in its summary (`floats_skipped`).
+- A reading never stops a check, an alert or the email, and the email waits for the first alert's reading only (about
+  15 seconds at most). Every failure is tried again at the next check: a single read that times out or is refused is
+  logged as the float pass's own warning, and a lookup that raises (for example, the session will not open) as one JSON
+  line (`float_error`).
+- Before migration 0047 is applied the job skips the readings and says so in its summary (`floats_skipped`). Apply the
+  migration outside 9:30 AM to 4:00 PM New York time, because a Breakouts job already running would fail.
 - The first-breakout email adds one line when the first alert is a small float at the moment the email is built.
 
 ## The page

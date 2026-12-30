@@ -59,7 +59,7 @@ const day = (over: Partial<BreakoutDay> = {}): BreakoutDay => ({
 })
 
 /** A float of 1.2M shares worth US$3.1M at the last close, and one worth US$20M. */
-const SMALL = { floatShares: 1_190_000, floatValue: 3_094_000, floatSource: 'yahoo' as const }
+const SMALL = { floatShares: 1_200_000, floatValue: 3_120_000, floatSource: 'yahoo' as const }
 const LARGE = { floatShares: 9_000_000, floatValue: 20_000_000, floatSource: 'yahoo' as const }
 const SMALL_LINE = 'Small float: about 1.2M shares free to trade, worth US$3.1M at the last close.'
 

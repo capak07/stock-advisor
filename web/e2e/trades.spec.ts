@@ -95,6 +95,26 @@ test('a sell shows its gain at average cost and reduces the holding', async ({ p
   expect(Number(held.qty)).toBe(6)
 })
 
+test('a backdated sell of more than was held that day is refused', async ({ page }) => {
+  await seedSymbols([{ symbol: 'RY.TO', market: 'TSX', name: 'Royal Bank of Canada' }])
+  const ry = { account: 'tfsa', symbol: 'RY.TO', asset_type: 'stock', price: 170, currency: 'CAD' } as const
+  await seedLot({ ...ry, qty: 10, bought_at: daysAgo(30) })
+  await seedLot({ ...ry, qty: 5, bought_at: daysAgo(5) })
+  await page.goto('/portfolio')
+  await page.getByRole('button', { name: 'Sell' }).click()
+  const drawer = page.getByRole('dialog', { name: 'Add a sell' })
+  await drawer.getByLabel('Quantity').fill('12') // 15 are held today, 10 were then
+  await drawer.getByLabel('Price (CAD)').fill('180')
+  await drawer.getByLabel('Date').fill(daysAgo(20))
+  await drawer.getByRole('button', { name: 'Save sell' }).click()
+  await expect(drawer.getByText(`RY.TO on ${daysAgo(20)}: sold 12 but held 10; counted as 10.`)).toBeVisible()
+  expect(await sql`select 1 from sells`).toHaveLength(0)
+
+  await drawer.getByLabel('Quantity').fill('10')
+  await drawer.getByRole('button', { name: 'Save sell' }).click()
+  await expect(page.getByRole('status')).toHaveText('Sell saved: 10 RY.TO from TFSA')
+})
+
 test.describe('with the device clock an hour ahead of the server', () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(new Date(Date.now() + 3_600_000))

@@ -6,7 +6,7 @@ import { loadFx, loadTrades } from '@/lib/data/portfolio'
 import { isListedStock } from '@/lib/data/symbols'
 import { fmtQty } from '@/lib/format'
 import { buildLedger, positionKey } from '@/lib/portfolio/ledger'
-import { buyChangedAsset, replaceTrade } from '@/lib/portfolio/trade-list'
+import { buyChangedAsset, replaceTrade, sellProblem } from '@/lib/portfolio/trade-list'
 import { ACCOUNT_LABELS } from '@/lib/portfolio/types'
 import type { RecordedTrade } from '@/lib/portfolio/types'
 import { createClient } from '@/lib/supabase/server'
@@ -208,6 +208,9 @@ export async function addSell(_: FormState, form: FormData): Promise<FormState> 
       return { errors: { fxRate: 'No Bank of Canada rate on or before that day yet; enter the rate.' }, at: Date.now() }
     }
   }
+  const fxRateCad = sell.currency === 'USD' ? rate : null
+  const problem = sellProblem(trades, { ...sell, side: 'sell', fxRateCad }, fx)
+  if (problem !== null) return failed(problem)
 
   const { error } = await supabase.from('sells').insert({
     account: sell.account,
@@ -216,7 +219,7 @@ export async function addSell(_: FormState, form: FormData): Promise<FormState> 
     qty: sell.qty,
     price: sell.price,
     currency: sell.currency,
-    fx_rate_cad: sell.currency === 'USD' ? rate : null,
+    fx_rate_cad: fxRateCad,
     sold_at: sell.day,
   })
   if (error) return failed(`The sell wasn't saved: ${error.message}`)

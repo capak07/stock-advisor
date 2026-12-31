@@ -1,6 +1,6 @@
 import { buildLedger, positionKey, tradeCad } from './ledger'
 import type { FxRates } from './lookup'
-import type { Account, AssetType, Currency, RecordedTrade } from './types'
+import type { Account, AssetType, Currency, RecordedTrade, Trade } from './types'
 
 /** One row of the History page's trade list (Plan 5c). */
 export interface TradeLine {
@@ -25,7 +25,6 @@ export interface TradeLine {
   notes: string | null
 }
 
-/** Problems in `after` that `before` didn't already have, so an edit can be refused for what it breaks. */
 /**
  * Whether an edited buy now names a different asset: another symbol, or the same symbol as another
  * kind (a coin moved into a stock account). Such an edit is checked against the stock lists again,
@@ -35,6 +34,7 @@ export function buyChangedAsset(current: RecordedTrade, next: { symbol: string; 
   return next.symbol !== current.symbol || next.assetType !== current.assetType
 }
 
+/** Problems in `after` that `before` didn't already have, so an edit can be refused for what it breaks. */
 export function addedProblems(before: readonly string[], after: readonly string[]): string[] {
   const left = new Map<string, number>()
   for (const problem of before) left.set(problem, (left.get(problem) ?? 0) + 1)
@@ -62,6 +62,14 @@ export function replaceTrade(
   const added = addedProblems(buildLedger(trades, fx).problems, buildLedger(updated, fx).problems)
   if (added.length > 0) return { error: added[0] }
   return { ok: true }
+}
+
+/**
+ * What a new sell would break, or null: more sold than was held on its own day (a backdated sell can pass the
+ * check against what is held today), or a later sell left with less than it sold.
+ */
+export function sellProblem(trades: readonly Trade[], sell: Trade, fx: FxRates): string | null {
+  return addedProblems(buildLedger(trades, fx).problems, buildLedger([...trades, sell], fx).problems)[0] ?? null
 }
 
 /**

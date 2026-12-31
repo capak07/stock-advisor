@@ -2,7 +2,7 @@ import 'server-only'
 import { addDays } from '../dates'
 import type { HoldingAction } from '../portfolio/actions'
 import { FxRates, PriceBook } from '../portfolio/lookup'
-import { countTrades, type SplitEvent, type StockSplits } from '../portfolio/splits'
+import { NO_SPLITS, countTrades, type SplitEvent, type StockSplits } from '../portfolio/splits'
 import { assetKey } from '../portfolio/types'
 import type { Account, AssetType, Close, CountedTrade, Currency, RecordedTrade, Trade } from '../portfolio/types'
 import { portfolioView, type PortfolioView } from '../portfolio/view'
@@ -62,6 +62,7 @@ async function loadTrades(supabase: Supabase, only?: AssetRef): Promise<Recorded
 
 /** The stored splits and the owner's own counts, or only one stock's. */
 async function loadSplits(supabase: Supabase, only?: AssetRef): Promise<StockSplits> {
+  if (only?.assetType === 'crypto') return NO_SPLITS // a coin can share a stock's symbol
   const splitsQuery = () => {
     const query = supabase.from('stock_splits').select('symbol, day, ratio, counted')
     return only ? query.eq('symbol', only.symbol) : query
@@ -162,7 +163,7 @@ export async function loadPortfolio(supabase: Supabase): Promise<PortfolioData> 
     liveQuotes(),
   ])
   // a Refresh's live prices value the holdings until the next run (lib/quotes.ts)
-  return { ...book, prices: withQuotes(stored, live), fx, names, sectors, settings }
+  return { ...book, prices: withQuotes(stored, live, book.splits.splits), fx, names, sectors, settings }
 }
 
 /** The portfolio view of loaded data with the latest run's actions, as My Portfolio and Today show it. */

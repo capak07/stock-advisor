@@ -123,7 +123,7 @@ export async function loadTicker(supabase: Supabase, ref: AssetRef): Promise<Tic
   // the headlines follow the run whose counts are shown, so the run comes first
   const run = await lastPublishedRun(supabase)
   const newsSince = headlineSince(run, new Date())
-  const [info, closes, fx, headlines, watch, { trades }] = await Promise.all([
+  const [info, closes, fx, headlines, watch, { trades, splits }] = await Promise.all([
     supabase.from('symbols').select('name, market, exchange, active').eq('asset_type', ref.assetType).eq('symbol', ref.symbol).limit(1),
     fetchAll((from, to) =>
       supabase
@@ -185,6 +185,7 @@ export async function loadTicker(supabase: Supabase, ref: AssetRef): Promise<Tic
         })),
         live?.quotes[assetKey(ref.assetType, ref.symbol)],
         fx.latest()?.usdCad ?? null,
+        splits.splits,
       ),
     ],
     fx,

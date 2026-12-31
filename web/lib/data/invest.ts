@@ -97,7 +97,7 @@ export async function loadInvestData(supabase: Supabase): Promise<InvestData | n
   const run = await runById(supabase, newest[0].run_id)
   if (!run) return null
 
-  const [predictions, features, coinPredictions, coinFeatures, settings, { trades }, fx, models] = await Promise.all([
+  const [predictions, features, coinPredictions, coinFeatures, settings, { trades, splits }, fx, models] = await Promise.all([
     fetchAll((from, to) =>
       supabase
         .from('predictions')
@@ -177,7 +177,7 @@ export async function loadInvestData(supabase: Supabase): Promise<InvestData | n
     ),
     liveQuotes(),
   ])
-  const prices = withQuotes(stored, live) // a Refresh's live prices count the shares (lib/quotes.ts)
+  const prices = withQuotes(stored, live, splits.splits, 'market') // a Refresh's live prices count the shares (lib/quotes.ts)
   const coinName = new Map(coinNames.map((r) => [r.symbol, r.name]))
 
   const stocks = symbols.map((symbol): Candidate => {

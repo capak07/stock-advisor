@@ -7,9 +7,10 @@
  *   pipeline's coingecko collector does (pipeline/src/advisor/collectors/coingecko.py).
  */
 
-import { todayInToronto } from './dates'
+import { addDays, daysBetween, todayInToronto } from './dates'
 import type { PriceBook } from './portfolio/lookup'
 import { BENCHMARK_SYMBOLS } from './portfolio/returns'
+import { countsByItself, type Split } from './portfolio/splits'
 import { assetKey, type AssetType, type Close, type Currency } from './portfolio/types'
 import { yahooStock } from './symbols'
 
@@ -30,6 +31,8 @@ export interface LiveQuote {
   currency: Currency
   /** When the source last priced it (ISO). */
   at: string
+  /** A stock's latest split of the last days, which no run may have stored yet. */
+  split?: { day: string; ratio: number }
 }
 
 export interface LiveQuotes {
@@ -39,7 +42,7 @@ export interface LiveQuotes {
 }
 
 export const yahooUrl = (symbol: string): string =>
-  `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooStock(symbol))}?range=1d&interval=1d`
+  `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooStock(symbol))}?range=5d&interval=1d&events=split`
 
 export const coingeckoUrl = (symbols: readonly string[]): string =>
   `https://api.coingecko.com/api/v3/coins/markets?vs_currency=cad&symbols=${encodeURIComponent(
@@ -49,12 +52,25 @@ export const coingeckoUrl = (symbols: readonly string[]): string =>
 const isCurrency = (c: unknown): c is Currency => c === 'USD' || c === 'CAD'
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
 
+/** The latest of Yahoo's split events, by its opening time that day; undefined without a real one. */
+function latestSplit(events: unknown): LiveQuote['split'] {
+  let latest: { date: number; ratio: number } | undefined
+  for (const event of Object.values((events ?? {}) as Record<string, { date?: unknown; numerator?: unknown; denominator?: unknown } | null>)) {
+    if (!event || !positive(event.date) || !positive(event.numerator) || !positive(event.denominator)) continue
+    const ratio = event.numerator / event.denominator
+    if (ratio !== 1 && (!latest || event.date > latest.date)) latest = { date: event.date, ratio }
+  }
+  return latest && { day: todayInToronto(new Date(latest.date * 1000)), ratio: latest.ratio }
+}
+
 /** Yahoo's latest regular-market price, or null for anything but a positive USD or CAD price. */
 export function parseYahoo(body: unknown): LiveQuote | null {
-  const meta = (body as { chart?: { result?: { meta?: Record<string, unknown> }[] | null } })?.chart?.result?.[0]?.meta
+  const result = (body as { chart?: { result?: { meta?: Record<string, unknown>; events?: { splits?: unknown } }[] | null } })?.chart?.result?.[0]
+  const meta = result?.meta
   if (!meta || !positive(meta.regularMarketPrice) || !isCurrency(meta.currency)) return null
   const time = typeof meta.regularMarketTime === 'number' ? new Date(meta.regularMarketTime * 1000) : new Date()
-  return { price: meta.regularMarketPrice, currency: meta.currency, at: time.toISOString() }
+  const split = latestSplit(result?.events?.splits)
+  return { price: meta.regularMarketPrice, currency: meta.currency, at: time.toISOString(), ...(split && { split }) }
 }
 
 /** Each requested coin's CAD price from CoinGecko's rows: the top-ranked coin per ticker, if updated in the last day. */
@@ -79,7 +95,8 @@ export function parseCoingecko(symbols: readonly string[], rows: unknown, now: D
 
 /**
  * The cookie's text: `v2!<fetched at>!sRY.TO~285.46~C~<priced at>!cBTC~…`, with times in base-36 seconds. About 25
- * bytes an asset, all of them characters a cookie keeps as they are, so some 160 assets fit; as JSON, 30 did.
+ * bytes an asset, all of them characters a cookie keeps as they are, so some 160 assets fit; as JSON, 30 did. A stock
+ * that split in the last days has two fields more, `~20261028~0.05`.
  */
 const COOKIE_VERSION = 'v2'
 const TYPE_LETTER: Record<AssetType, string> = { stock: 's', crypto: 'c' }
@@ -95,7 +112,8 @@ const fromStamp = (text: string | undefined): string | null => {
 export function encodeQuotes({ fetchedAt, quotes }: LiveQuotes): string {
   const rows = Object.entries(quotes).map(([key, q]) => {
     const [assetType, symbol] = key.split(':') as [AssetType, string]
-    return [TYPE_LETTER[assetType] + symbol, Number(q.price.toPrecision(10)), q.currency[0], toStamp(q.at)].join('~')
+    const split = q.split ? [q.split.day.replaceAll('-', ''), Number(q.split.ratio.toPrecision(10))] : []
+    return [TYPE_LETTER[assetType] + symbol, Number(q.price.toPrecision(10)), q.currency[0], toStamp(q.at), ...split].join('~')
   })
   return [COOKIE_VERSION, toStamp(fetchedAt), ...rows].join('!')
 }
@@ -107,31 +125,67 @@ export function decodeQuotes(text: string | undefined, now: Date): LiveQuotes | 
   if (fetchedAt === null || now.getTime() - Date.parse(fetchedAt) > QUOTES_MAX_AGE_SECONDS * 1000) return null
   const quotes: Record<string, LiveQuote> = {}
   for (const row of rows) {
-    const [asset, priceText, letter, pricedAt] = row.split('~')
+    const [asset, priceText, letter, pricedAt, splitDay, splitRatio] = row.split('~')
     const [assetType, symbol] = [TYPE_OF[asset.charAt(0)], asset.slice(1)]
     const [price, currency, at] = [Number(priceText), CURRENCY_OF[letter], fromStamp(pricedAt)]
-    if (assetType && symbol && positive(price) && currency && at !== null) quotes[assetKey(assetType, symbol)] = { price, currency, at }
+    const [, y, m, d] = /^(\d{4})(\d{2})(\d{2})$/.exec(splitDay ?? '') ?? []
+    const split = y ? { day: `${y}-${m}-${d}`, ratio: Number(splitRatio) } : undefined
+    if (splitDay !== undefined && !(split && positive(split.ratio))) continue
+    if (assetType && symbol && positive(price) && currency && at !== null) {
+      quotes[assetKey(assetType, symbol)] = { price, currency, at, ...(split && { split }) }
+    }
   }
   return { fetchedAt, quotes }
 }
 
-/** The book with each live quote as its asset's latest close, on the quote's Toronto day. */
-export function withQuotes(book: PriceBook, live: LiveQuotes | null): PriceBook {
+/** Yahoo can move a split's day a little; the same ratio this close is the same split (pipeline portfolio/splits.py). */
+const SAME_SPLIT_DAYS = 10
+
+/**
+ * A stock's live price on the shares its stored closes are on, around a split (design 2026-12-31).
+ * - A price from before a split's day is dropped: the closes may already be on the new shares.
+ * - On the split's day the price is on the new shares, and the closes stay on the old ones until a run stores the
+ *   split. Then the price is put back on the old ones, so the holding's value is right all day. The last close before
+ *   the split tells which shares the closes are on: a run also rescales those of a stock whose split it doesn't store.
+ */
+function onStoredShares(quote: LiveQuote, splits: readonly Split[], closeBefore: (day: string) => number | null): number | null {
+  const day = todayInToronto(new Date(quote.at))
+  const own = quote.split
+  if (splits.some((s) => s.day > day) || (own && own.day > day)) return null
+  if (!own || !countsByItself(own.ratio)) return quote.price
+  const stored = splits.some((s) => Math.abs(daysBetween(s.day, own.day)) <= SAME_SPLIT_DAYS && Math.abs(s.ratio / own.ratio - 1) <= 0.001)
+  const before = stored ? null : closeBefore(own.day)
+  if (before === null) return quote.price
+  const old = quote.price * own.ratio
+  return Math.abs(Math.log(before / old)) < Math.abs(Math.log(before / quote.price)) ? old : quote.price
+}
+
+/**
+ * The book with each live quote as its asset's latest close, on the quote's Toronto day. Where shares to buy are
+ * counted (`keep` is 'market', the Invest page) the price stays what the market asks, whatever the closes are on.
+ */
+export function withQuotes(book: PriceBook, live: LiveQuotes | null, splits: readonly Split[], keep: 'book' | 'market' = 'book'): PriceBook {
   if (!live) return book
-  const latest = new Map<string, Close>(
-    Object.entries(live.quotes).map(([key, q]) => [key, { day: todayInToronto(new Date(q.at)), close: q.price, currency: q.currency }]),
-  )
+  const latest = new Map<string, Close>()
+  for (const [key, q] of Object.entries(live.quotes)) {
+    const own = splits.filter((s) => assetKey('stock', s.symbol) === key)
+    const price = onStoredShares(q, own, (day) => (keep === 'market' ? null : (book.on(key, addDays(day, -1))?.close ?? null)))
+    if (price !== null) latest.set(key, { day: todayInToronto(new Date(q.at)), close: price, currency: q.currency })
+  }
   return book.withLatest(latest)
 }
 
 /**
  * A price series ending at the live quote, on the quote's Toronto day. A quote in the other currency
- * (a coin's CAD quote on its USD Coinbase history) is converted at `usdCad`; without one, no change.
+ * (a coin's CAD quote on its USD Coinbase history) is converted at `usdCad`; without one, no change. `splits` are the
+ * asset's own stored ones.
  */
-export function withLiveClose(closes: readonly Close[], quote: LiveQuote | undefined, usdCad: number | null): readonly Close[] {
+export function withLiveClose(closes: readonly Close[], quote: LiveQuote | undefined, usdCad: number | null, splits: readonly Split[]): readonly Close[] {
   if (!quote || closes.length === 0) return closes
   const currency = closes[closes.length - 1].currency
-  const price = quote.currency === currency ? quote.price : usdCad ? (currency === 'USD' ? quote.price / usdCad : quote.price * usdCad) : null
+  const live = onStoredShares(quote, splits, (day) => closes.findLast((c) => c.day < day)?.close ?? null)
+  if (live === null) return closes
+  const price = quote.currency === currency ? live : usdCad ? (currency === 'USD' ? live / usdCad : live * usdCad) : null
   if (price === null) return closes
   const day = todayInToronto(new Date(quote.at))
   return [...closes.filter((c) => c.day < day), { day, close: price, currency }]

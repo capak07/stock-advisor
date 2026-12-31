@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FxRates, PriceBook } from './portfolio/lookup'
 import { growth } from './portfolio/returns'
+import type { Split } from './portfolio/splits'
 import {
   QUOTES_COOKIE,
   QUOTES_MAX_AGE_SECONDS,
@@ -14,6 +15,7 @@ import {
   withLiveClose,
   withQuotes,
   yahooUrl,
+  type LiveQuote,
   type LiveQuotes,
 } from './quotes'
 
@@ -32,12 +34,23 @@ describe('parsing the sources', () => {
     expect(parseYahoo({ chart: { result: null, error: { code: 'Not Found' } } })).toBeNull()
   })
 
+  it('reads the latest split of the last days, on the day it opened', () => {
+    const at = (day: string) => Date.parse(`${day}T14:30:00Z`) / 1000 // 9:30 AM in New York
+    const body = (splits: Record<string, unknown>) => ({ chart: { result: [{ ...yahoo(10.2).chart.result[0], events: { splits } }] } })
+    const listed = (day: string, numerator: unknown, denominator: unknown) => ({ [at(day)]: { date: at(day), numerator, denominator, splitRatio: '1:20' } })
+    expect(parseYahoo(body(listed('2026-12-29', 1, 20)))?.split).toEqual({ day: '2026-12-29', ratio: 0.05 })
+    expect(parseYahoo(body({ ...listed('2026-12-29', 1, 20), ...listed('2026-12-30', 2, 1) }))?.split).toEqual({ day: '2026-12-30', ratio: 2 })
+    for (const odd of [listed('2026-12-29', 0, 20), listed('2026-12-29', 1, 0), listed('2026-12-29', 1, 1), listed('2026-12-29', 'x', 20), { x: null }, {}]) {
+      expect(parseYahoo(body(odd))).toEqual(parseYahoo(yahoo(10.2)))
+    }
+  })
+
   it('asks Yahoo for one symbol, escaped', () => {
-    expect(yahooUrl('RCI-B.TO')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/RCI-B.TO?range=1d&interval=1d')
+    expect(yahooUrl('RCI-B.TO')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/RCI-B.TO?range=5d&interval=1d&events=split')
   })
 
   it("asks for a US share class by Yahoo's dash, and leaves a TSX symbol's dot", () => {
-    expect(yahooUrl('BRK.B')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?range=1d&interval=1d')
+    expect(yahooUrl('BRK.B')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?range=5d&interval=1d&events=split')
     expect(yahooUrl('RY.TO')).toContain('/RY.TO?')
   })
 
@@ -76,9 +89,34 @@ describe('the cookie', () => {
     for (const text of [undefined, '', 'garbage', 'v2', 'v2!', 'v2!?', JSON.stringify(quotes)]) expect(decodeQuotes(text, NOW)).toBeNull()
   })
 
+  it("carries a stock's split, and reads a quote kept without one", () => {
+    const split: LiveQuotes = {
+      ...quotes,
+      quotes: { ...quotes.quotes, 'stock:XYZ': { price: 10.2, currency: 'USD', at: NOW.toISOString(), split: { day: '2026-10-28', ratio: 0.05 } } },
+    }
+    const text = encodeQuotes(split)
+    expect(encodeURIComponent(text)).toBe(text) // nothing in it grows on the way
+    expect(decodeQuotes(text, NOW)).toEqual(split)
+    expect(decodeQuotes(encodeQuotes(quotes), NOW)).toEqual(quotes)
+  })
+
+  it('holds 50 assets, three of them split, in the bytes a browser keeps', () => {
+    const many: LiveQuotes = {
+      fetchedAt: NOW.toISOString(),
+      quotes: Object.fromEntries(
+        Array.from({ length: 50 }, (_, i): [string, LiveQuote] => [
+          `stock:SY${100 + i}.TO`,
+          { price: 123.456 + i, currency: 'CAD', at: NOW.toISOString(), ...(i < 3 ? { split: { day: '2026-10-28', ratio: 1 / 7 } } : {}) },
+        ]),
+      ),
+    }
+    expect(`${QUOTES_COOKIE}=${encodeURIComponent(encodeQuotes(many))}`.length).toBeLessThan(4096)
+    expect(decodeQuotes(encodeQuotes(many), NOW)!.quotes['stock:SY100.TO'].split!.ratio).toBeCloseTo(1 / 7, 9)
+  })
+
   it('drops a malformed quote and keeps the rest', () => {
     const good = encodeQuotes(quotes)
-    for (const bad of ['', 'sX', 'sX~-1~U~abc', 'sX~1~G~abc', 'sX~1~U~', 'sX~1~U~?', 'xX~1~U~abc', 's~1~U~abc']) {
+    for (const bad of ['sX~1~U~abc~20261028', 'sX~1~U~abc~2026~0.05', 'sX~1~U~abc~20261028~0', '', 'sX', 'sX~-1~U~abc', 'sX~1~G~abc', 'sX~1~U~', 'sX~1~U~?', 'xX~1~U~abc', 's~1~U~abc']) {
       expect(decodeQuotes(`${good}!${bad}`, NOW)).toEqual(quotes)
     }
   })
@@ -128,7 +166,7 @@ describe('withQuotes', () => {
   }
 
   it("makes each live quote the latest close, on the quote's Toronto day, replacing a stored close that day", () => {
-    const out = withQuotes(book, live)
+    const out = withQuotes(book, live, [])
     expect(out.latest('stock:VEEA')).toEqual({ day: '2026-10-28', close: 6.18, currency: 'USD' })
     expect(out.latest('stock:RY.TO')).toEqual({ day: '2026-10-28', close: 285.46, currency: 'CAD' })
     expect(out.days('stock:RY.TO')).toEqual(['2026-10-28']) // replaced, not doubled
@@ -137,7 +175,51 @@ describe('withQuotes', () => {
   })
 
   it('without quotes, is the same book', () => {
-    expect(withQuotes(book, null)).toBe(book)
+    expect(withQuotes(book, null, [])).toBe(book)
+  })
+
+  describe("around a split's day", () => {
+    // 1-for-20 on Oct 28; the last run stored Oct 27's close before it knew
+    const SPLIT: Split = { symbol: 'XYZ', day: '2026-10-28', ratio: 0.05, counted: true }
+    const quote: LiveQuote = { price: 10.2, currency: 'USD', at: NOW.toISOString(), split: { day: '2026-10-28', ratio: 0.05 } }
+    const latest = (close: number | null, q: LiveQuote, splits: Split[] = [], keep?: 'book' | 'market') => {
+      const stored = close === null ? [] : [{ day: '2026-10-27', close, currency: 'USD' as const }]
+      return withQuotes(new PriceBook(new Map([['stock:XYZ', stored]])), { fetchedAt: NOW.toISOString(), quotes: { 'stock:XYZ': q } }, splits, keep).latest('stock:XYZ')?.close
+    }
+
+    it('puts the price back on the old shares while the stored closes are on them', () => {
+      expect(latest(0.5, quote)).toBeCloseTo(0.51)
+      expect(latest(0.31, quote)).toBeCloseTo(0.51) // a big move is still nearer the old shares
+    })
+
+    it('leaves it alone when the stored closes are already on the new ones', () => {
+      expect(latest(10, quote)).toBe(10.2)
+      expect(latest(6, quote)).toBe(10.2)
+      expect(latest(null, quote)).toBe(10.2)
+    })
+
+    it('leaves it alone once the split is stored, even a few days off', () => {
+      expect(latest(10, quote, [SPLIT])).toBe(10.2)
+      expect(latest(0.5, quote, [{ ...SPLIT, day: '2026-10-26' }])).toBe(10.2)
+      expect(latest(0.5, quote, [{ ...SPLIT, symbol: 'OTHR' }])).toBeCloseTo(0.51)
+    })
+
+    it('drops a price from before the split, which may be on either shares', () => {
+      const evening = '2026-10-27T20:00:00Z'
+      expect(latest(10, { price: 0.52, currency: 'USD', at: evening }, [SPLIT])).toBe(10) // refreshed before the run that stored it
+      expect(latest(0.5, { ...quote, at: evening })).toBe(0.5) // listed this morning, last priced yesterday
+    })
+
+    it('leaves the price of a spin-off alone, listed or stored', () => {
+      const spinOff = { day: '2026-10-28', ratio: 1.281 }
+      expect(latest(13, { ...quote, split: spinOff })).toBe(10.2)
+      expect(latest(13, { ...quote, split: spinOff }, [{ ...SPLIT, ...spinOff, counted: false }])).toBe(10.2)
+    })
+
+    it('keeps the market price where shares to buy are counted', () => {
+      expect(latest(0.5, quote, [], 'market')).toBe(10.2)
+      expect(latest(0.5, { ...quote, at: '2026-10-27T20:00:00Z' }, [], 'market')).toBe(0.5)
+    })
   })
 })
 
@@ -149,14 +231,22 @@ describe('withLiveClose', () => {
   const quote = { price: 113400, currency: 'CAD' as const, at: NOW.toISOString() }
 
   it("ends the chart's series at the live price, in the series' own currency", () => {
-    expect(withLiveClose(closes, quote, 1.4)).toEqual([closes[0], { day: '2026-10-28', close: 81000, currency: 'USD' }])
-    const usd = withLiveClose(closes, { ...quote, price: 112000 }, 1.4).at(-1)
+    expect(withLiveClose(closes, quote, 1.4, [])).toEqual([closes[0], { day: '2026-10-28', close: 81000, currency: 'USD' }])
+    const usd = withLiveClose(closes, { ...quote, price: 112000 }, 1.4, []).at(-1)
     expect(usd).toEqual({ day: '2026-10-28', close: 80000, currency: 'USD' }) // C$112,000 at 1.4
   })
 
   it('leaves the series alone without a quote, or without a rate to convert one', () => {
-    expect(withLiveClose(closes, undefined, 1.4)).toBe(closes)
-    expect(withLiveClose(closes, quote, null)).toBe(closes)
+    expect(withLiveClose(closes, undefined, 1.4, [])).toBe(closes)
+    expect(withLiveClose(closes, quote, null, [])).toBe(closes)
+  })
+
+  it("keeps the series on one kind of shares on a split's day", () => {
+    const old = [{ day: '2026-10-26', close: 0.48, currency: 'USD' as const }, { day: '2026-10-27', close: 0.5, currency: 'USD' as const }]
+    const live: LiveQuote = { price: 10.2, currency: 'USD', at: NOW.toISOString(), split: { day: '2026-10-28', ratio: 0.05 } }
+    expect(withLiveClose(old, live, null, []).at(-1)!.close).toBeCloseTo(0.51)
+    const stored: Split[] = [{ symbol: 'XYZ', day: '2026-10-28', ratio: 0.05, counted: true }]
+    expect(withLiveClose(old, { ...live, at: '2026-10-27T20:00:00Z' }, null, stored)).toBe(old)
   })
 })
 
@@ -213,7 +303,7 @@ describe('refreshPrices', () => {
     )
     const buy = { side: 'buy' as const, account: 'tfsa' as const, ...RY, qty: 1, price: 270, currency: 'CAD' as const, fxRateCad: null, day: '2026-10-26', factor: 1 }
     const fresh = await refreshPrices([RY], fake, NOW)
-    const live = withQuotes(book, decodeQuotes(fresh.cookie!, NOW))
+    const live = withQuotes(book, decodeQuotes(fresh.cookie!, NOW), [])
     const g = growth([buy], live, new FxRates([{ day: '2026-10-26', usdCad: 1.4 }]))!
     expect(g.days).toEqual(['2026-10-26', '2026-10-27', '2026-10-28'])
     expect(g.gainCad.at(-1)).toBeCloseTo(6) // C$280 at the last close, C$286 live

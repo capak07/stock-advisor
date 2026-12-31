@@ -28,7 +28,7 @@ export async function resetData() {
             avoid_checks, runner_signals, runner_backtests, runner_rules, plus5_models, plus5_order_models, plus5_picks, weekly5_models, weekly5_picks,
             spike_watch, spike_days, spike_floats, extended_watch, extended_days, extended_forecast, extended_forecast_days,
             afterhours_forecast, afterhours_forecast_days, premarket_movers, premarket_mover_builds,
-            afterhours_flags, afterhours_flag_nights
+            afterhours_flags, afterhours_flag_nights, stock_splits, split_counts
             restart identity cascade`
   await sql`update settings set usd_fx_fee_pct = 1.5, crypto_fee_pct = 2.0, tfsa_round_trips_warn = 24,
             tfsa_short_hold_share_warn = 0.5,
@@ -120,6 +120,11 @@ export async function seedRun(run: {
             values (${run.kind}, ${todayInToronto(finished)}, ${new Date(finished.getTime() - 15 * 60_000)}, ${finished},
                     ${run.status}, ${run.published}, 30, 33, ${sql.json(run.summary ?? {})}) returning id`
   return row.id as number
+}
+
+/** A split a run stored: `ratio` is new shares per old one, 0.05 for 1-for-20. `counted` is false for a spin-off. */
+export async function seedSplit(split: { symbol: string; day: string; ratio: number; counted?: boolean }) {
+  await sql`insert into stock_splits ${sql({ counted: true, ...split })}`
 }
 
 /** A run's action for one holding, as the pipeline's portfolio stage writes it. */
@@ -415,11 +420,13 @@ export async function seedAlert(a: {
   direction: 'above' | 'below'
   level: number
   note?: string | null
+  /** When it was set; now when omitted. */
+  createdAt?: Date
   hit?: { hoursAgo: number; price: number }
   dismissed?: boolean
 }) {
-  await sql`insert into price_alerts (symbol, asset_type, direction, level, note, hit_at, hit_price, dismissed_at)
-            values (${a.symbol}, ${a.assetType ?? 'stock'}, ${a.direction}, ${a.level}, ${a.note ?? null},
+  await sql`insert into price_alerts (symbol, asset_type, direction, level, note, created_at, hit_at, hit_price, dismissed_at)
+            values (${a.symbol}, ${a.assetType ?? 'stock'}, ${a.direction}, ${a.level}, ${a.note ?? null}, ${a.createdAt ?? new Date()},
                     ${a.hit ? new Date(Date.now() - a.hit.hoursAgo * 3_600_000) : null}, ${a.hit?.price ?? null},
                     ${a.dismissed ? new Date() : null})`
 }

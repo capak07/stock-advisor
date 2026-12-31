@@ -134,7 +134,7 @@
   #trades td.t-amount { display: block; grid-area: amount; }
   #trades td.t-amount::before { content: "C$"; }
   #trades td.t-meta { display: block; grid-area: meta; }
-  #trades td.t-del { display: block; grid-area: del; }
+  #trades td.t-del { display: block; grid-area: del; width: auto; }
   #trades tr.trade-split { display: block; }
   #trades td.t-split { display: block; }
   #trades .t-where { display: block; margin-top: 4px; }

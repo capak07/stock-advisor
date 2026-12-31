@@ -183,7 +183,7 @@ def test_a_splits_price_gives_no_likely_high(db, by_move, highs_by_move):
     assert highs_of(by_symbol["S03"]) == [None, None] and highs_of(by_symbol["S04"]) == [5.0, 15.0]
 
 
-@pytest.mark.parametrize("text", ["not json", '{"0.5": []}'])
+@pytest.mark.parametrize("text", ["not json", '{"0.5": []}', '{"0.5": [], "0.9": []}'])
 def test_likely_highs_that_cannot_be_read_never_hold_up_the_order(db, by_move, text):
     store_list(db)
     store_model(db, high_model=text)
@@ -193,15 +193,26 @@ def test_likely_highs_that_cannot_be_read_never_hold_up_the_order(db, by_move, t
     assert [highs_of(r) for r in picks(db)] == [[None, None]] * 30
 
 
-def test_without_the_likely_high_columns_the_job_stops_for_the_missing_migration(db, by_move):
-    """Migration 0049 not applied: the error `main` answers with MISSING, not one of its own."""
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_a_likely_high_that_is_no_number_never_holds_up_the_order(db, by_move, monkeypatch, bad):
+    monkeypatch.setattr(order_job, "load_highs", lambda text: lambda x: np.full((len(x), 2), bad))
+    store_list(db)
+    store_model(db, high_model="levels")
+    got = job(db, Clock("9:25:05"))
+    assert (got["ordered"], got["highs"]) == (30, 0) and "not finite" in got["highs_error"]
+    assert [highs_of(r) for r in picks(db)] == [[None, None]] * 30
+
+
+def test_without_the_likely_high_columns_the_order_is_still_stored(db, by_move):
+    """Migration 0049 not applied: no model can hold likely highs, and the order needs none of its columns."""
     db.execute("alter table plus5_order_models drop column high_model")
     db.execute("alter table plus5_picks drop column order_high_mid_pct, drop column order_high_tenth_pct")
     store_list(db)
     db.execute("insert into plus5_order_models (data_to, settings, model, backtest) values (%s, %s, '[]', '{}')",
                (D, json.dumps({"inputs": INPUTS})))
-    with pytest.raises(psycopg.errors.UndefinedColumn):
-        job(db, Clock("9:25:05"))
+    got = job(db, Clock("9:25:05"))
+    assert (got["ordered"], got["highs"]) == (30, 0) and "highs_error" not in got
+    assert {r["order_rank"] for r in picks(db)} == set(range(1, 31))
 
 
 def test_a_second_start_changes_nothing_and_asks_nothing(db, by_move):
@@ -427,4 +438,4 @@ def test_main_fails_only_when_a_due_morning_got_no_order(monkeypatch, capsys):
 
     monkeypatch.setattr(order_job, "run_job", missing)
     assert order_job.main([]) == 0
-    assert json.loads(capsys.readouterr().out)["skipped"] == "tables or columns missing: apply migrations 0046 and 0049"
+    assert json.loads(capsys.readouterr().out)["skipped"] == "tables or columns missing: apply migration 0046"

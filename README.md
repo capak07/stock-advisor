@@ -93,8 +93,8 @@ New York time. Then run `train.yml` by hand with `order_only`, which stores the 
 keeps the pre-market order), and add the 9:12 and 9:20 AM triggers from
 `supabase/manual/plus5_order_dispatch_cron.sql`.
 
-`0049` for the likely high made at 9:25; apply it **before** deploying its code, or both +5% pages fail and the next
-morning gets no 9:25 order (the reverse is harmless: the columns are nullable). The figures start the morning after the
+`0049` for the likely high made at 9:25; apply it **before** pushing its code, or both +5% pages fail and the next
+training of the 9:25 order stores nothing (the reverse is harmless: the columns are nullable). The figures start the morning after the
 next `train.yml` run that trains the 9:25 order (the first Saturday of a month, or by hand with `order_only`); until then
 the pages show the evening's.
 

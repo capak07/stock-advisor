@@ -225,7 +225,12 @@ def run(
     rows, failed = with_mornings(pool, sessions, bars)
     backtest = year_by_year(rows, sessions, rounds)
     x, high_pct = rows[INPUTS].to_numpy(np.float32), rows["high_pct"].to_numpy()
-    model, high_model = fit(x, high_pct, rounds), fit_highs(x, high_pct, rounds)
+    model = fit(x, high_pct, rounds)
+    try:
+        high_model = fit_highs(x, high_pct, rounds)
+    except Exception:  # noqa: BLE001 - the order is stored without them; the pages keep the evening's likely high
+        log.exception("the likely highs were not trained")
+        high_model = None
     data_to, trained = rows["day"].max(), {"rows": len(rows), "mornings": int(rows["session"].nunique()),
                                            "mornings_failed": failed}
     settings = {"inputs": INPUTS, "params": PARAMS, "seeds": list(SEEDS), "rounds": rounds, "high_cap": HIGH_CAP,
@@ -234,7 +239,7 @@ def run(
         repo.insert_plus5_order_model(conn, {"data_to": data_to, "settings": settings, "model": model,
                                              "high_model": high_model, "backtest": backtest})
         repo.prune_plus5_order_models(conn, keep=KEEP)
-    return {**trained, "data_to": data_to.isoformat(), "backtest": backtest}
+    return {**trained, "data_to": data_to.isoformat(), "likely_highs": high_model is not None, "backtest": backtest}
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:

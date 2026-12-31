@@ -62,8 +62,21 @@ def test_the_run_stores_a_model_of_every_morning_with_its_test_and_keeps_the_new
     assert got["backtest"]["mornings"] == sum(d >= date(2022, 1, 3) for d in days) - 2
     assert load(row["model"])(np.zeros((2, 127))).shape == (2,)
     assert load_highs(row["high_model"])(np.zeros((2, 127))).shape == (2, 2)
-    assert json.dumps(got)
+    assert json.dumps(got) and got["likely_highs"] is True
     assert [r["id"] for r in db.execute("select id from plus5_order_models order by id")] == [old[1], row["id"]]
+
+
+def test_likely_highs_that_cannot_be_fitted_do_not_lose_the_new_order(db, tmp_path, monkeypatch):
+    write_training_files(tmp_path)
+
+    def broken(*args):
+        raise RuntimeError("no fit")
+
+    monkeypatch.setattr(order_train, "fit_highs", broken)
+    got = order_train.run(db, tmp_path, some_bars, chance_rounds=2, rounds=2)
+    row = repo.latest_plus5_order_model(db)
+    assert load(row["model"])(np.zeros((2, 127))).shape == (2,)
+    assert row["high_model"] is None and got["likely_highs"] is False
 
 
 @pytest.fixture

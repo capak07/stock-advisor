@@ -1499,8 +1499,12 @@ def set_plus5_order(
     """Store `day`'s 9:25 order: each pick (by id) with its place, score, reading and likely highs, all of them or none.
 
     `replayed` marks an order worked out after that morning. A day keeps the first order it gets. Returns how many picks
-    were given a place: 0 when the day had an order.
+    were given a place: 0 when the day had an order. The likely highs' columns are named only when a pick has some, so
+    a database without them (migration 0049) still stores the order.
     """
+    columns = ["order_rank", "order_score", "order_price", "order_move", "order_at"]
+    if any(r["order_high_mid_pct"] is not None for r in rows):
+        columns += ["order_high_mid_pct", "order_high_tenth_pct"]
     with conn.transaction():
         had = conn.execute(
             "select exists (select 1 from plus5_picks where day = %s and order_rank is not null) as had", (day,),
@@ -1509,11 +1513,9 @@ def set_plus5_order(
             return 0
         with conn.cursor() as cur:
             cur.executemany(
-                "update plus5_picks set order_rank = %s, order_score = %s, order_price = %s, order_move = %s,"
-                " order_at = %s, order_high_mid_pct = %s, order_high_tenth_pct = %s, order_replayed = %s"
+                f"update plus5_picks set {', '.join(f'{c} = %s' for c in columns)}, order_replayed = %s"
                 " where id = %s and day = %s",
-                [(r["order_rank"], r["order_score"], r["order_price"], r["order_move"], r["order_at"],
-                  r["order_high_mid_pct"], r["order_high_tenth_pct"], replayed, r["id"], day) for r in rows],
+                [(*(r[c] for c in columns), replayed, r["id"], day) for r in rows],
             )
             return cur.rowcount
 

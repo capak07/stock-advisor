@@ -257,7 +257,7 @@ export const CHANCE_STUDY: Record<ChanceOrder | 'ordered', ChanceStudy> = {
       'It dropped 5% under the open before reaching +5% on 50% of mornings; 47% of those still reached +5% later that day.',
       'When it reached +5%, 48% did so within 5 minutes of the open and 86% within the first hour.',
       "The day's high came within 30 minutes of the open on 48% of mornings. It closed above the open on 43%; the typical close was 2% under the open.",
-      'With a 5% stop and the likely high as the target: a loss before costs in 4 of the 5 years 2021 to 2025, a gain before costs over the past year, and a loss after 2% costs in every year.',
+      "With a 5% stop and the evening's likely high as the target: a loss before costs in 4 of the 5 years 2021 to 2025, a gain before costs over the past year, and a loss after 2% costs in every year.",
     ],
   },
 }

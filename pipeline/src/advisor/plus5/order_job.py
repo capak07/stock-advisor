@@ -61,7 +61,7 @@ READY = dtime(9, 25, 5)
 GIVE_UP = dtime(9, 29)  # no new try from here on
 RETRY_S = 15.0
 MIN_ANSWERED = 0.8  # of the list's stocks must have the last session's bars
-MISSING = "tables or columns missing: apply migrations 0046 and 0049"
+MISSING = "tables or columns missing: apply migration 0046"
 
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], None]
@@ -145,7 +145,10 @@ def _likely_highs(text: str | None, x: np.ndarray) -> tuple[np.ndarray | None, s
     if text is None:
         return None, None
     try:
-        return load_highs(text)(x), None
+        highs = np.asarray(load_highs(text)(x), dtype=float)
+        if highs.shape != (len(x), 2) or not np.isfinite(highs).all():
+            raise ValueError(f"likely highs of shape {highs.shape}, or not finite")
+        return highs, None
     except Exception as exc:  # noqa: BLE001 - the order is stored without them
         log.warning("no likely highs at 9:25", exc_info=True)
         return None, f"{type(exc).__name__}: {exc}"[:200]

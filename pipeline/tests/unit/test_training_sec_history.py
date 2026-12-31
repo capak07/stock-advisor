@@ -69,7 +69,7 @@ def test_reduce_reads_recent_and_overflow_pages(tmp_path):
     page = "CIK0000000001-submissions-001.json"
     path = _zip(tmp_path, {
         "CIK0000000001.json": _company(1, [
-            # SEC shifts acceptanceDateTime to UTC twice: 20:30Z is 16:30 UTC (12:30 EDT), as true_acceptance reads it
+            # 4:30 PM in New York: SEC's acceptanceDateTime is UTC
             _filing("0000000001-26-000002", "8-K", "2026-06-01", accepted="2026-06-01T20:30:00.000Z",
                     items="5.02,9.01"),
         ], [(page, "2019-12-31")]),
@@ -81,7 +81,7 @@ def test_reduce_reads_recent_and_overflow_pages(tmp_path):
     assert filings["cik"].tolist() == [1, 1]
     assert filings["filing_date"].tolist() == [date(2026, 6, 1), date(2019, 5, 1)]
     assert str(filings["accepted_at"].dtype) == "datetime64[ns, UTC]"
-    assert filings["accepted_at"].iloc[0] == pd.Timestamp("2026-06-01 16:30", tz="UTC")
+    assert filings["accepted_at"].iloc[0] == pd.Timestamp("2026-06-01 20:30", tz="UTC")
     assert pd.isna(filings["accepted_at"].iloc[1])
     assert filings["items"].tolist() == [["5.02", "9.01"], []]
     assert filings["file_number"].tolist() == ["", "005-12345"]
@@ -298,7 +298,7 @@ def test_history_joins_acceptance_by_accession_and_maps_the_issuer_cik(tmp_path)
     assert history["filed_ticker"].tolist() == ["AAA", "BBB", "BBB"]
     assert str(history["accepted_at"].dtype) == "datetime64[ns, UTC]"
     assert pd.isna(history["accepted_at"].iloc[0])  # no submissions row: NaT
-    assert history["accepted_at"].iloc[1] == pd.Timestamp("2026-06-03 17:15", tz="UTC")
+    assert history["accepted_at"].iloc[1] == pd.Timestamp("2026-06-03 21:15", tz="UTC")
     assert history["ten_percent_owner"].tolist() == [False, True, True]
 
 

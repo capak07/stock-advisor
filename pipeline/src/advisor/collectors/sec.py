@@ -26,7 +26,6 @@ from advisor.collectors.base import (
     check_deadline,
     get_with_retries,
 )
-from advisor.models import ET
 
 SEC_PER_MINUTE = 300  # half of SEC's 10-per-second cap, shared by every SEC collector
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -54,12 +53,17 @@ def archive_url(cik: int, accession: str, name: str) -> str:
     return f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{name}"
 
 
-def true_acceptance(raw: str) -> datetime | None:
-    """SEC's acceptanceDateTime converts Eastern wall time to UTC twice; undo the second shift."""
-    if not raw:
+def acceptance_time(raw: str | None) -> datetime | None:
+    """SEC's acceptanceDateTime, which is UTC; None when it is missing, unreadable or has no zone.
+
+    In October 2026 SEC gave these times shifted to UTC twice, 4 to 5 hours late. It has since fixed them, older
+    filings included, in the submissions API and in its bulk zip (both checked against the filings' own headers
+    on 2026-12-31)."""
+    try:
+        at = datetime.fromisoformat((raw or "").replace("Z", "+00:00"))
+    except ValueError:
         return None
-    reported = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    return reported + reported.astimezone(ET).utcoffset()
+    return at if at.tzinfo is not None else None
 
 
 def parse_tickers(payload: Mapping[str, Any]) -> dict[str, int]:
@@ -75,7 +79,7 @@ class Filing:
     accession: str
     form: str
     filing_date: date
-    accepted_at: datetime | None  # true UTC acceptance time
+    accepted_at: datetime | None  # UTC
     report_date: date | None
     items: tuple[str, ...]  # 8-K item codes, e.g. ("2.02", "9.01")
     file_number: str  # "005-..." marks a 13D/G about this company
@@ -92,7 +96,7 @@ def parse_filings(payload: Mapping[str, Any]) -> list[Filing]:
             accession=row["accessionNumber"],
             form=row["form"],
             filing_date=date.fromisoformat(row["filingDate"]),
-            accepted_at=true_acceptance(row.get("acceptanceDateTime") or ""),
+            accepted_at=acceptance_time(row.get("acceptanceDateTime")),
             report_date=date.fromisoformat(row["reportDate"]) if row.get("reportDate") else None,
             items=tuple(item for item in (row.get("items") or "").split(",") if item),
             file_number=row.get("fileNumber") or "",

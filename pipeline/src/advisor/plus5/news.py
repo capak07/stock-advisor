@@ -22,7 +22,13 @@ from typing import Any
 
 import httpx
 
-from advisor.collectors.sec import SUBMISSIONS_URL, TICKERS_URL, parse_tickers, sec_ticker
+from advisor.collectors.sec import (
+    SUBMISSIONS_URL,
+    TICKERS_URL,
+    acceptance_time,
+    parse_tickers,
+    sec_ticker,
+)
 
 FORMS = frozenset({"8-K", "8-K/A", "6-K", "6-K/A"})
 WINDOW = timedelta(hours=72)
@@ -36,13 +42,8 @@ def had_news(payload: Mapping[str, Any], now_utc: datetime) -> bool:
     without a readable time is skipped."""
     recent = payload.get("filings", {}).get("recent", {})
     for form, accepted in zip(recent.get("form", []), recent.get("acceptanceDateTime", []), strict=False):
-        if form not in FORMS:
-            continue
-        try:
-            at = datetime.fromisoformat(str(accepted).replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if at.tzinfo is not None and now_utc - WINDOW < at <= now_utc:
+        at = acceptance_time(accepted) if form in FORMS else None
+        if at is not None and now_utc - WINDOW < at <= now_utc:
             return True
     return False
 

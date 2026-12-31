@@ -17,12 +17,12 @@ from advisor.collectors.sec import (
     Filing,
     SecEdgar,
     SecUnavailable,
+    acceptance_time,
     archive_url,
     parse_filings,
     parse_tickers,
     sec_stop,
     sec_ticker,
-    true_acceptance,
 )
 from advisor.collectors.sec_events import SecEvents
 from advisor.collectors.sec_insiders import SecInsiders
@@ -48,10 +48,15 @@ def test_parse_tickers_maps_every_listed_ticker_to_its_cik(fixtures_dir):
     assert ciks["GOOG"] == ciks["GOOGL"] == 1652044
 
 
-def test_true_acceptance_undoes_secs_double_eastern_shift():
-    assert true_acceptance("2026-10-09T02:30:32.000Z") == datetime(2026, 10, 8, 22, 30, 32, tzinfo=UTC)
-    assert true_acceptance("2026-01-30T02:30:33.000Z") == datetime(2026, 1, 29, 21, 30, 33, tzinfo=UTC)
-    assert true_acceptance("") is None
+def test_secs_acceptance_time_is_utc_as_given():
+    # both filings' own headers: 20261230183014 and 20260731060102, New York time
+    assert acceptance_time("2026-12-30T23:30:14.000Z") == datetime(2026, 12, 30, 23, 30, 14, tzinfo=UTC)
+    assert acceptance_time("2026-07-31T10:01:02.000Z") == datetime(2026, 7, 31, 10, 1, 2, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("raw", [None, "", "yesterday", "2026-12-30T23:30:14"])
+def test_a_missing_unreadable_or_zoneless_acceptance_time_is_none(raw):
+    assert acceptance_time(raw) is None
 
 
 def test_parse_filings_turns_secs_parallel_arrays_into_filings(fixtures_dir):

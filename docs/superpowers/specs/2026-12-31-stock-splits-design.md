@@ -52,7 +52,8 @@ So the app can count splits by itself, but the owner must see each one and be ab
 3. The owner's count beats Yahoo's, and no run ever changes it. Alerts follow Yahoo's ratio, not that count: an alert moved
    by a wrong split is deleted and set again.
 4. Shares and prices change together. The run that first stores a split fetches that stock's closes again from the first
-   buy and saves both in one step.
+   buy and saves both in one step. While the newest close is still a price for the old shares (Yahoo listed the split but
+   has not moved its closes, and none is in from its day), neither is saved and the stock's alerts wait for the next run.
 5. A failed or empty answer from Yahoo removes nothing. The same ratio again within 10 days is the same split with a new
    date, not a second one.
 6. When Yahoo's past closes move 20% or more with no split listed, that stock's alerts wait for the next run, and the

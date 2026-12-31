@@ -161,6 +161,64 @@ def test_a_stock_with_no_stored_closes_needs_no_refetch_to_agree(db):
     assert summary["splits"] == ["XYZ"]
 
 
+def test_a_split_waits_for_a_price_on_its_new_shares(db):
+    # Listed before the open of its day, with Yahoo's closes still on the old shares: 5.5 new shares would
+    # meet US$0.50.
+    buy(db)
+    store(db)
+    old = dict.fromkeys(WEEK, 0.5)
+    listed = Listed({"XYZ": [SPLIT]})
+    morning = run(db, own=old, download=Yahoo({"XYZ": old}), listed=listed)
+    assert splits(db) == [] and closes(db) == old
+    assert morning["splits_held_back"] == ["XYZ"] and "splits" not in morning
+
+    evening = run(db, own=ADJUSTED, download=Yahoo({"XYZ": ADJUSTED}), listed=listed)
+    assert splits(db) == [(SPLIT_DAY, 0.05, True)] and closes(db) == ADJUSTED
+    assert evening["splits"] == ["XYZ"] and "splits_held_back" not in evening
+
+
+def test_the_runs_own_closes_are_checked_the_same_way(db):
+    buy(db)
+    store(db)
+    old = dict.fromkeys(WEEK, 0.5)
+    summary = run(db, own=old, download=Yahoo(refuses=["XYZ"]), listed=Listed({"XYZ": [SPLIT]}))
+    assert splits(db) == [] and closes(db) == old and summary["splits_held_back"] == ["XYZ"]
+
+
+def test_a_split_whose_past_closes_have_moved_is_stored_before_its_first_close(db):
+    buy(db)
+    store(db)
+    moved = dict.fromkeys(WEEK, 10.0)
+    summary = run(db, own=moved, download=Yahoo({"XYZ": moved}), listed=Listed({"XYZ": [SPLIT]}))
+    assert splits(db) == [(SPLIT_DAY, 0.05, True)] and closes(db) == moved
+    assert summary["splits"] == ["XYZ"] and summary["rescaled"] == ["XYZ"]
+
+
+def test_with_nothing_stored_to_compare_a_split_waits_for_its_first_close(db):
+    buy(db)
+    summary = run(db, own=dict.fromkeys(WEEK, 0.5), listed=Listed({"XYZ": [SPLIT]}))
+    assert splits(db) == [] and closes(db) == {} and summary["splits_held_back"] == ["XYZ"]
+
+
+def test_a_close_on_the_splits_day_is_enough_when_yahoo_leaves_the_past_alone(db):
+    # Its newest price is for new shares, so the value and the alerts are right. Later runs rescale the past.
+    buy(db)
+    store(db)
+    raw = {**dict.fromkeys(WEEK, 0.5), SPLIT_DAY: 9.5}
+    run(db, own=raw, download=Yahoo({"XYZ": raw}), listed=Listed({"XYZ": [SPLIT]}))
+    assert splits(db) == [(SPLIT_DAY, 0.05, True)] and closes(db) == raw
+    later = run(db, own=ADJUSTED, download=Yahoo({"XYZ": ADJUSTED}), listed=Listed({"XYZ": [SPLIT]}))
+    assert closes(db) == ADJUSTED and "splits_waiting" not in later
+
+
+def test_a_split_that_changes_no_count_does_not_wait(db):
+    buy(db)
+    store(db)
+    old = dict.fromkeys(WEEK, 0.5)
+    summary = run(db, own=old, download=Yahoo({"XYZ": old}), listed=Listed({"XYZ": [(SPLIT_DAY, 1.281)]}))
+    assert splits(db) == [(SPLIT_DAY, 1.281, False)] and summary["splits"] == ["XYZ"]
+
+
 def test_a_failed_write_leaves_neither_the_split_nor_its_closes(db, monkeypatch):
     buy(db)
     store(db)

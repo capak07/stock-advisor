@@ -20,9 +20,9 @@ day, not all of them, so it changes nothing.
 **Splits in the trades.** Trades and alert levels stay as they were typed, so the split itself is
 stored too (`stock_splits`), for stocks ever bought, with an active alert, or with more sold than held.
 A new or corrected split and that stock's closes, downloaded again, are stored in one step: a count
-in new shares never meets a price for old ones. When the closes can't be had, neither is stored and
-the next run tries again. A move of 20% or more with no split listed is named, and that stock's
-alerts wait a run.
+in new shares never meets a price for old ones. When the closes can't be had, or the newest is still
+for old shares, neither is stored and the next run tries again. A move of 20% or more with no split
+listed is named. That stock's alerts wait a run, as a held-back one's do.
 
 **USD/CAD.** The Bank of Canada's daily rate, from the run's Valet call, backfilled the same way.
 """
@@ -31,6 +31,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from math import log
 from statistics import median
 
 import httpx
@@ -44,7 +45,7 @@ from advisor.collectors.series import SeriesObservation
 from advisor.collectors.yfinance_bars import SYMBOLS_PER_DOWNLOAD, Downloader, parse_frame, to_yahoo
 from advisor.markets import BENCHMARKS, market_of
 from advisor.models import AssetRef, AssetType, DailyBar, DailyClose, Market
-from advisor.portfolio.splits import SAME_SPLIT, changes, oversold
+from advisor.portfolio.splits import SAME_SPLIT, SplitChange, changes, oversold
 from advisor.prices import group_bars
 from advisor.store import repo
 
@@ -180,6 +181,25 @@ class SplitStep:
     error: str | None = None  # an exception's type only: its text could name a stock, and run logs are public
 
 
+def on_new_shares(change: SplitChange, closes: Sequence[DailyClose], stored: Mapping[date, float]) -> bool:
+    """Whether the newest of `closes` is a price for the shares after the split.
+
+    One from its day or later is. Before that, Yahoo has to have moved the earlier closes, which shows
+    against the stored one of the same day: nearer the split's move than none. With no day to compare it
+    waits for its first close. A split that changes no count, or corrects a stored one, has nothing to wait for.
+    """
+    split = change.split
+    if not split.counted or change.was is not None or not closes:
+        return True
+    if max(close.day for close in closes) >= split.day:
+        return True
+    shared = max((c for c in closes if c.day in stored), key=lambda c: c.day, default=None)
+    if shared is None:
+        return False
+    moved = log(shared.close / stored[shared.day])
+    return abs(moved + log(split.ratio)) < abs(moved)
+
+
 def store_splits(
     conn: psycopg.Connection,
     asked: set[AssetRef],
@@ -195,7 +215,7 @@ def store_splits(
 
     The closes are downloaded again back to the first stored one. When that fails, the run's `own` do
     if some of their days are stored, since those show how far Yahoo moved the older ones, or if none
-    are stored at all. Otherwise the stock is held back whole.
+    are stored at all. Otherwise, or while the newest close is for old shares, the stock is held back whole.
     """
     step = SplitStep()
     year_ago = today - HISTORY
@@ -223,13 +243,15 @@ def store_splits(
         except Exception as exc:
             step.error = type(exc).__name__
     for ref, new in found.items():
+        days = repo.stored_closes(conn, [ref], earliest[ref])[ref] if ref in earliest else {}
         closes = fetched.get(ref)
+        cut_off = False
         if closes is None:
             closes = own.get(ref, ())
-            days = repo.stored_closes(conn, [ref], earliest[ref])[ref] if ref in earliest else None
-            if days is not None and not any(close.day in days for close in closes):
-                step.held_back.add(ref)
-                continue
+            cut_off = bool(days) and not any(close.day in days for close in closes)
+        if cut_off or not all(on_new_shares(change, closes, days) for change in new):
+            step.held_back.add(ref)
+            continue
         with conn.transaction():
             repo.write_splits(conn, new, now)
             step.rescaled |= store_closes(conn, closes)

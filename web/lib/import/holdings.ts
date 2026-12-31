@@ -74,6 +74,16 @@ interface Listed {
   day: string
 }
 
+/**
+ * What to do about a split when the quantity moved and the book value didn't. Never to type it in as a trade: the runs
+ * count splits by themselves, so it would be counted twice. No run counts a coin's.
+ */
+function splitAdvice(p: Listed, splits: readonly SplitEvent[]): string {
+  if (p.assetType === 'crypto') return ''
+  if (splits.some((s) => s.day <= p.day)) return ' If your broker rounded its split, use "Correct the count" on My Portfolio.'
+  return ' If it split, add nothing: the next run counts it.'
+}
+
 /** One row read: its account and position once known, then either the position or why it can't be read. */
 interface Read {
   line: number
@@ -188,14 +198,14 @@ export function readHoldingsReport(rows: readonly (readonly string[])[], options
     const base = { account: p.account, symbol: p.symbol, assetType: p.assetType, day: p.day }
     if (p.qty < heldQty) {
       if (before && p.bookCad >= before.costCad) {
-        return error(`${label(p)} fell from ${fmtQty(heldQty)} but its book value didn't: a reverse split or a transfer out? Add it under Sell.`)
+        return error(`${label(p)} fell from ${fmtQty(heldQty)} but its book value didn't.${splitAdvice(p, before.splits)} Add a transfer out under Sell.`)
       }
       return ready({ ...base, side: 'sell', qty: heldQty - p.qty, price: p.marketPrice, fxRate: null }, `Down from ${fmtQty(heldQty)}.`)
     }
     const added = p.qty - heldQty
     const addedCad = p.bookCad - (before?.costCad ?? 0)
     if (addedCad <= 0) {
-      return error(`${label(p)} rose from ${fmtQty(heldQty)} but its book value didn't: a split or a transfer in? Add it under Buy.`)
+      return error(`${label(p)} rose from ${fmtQty(heldQty)} but its book value didn't.${splitAdvice(p, before?.splits ?? [])} Add a transfer in under Buy.`)
     }
     const reason = before ? `Up from ${fmtQty(heldQty)}.` : 'New position.'
     return ready({ ...base, side: 'buy', qty: added, price: addedCad / added / (p.rate ?? 1), fxRate: p.rate }, reason)

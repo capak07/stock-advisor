@@ -57,8 +57,9 @@ def monitor_stage(
     """Write the four monitor tables, prune them and check the alerts, all in one transaction.
 
     Alerts are checked against each asset's newest close in `daily_closes`, so this runs after the
-    run's own closes are stored. The `waiting` stocks' closes moved like a split's with none listed:
-    their alerts are left for the next run. Returns the row counts for `summary["holding_monitor"]`.
+    run's own closes are stored. The `waiting` stocks' closes moved like a split's with none listed, or
+    their split is held back: their alerts are left for the next run. Returns the row counts for
+    `summary["holding_monitor"]`.
     """
     filings = filing_rows(_records(results, "sec_8k", MaterialEvent))
     quarters = _quarters(_records(results, "sec_xbrl", FinancialFact))

@@ -56,7 +56,7 @@ describe('readHoldingsReport', () => {
     expect(t.qty * t.price * t.fxRate!).toBeCloseTo(186.36, 6) // so the recorded cost matches 986.36
   })
 
-  it('asks for a split or a transfer to be added by hand: the quantity moved but the book value did not follow', () => {
+  it('asks for a transfer to be added by hand, never a split: the quantity moved but the book value did not follow', () => {
     const rows = read(
       [VEEA, XRPN],
       [
@@ -65,9 +65,11 @@ describe('readHoldingsReport', () => {
       ],
     )
     expect(rows.map((r) => [r.status, r.reason, r.trade])).toEqual([
-      ['error', "VEEA (TFSA) rose from 100 but its book value didn't: a split or a transfer in? Add it under Buy.", null],
-      ['error', "XRPN (TFSA) fell from 40 but its book value didn't: a reverse split or a transfer out? Add it under Sell.", null],
+      ['error', "VEEA (TFSA) rose from 100 but its book value didn't. If it split, add nothing: the next run counts it. Add a transfer in under Buy.", null],
+      ['error', "XRPN (TFSA) fell from 40 but its book value didn't. If it split, add nothing: the next run counts it. Add a transfer out under Sell.", null],
     ])
+    const [coin] = read([BONK], [holding({ account: 'crypto', symbol: 'BONK', qty: 90000000, costCad: 600 })])
+    expect(coin.reason).toBe("BONK (Crypto) rose from 90,000,000 but its book value didn't. Add a transfer in under Buy.") // runs count no coin's split
   })
 
   it('shows recorded quantities as quantities, and reads a rounded report quantity as no change', () => {
@@ -177,6 +179,16 @@ describe('readHoldingsReport', () => {
 
     it('compares a report from after it with what is held now', () => {
       expect(read([VEEA.replace('118', '5.5')], [now])[0].status).toBe('duplicate')
+    })
+
+    it('points at the count when the broker rounded the split', () => {
+      const [up] = read([VEEA.replace('118', '6').replace('986.36', '900')], [now])
+      expect([up.status, up.reason]).toEqual([
+        'error',
+        'VEEA (TFSA) rose from 5.5 but its book value didn\'t. If your broker rounded its split, use "Correct the count" on My Portfolio. Add a transfer in under Buy.',
+      ])
+      const [before] = read([of(VEEA.replace('986.36', '900'))], [now])
+      expect(before.reason).toContain('If it split, add nothing') // the report is from before that split
     })
 
     it("sells a position gone from the report in that day's shares, at a close put back on them", () => {

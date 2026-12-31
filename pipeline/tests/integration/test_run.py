@@ -33,6 +33,7 @@ from advisor.models import (
     RunStatus,
 )
 from advisor.news.stage import NewsRow
+from advisor.portfolio.splits import changes
 from advisor.recommend.risk import risk_levels
 from advisor.run import RunDeps, empty_news_summary, execute_run
 from advisor.store import repo
@@ -1002,6 +1003,37 @@ def test_nothing_the_run_prints_names_a_split_stock(db, tmp_path):
     assert printed["history"] == {**stored, "backfilled": 0, "rescaled": 0, "splits": 1}
     assert "XYZ" not in line
     assert outcome.summary["history"]["splits"] == ["XYZ"]  # the summary itself is left as it was
+
+
+def test_the_printed_line_counts_every_list(db, tmp_path):
+    # A split fixed by hand before the app counted it: 110 bought, 104.5 taken off by a sell, 1-for-20.
+    # Counted again it leaves a sell of more than was held, and that text has the name and the quantities.
+    db.execute(
+        "insert into lots (account, symbol, asset_type, qty, price, currency, fx_rate_cad, bought_at)"
+        " values ('tfsa', 'XYZ', 'stock', 110, 0.5, 'USD', 1.37, '2026-09-01')"
+    )
+    db.execute(
+        "insert into sells (account, symbol, asset_type, qty, price, currency, fx_rate_cad, sold_at)"
+        " values ('tfsa', 'XYZ', 'stock', 104.5, 0.5, 'USD', 1.37, '2026-10-12')"
+    )
+    repo.write_splits(db, changes([], [(date(2026, 10, 12), 0.05)], "XYZ"), NOW)
+    outcome = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert any("XYZ" in problem for problem in outcome.summary["actions"]["problems"])
+
+    line = run.log_line(outcome)
+    printed = json.loads(line)
+    assert printed["actions"]["problems"] == len(outcome.summary["actions"]["problems"])
+    assert "XYZ" not in line and "104.5" not in line
+    assert run_row(db, outcome.run_id)["summary"]["actions"] == outcome.summary["actions"]  # the names are kept there
+
+
+def test_the_printed_line_still_says_why_a_run_failed():
+    # these name markets, never a stock
+    summary = {"failed_reason": ["us: universe too small (3 < 4000)"], "priority_unpriced": ["XYZ"]}
+    printed = json.loads(run.log_line(run.RunOutcome(7, RunStatus.FAILED, summary)))
+    assert printed == {
+        "run_id": 7, "status": "failed", "failed_reason": ["us: universe too small (3 < 4000)"], "priority_unpriced": 1,
+    }
 
 
 def test_held_coins_get_coinbase_closes_in_usd(db, tmp_path):
@@ -2318,6 +2350,26 @@ def test_an_alert_waits_a_run_when_the_closes_moved_with_no_split_listed(db, tmp
     first = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
     assert first.summary["history"]["splits_waiting"] == ["OTCX"]
     assert first.summary["holding_monitor"]["alerts_hit"] == 0 and alert_hit(db, alert) == (None, None)
+
+
+def test_an_alert_waits_while_its_split_is_held_back(db, tmp_path):
+    # An earlier run stored the moved closes before Yahoo listed the split: 10 is a price for new shares, and
+    # the alert's level is still for old ones. Listed before its first close, the split is held back.
+    alert = seed_alert(db, "OTCX", "above", 1)
+    today = date(2026, 10, 14)
+    before = [today - timedelta(days=i) for i in range(1, 60)]
+    repo.write_daily_closes(db, [DailyClose(AssetRef("OTCX", AssetType.STOCK), day, 10.0, "USD") for day in before])
+
+    def split_download(tickers, start, end):
+        if "OTCX" not in tickers:
+            return None
+        columns = pd.MultiIndex.from_product([["OTCX"], ["Open", "High", "Low", "Close", "Volume", "Stock Splits"]])
+        return pd.DataFrame([[10, 10, 10, 10.0, 100, 0.05]], index=pd.DatetimeIndex([str(today)]), columns=columns)
+
+    deps = dataclasses.replace(make_deps(db, tmp_path), split_download=split_download)
+    outcome = execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert outcome.summary["history"]["splits_held_back"] == ["OTCX"]
+    assert outcome.summary["holding_monitor"]["alerts_hit"] == 0 and alert_hit(db, alert) == (None, None)
 
 
 def test_an_alerted_stock_already_held_is_priced_once(db, tmp_path):

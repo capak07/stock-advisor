@@ -815,7 +815,9 @@ def execute_run(
             # then the price alerts, checked against the closes just stored. Display only: a failure
             # is recorded in the summary and never degrades or fails the run.
             try:
-                waiting = price_history.get("splits_waiting", ())
+                waiting = {
+                    *price_history.get("splits_waiting", ()), *price_history.get("splits_held_back", ()),
+                }
                 monitor_summary = monitor_stage(conn, results, now_utc, waiting)
             except Exception as exc:
                 monitor_summary = None
@@ -1047,12 +1049,16 @@ def _check_overdue(now: datetime) -> int:
     return 0
 
 
+def _counted(value: object) -> object:
+    if isinstance(value, dict):
+        return {k: _counted(v) for k, v in value.items()}
+    return len(value) if isinstance(value, list) else value
+
+
 def log_line(outcome: RunOutcome) -> str:
-    """The finished run in one line. The price history's lists are counts here: a split is only looked up
-    for a stock bought or with an alert, and the run log is public. `runs.summary` keeps the names."""
-    summary = dict(outcome.summary)
-    if isinstance(history := summary.get("history"), dict):
-        summary["history"] = {k: len(v) if isinstance(v, list) else v for k, v in history.items()}
+    """The finished run in one line, with a count for every list: they name stocks held, watched or with an
+    alert, and the run log is public. `runs.summary` keeps the names. Why a run failed names only markets."""
+    summary = {k: v if k == "failed_reason" else _counted(v) for k, v in outcome.summary.items()}
     return json.dumps({"run_id": outcome.run_id, "status": outcome.status.value, **summary})
 
 

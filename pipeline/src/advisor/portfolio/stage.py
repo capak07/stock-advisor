@@ -239,6 +239,9 @@ def holding_inputs(
     seen = [_priced(p, view) for p in positions]
     values = [_value_cad(p, s, view) for p, s in zip(positions, seen, strict=True)]
     portfolio = sum(values)
+    assets: dict[tuple[AssetType, str], float] = {}
+    for p, value in zip(positions, values, strict=True):
+        assets[p.asset_type, p.symbol] = assets.get((p.asset_type, p.symbol), 0.0) + value
     momentum = _momentum(view)
     out = []
     for p, s, value in zip(positions, seen, values, strict=True):
@@ -300,6 +303,7 @@ def holding_inputs(
             policy=policy,
             top=market_top(advice.inputs.rows, advice.inputs.sane, policy) if advice and market else None,
             rank=view.avoid.get(p.symbol) if market is not None else None,
+            asset_cad=assets[p.asset_type, p.symbol],
         ))
     return out
 

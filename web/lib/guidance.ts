@@ -24,7 +24,9 @@ import {
 } from './orders'
 import type { HoldingAction, RiskLevel } from './portfolio/actions'
 import { shownSellAt } from './portfolio/exit-plan'
-import type { Close, Market } from './portfolio/types'
+import type { PriceBook } from './portfolio/lookup'
+import { assetKey, type Close, type Market } from './portfolio/types'
+import type { HoldingRow, SellOption } from './portfolio/view'
 import { tradeCurrency } from './symbols'
 
 /** A buy sized for a portfolio with no value yet. */
@@ -121,6 +123,20 @@ const ADD_BRACKET_NOTE = 'A bracket covers only the shares this buy adds; the sh
 const withNote = (plan: OrderPlan | null, note: string | null): OrderPlan | null =>
   plan === null || note === null ? plan : { steps: plan.steps, notes: [...plan.notes, note] }
 
+const splitNote = (adds: number) =>
+  `This asset is an Add in ${adds} accounts: the room left to its max size is split between them.`
+
+interface HeldSize {
+  /** This account's shares. */
+  qty: number
+  /** The asset's value over every account holding it: its max size is one limit, not one an account. */
+  assetCad: number
+  /** How many accounts' actions are an Add of it: they share the room left to that limit. */
+  adds?: number
+  portfolioCad: number
+  latest?: Close | null
+}
+
 /**
  * A holding's order for its action (Sell, Trim, Add; a Hold has none) and the stop to keep on it,
  * or for a Hold or an Add without a stop, the limit sell at its exit plan's sell-at price when the
@@ -132,7 +148,7 @@ const withNote = (plan: OrderPlan | null, note: string | null): OrderPlan | null
  */
 export function holdingGuides(
   a: HoldingAction,
-  { qty, valueCad, portfolioCad, latest = null }: { qty: number; valueCad: number; portfolioCad: number; latest?: Close | null },
+  { qty, assetCad, adds = 1, portfolioCad, latest = null }: HeldSize,
   { now, usdCad }: OrderContext,
 ): { order: OrderPlan | null; stop: OrderPlan | null } {
   const currency = tradeCurrency(a.assetType, a.symbol)
@@ -153,7 +169,7 @@ export function holdingGuides(
   if (price !== null && a.action === 'trim') order = withNote(planTrim(instrument(price), { qty, now }), cancel)
   const maxPct = a.maxPositionPct ?? (a.riskLevel === null ? null : MAX_POSITION_PCT[a.riskLevel])
   if (price !== null && a.action === 'add' && maxPct !== null) {
-    const amountCad = (maxPct * portfolioCad) / 100 - valueCad
+    const amountCad = ((maxPct * portfolioCad) / 100 - assetCad) / adds
     if (amountCad > 0) {
       const sized = { amountCad, usdCad: usdCad ?? 1, now, stop: trailingStop }
       // Wealthsimple brackets only a new buy: the added shares, beside the held ones' stop-limit
@@ -162,7 +178,8 @@ export function holdingGuides(
           ? null
           : planBracket(instrument(price), { ...sized, stop: trailingStop, q90: a.q90, exitBy: a.exitBy })
       const held = bracket && bracket.steps.length > 0 ? { steps: [], notes: [ADD_BRACKET_NOTE] } : null
-      order = joinPlans(planBuy(instrument(price), sized), bracket, held)
+      const split = adds > 1 ? { steps: [], notes: [splitNote(adds)] } : null
+      order = joinPlans(planBuy(instrument(price), sized), bracket, held, split)
     }
   }
   // planStop reads only the stop and the daily range, so a holding without a decision price still gets one
@@ -179,6 +196,35 @@ export function holdingGuides(
   const sellAt = a.exitPlan?.status === 'pass' ? shownSellAt(a.exitPlan, a.action) : null
   const sellPlan = sellAt === null ? null : planSellAt(instrument(price ?? sellAt), { qty, sellAt })
   return { order, stop: sellPlan && sellPlan.steps.length > 0 ? sellPlan : null }
+}
+
+/** Each acted-on holding's guides, by position key, at the book's latest prices (live after a Refresh). */
+export function portfolioGuides(
+  view: {
+    holdings: readonly Pick<HoldingRow, 'key' | 'valueCad' | 'action'>[]
+    sellable: readonly Pick<SellOption, 'key' | 'symbol' | 'assetType' | 'qty'>[]
+    totals: { valueCad: number }
+  },
+  prices: PriceBook,
+  ctx: OrderContext,
+): Map<string, ReturnType<typeof holdingGuides>> {
+  const positions = new Map(view.sellable.map((s) => [s.key, { qty: s.qty, asset: assetKey(s.assetType, s.symbol) }]))
+  const held = view.holdings.flatMap((h) => {
+    const position = positions.get(h.key)
+    return position ? [{ ...h, ...position }] : []
+  })
+  const sizes = new Map<string, { assetCad: number; adds: number }>()
+  for (const h of held) {
+    const size = sizes.get(h.asset) ?? { assetCad: 0, adds: 0 }
+    sizes.set(h.asset, { assetCad: size.assetCad + h.valueCad, adds: size.adds + (h.action?.action === 'add' ? 1 : 0) })
+  }
+  return new Map(
+    held.flatMap(({ key, qty, asset, action }) =>
+      action === null
+        ? []
+        : [[key, holdingGuides(action, { qty, ...sizes.get(asset)!, portfolioCad: view.totals.valueCad, latest: prices.latest(asset) }, ctx)] as const],
+    ),
+  )
 }
 
 /**

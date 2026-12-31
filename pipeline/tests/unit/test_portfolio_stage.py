@@ -115,6 +115,23 @@ def test_a_forecast_stock_reads_stage_8s_rows_risk_and_momentum():
     assert td.momentum_pct == pytest.approx(100 / 3)
 
 
+def test_an_asset_held_in_two_accounts_carries_its_value_over_both():
+    view = _view(bars={**_view().bars, "RY.TO": _bars("RY.TO", [60.0]), "TD.TO": _bars("TD.TO", [20.0])})
+    positions = [_position("RY.TO"), _position("RY.TO", "non_registered", qty=5.0), _position("TD.TO")]
+    tfsa, taxed, td = holding_inputs(positions, [], view)
+    assert (tfsa.value_cad, taxed.value_cad, td.value_cad) == (600.0, 300.0, 200.0)
+    assert (tfsa.asset_cad, taxed.asset_cad, td.asset_cad) == (900.0, 900.0, 200.0)
+
+
+def test_a_coin_and_a_stock_of_one_symbol_are_sized_apart():
+    quote = CryptoQuote(symbol="ACH", coin_id="ach", price_cad=1.0, updated_at=datetime(2026, 10, 14, tzinfo=UTC))
+    view = _view(bars={**_view().bars, "ACH": _bars("ACH", [10.0])}, candles={"ACH": _candles("ACH")},
+                 quotes={"ACH": quote})
+    stock, coin = holding_inputs(
+        [_position("ACH"), _position("ACH", "crypto", qty=50.0, asset_type=AssetType.CRYPTO)], [], view)
+    assert (stock.asset_cad, coin.asset_cad) == (pytest.approx(140.0), 50.0)
+
+
 def test_a_stocks_row_carries_what_grading_needs():
     forecast, advice = _tsx({"RY.TO": [_row("RY.TO", 63, p=0.5)]}, {"RY.TO": {}}, {"RY.TO": ("medium", 3.0)})
     view = _view(forecasts={Market.TSX: forecast}, advice={Market.TSX: advice},

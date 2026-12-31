@@ -3,7 +3,8 @@
 The model sells a stock for its flagged place in the whole-market ranking (design 2026-11-29), and a
 coin for its P(beat) at or under the sell line; a holding that qualifies as a Buy is never sold for either.
 
-Position size is only ever a warning: an oversized holding is never trimmed for it, but it can't be an Add.
+Position size is the asset's share of the portfolio over every account that holds it. It is only ever a warning: an
+oversized holding is never trimmed for it, but it can't be an Add.
 Tax warnings never change the action.
 """
 
@@ -52,6 +53,7 @@ class Holding:
     top: Mapping | None = None
     # the stock's place in the screener's ranking; a flagged one is sold unless it qualifies as a Buy
     rank: ScreenRank | None = None
+    asset_cad: float | None = None  # the asset's value over every account holding it; None: only this one does
 
 
 @dataclass(frozen=True)
@@ -100,13 +102,15 @@ def decide(h: Holding) -> Action:
     best = best or best_horizon(h.rows)
     benchmark = h.benchmark or (best.benchmark if best else None)
     # no portfolio value means no size information
-    share = 100 * h.value_cad / h.portfolio_cad if h.portfolio_cad > 0 else None
+    asset = h.value_cad if h.asset_cad is None else h.asset_cad
+    share = 100 * asset / h.portfolio_cad if h.portfolio_cad > 0 else None
     warnings: list[str] = []
     if share is not None and share > h.max_position_pct:
         level = _LEVELS.get(h.risk_level, h.risk_level)
         cap = f"{h.max_position_pct:g}"
         shown = f"{share:.1f}" if f"{share:.0f}" == cap else f"{share:.0f}"
-        warnings.append(f"{shown}% of the portfolio; {level} risk allows {cap}%")
+        where = " across accounts" if asset > h.value_cad else ""
+        warnings.append(f"{shown}% of the portfolio{where}; {level} risk allows {cap}%")
 
     sell: list[str] = []
     if h.trailing_stop is not None and h.price <= h.trailing_stop:

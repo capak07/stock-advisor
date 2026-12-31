@@ -8,8 +8,7 @@ import { loadHoldingActions } from '@/lib/data/actions'
 import { loadAvoidCheck, loadRankFlags } from '@/lib/data/low-rank'
 import { loadPortfolio, portfolioViewOf } from '@/lib/data/portfolio'
 import { todayInToronto } from '@/lib/dates'
-import { holdingGuides } from '@/lib/guidance'
-import { assetKey } from '@/lib/portfolio/types'
+import { portfolioGuides } from '@/lib/guidance'
 
 export const metadata: Metadata = { title: 'My Portfolio' }
 
@@ -25,14 +24,7 @@ export default async function PortfolioPage() {
   const view = portfolioViewOf(data, latest?.actions ?? [], today)
   const orders = { now: new Date(), usdCad: view.fx?.usdCad ?? null }
   const qtyOf = new Map(view.sellable.map((s) => [s.key, s.qty]))
-  const guides: HoldingGuides = new Map(
-    view.holdings.flatMap((h) => {
-      const qty = qtyOf.get(h.key)
-      if (h.action === null || qty === undefined) return []
-      const latest = data.prices.latest(assetKey(h.action.assetType, h.action.symbol)) // live after a Refresh
-      return [[h.key, holdingGuides(h.action, { qty, valueCad: h.valueCad, portfolioCad: view.totals.valueCad, latest }, orders)]]
-    }),
-  )
+  const guides: HoldingGuides = portfolioGuides(view, data.prices, orders)
   const [flags, check] = await Promise.all([
     loadRankFlags(
       supabase,

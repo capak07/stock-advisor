@@ -211,6 +211,22 @@ def test_ordinals_and_size_decimals():
     assert a.warnings == ["5.3% of the portfolio; Medium risk allows 5%"]
 
 
+def test_an_asset_in_two_accounts_is_sized_over_both():
+    one = _holding(rows=[_BUY_ROW], value_cad=3000.0, cost_cad=3000.0, max_position_pct=5.0)
+    assert decide(one).action == "add"  # 3% on its own
+    a = decide(replace(one, asset_cad=6000.0))
+    assert a.action == "hold"
+    assert a.warnings == ["6% of the portfolio across accounts; Medium risk allows 5%"]
+    small = decide(replace(one, asset_cad=4500.0))
+    assert small.action == "add" and small.warnings == []
+
+
+def test_a_sell_at_a_loss_reads_only_its_own_accounts_value():
+    # C$900 left of C$1,000 here: the other account's shares are no gain on these
+    a = decide(_holding(account="non_registered", price=80.0, value_cad=900.0, asset_cad=5000.0))
+    assert a.action == "sell" and any("superficial loss" in w for w in a.warnings)
+
+
 def test_a_holding_the_rank_picks_take_can_add():
     # owner's decision 2026-11-06: Add follows the picks under a rank policy
     from advisor.recommend.picks import top_by_horizon

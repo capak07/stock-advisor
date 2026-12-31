@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { PickView } from './data/picks'
-import { btcGuide, holdingGuides, investGuide, joinPlans, pickGuide, verdictGuide } from './guidance'
+import { btcGuide, holdingGuides, investGuide, joinPlans, pickGuide, portfolioGuides, verdictGuide } from './guidance'
 import { CANCEL_SELL_AT_NOTE, SELL_AT_NOTE } from './orders'
 import type { StockLine } from './invest/allocate'
 import type { HoldingAction } from './portfolio/actions'
+import { positionKey } from './portfolio/ledger'
+import { PriceBook } from './portfolio/lookup'
 
 const NOW = new Date('2026-10-28T15:00:00Z') // 11:00 in Toronto, a Wednesday
 const ctx = { now: NOW, usdCad: 1.4 }
@@ -135,7 +137,7 @@ describe('verdictGuide', () => {
 })
 
 describe('holdingGuides', () => {
-  const held = { qty: 5, valueCad: 1000, portfolioCad: 100_000 }
+  const held = { qty: 5, assetCad: 1000, portfolioCad: 100_000 }
 
   it('sells a whole position at a limit under the decision price', () => {
     const { order } = holdingGuides(action({ symbol: 'MSFT', action: 'sell', refPrice: 400 }), held, ctx)
@@ -147,7 +149,7 @@ describe('holdingGuides', () => {
     const { order } = holdingGuides(add, held, ctx)
     expect(order!.steps[0]).toMatchObject({ kind: 'limit', side: 'buy', qty: 39 }) // C$3,000 − C$1,000 at C$50.25
     expect(order!.steps.at(-1)).toMatchObject({ kind: 'stop-limit', qty: 39, stop: 45 })
-    expect(holdingGuides(add, { ...held, valueCad: 3500 }, ctx).order).toBeNull()
+    expect(holdingGuides(add, { ...held, assetCad: 3500 }, ctx).order).toBeNull()
   })
 
   it('offers an Add as one bracket order on the new shares, the held ones keeping their stop', () => {
@@ -362,5 +364,69 @@ describe('investGuide', () => {
     expect(kinds(investGuide(line({ atrPct: null }), ctx))).toEqual(['limit', 'market'])
     const coin = line({ symbol: 'ETH', assetType: 'crypto', market: null, currency: 'CAD', price: 3000, atrPct: 0.04, horizonDays: 14 })
     expect(kinds(investGuide(coin, ctx))).toEqual(['limit'])
+  })
+})
+
+describe('portfolioGuides', () => {
+  const prices = new PriceBook(new Map())
+  const add = (over: Partial<HoldingAction>) => action({ action: 'add', refPrice: 50, atrPct: 0.02, riskLevel: 'medium', trailingStop: 45, ...over })
+  /** The view of these holdings in a C$100,000 portfolio: a medium risk asset may be C$3,000 of it. */
+  const guidesOf = (rows: { a: HoldingAction; valueCad: number; acted?: boolean }[]) => {
+    const view = {
+      holdings: rows.map(({ a, valueCad, acted = true }) => ({ key: positionKey(a), valueCad, action: acted ? a : null })),
+      sellable: rows.map(({ a }) => ({ key: positionKey(a), symbol: a.symbol, assetType: a.assetType, qty: 5 })),
+      totals: { valueCad: 100_000 },
+    }
+    const guides = portfolioGuides(view, prices, ctx)
+    return rows.map(({ a }) => guides.get(positionKey(a)))
+  }
+  const bought = (g: ReturnType<typeof guidesOf>[number]) => g?.order?.steps[0].qty ?? null
+  const SPLIT = 'This asset is an Add in 2 accounts: the room left to its max size is split between them.'
+
+  it('sizes an Add in one account by its own value', () => {
+    const [ry, td] = guidesOf([{ a: add({}), valueCad: 1000 }, { a: add({ symbol: 'TD.TO' }), valueCad: 2500 }])
+    expect(bought(ry)).toBe(39) // C$2,000 at C$50.25
+    expect(bought(td)).toBe(9) // C$500
+    expect(ry!.order!.notes).not.toContain(SPLIT)
+  })
+
+  it('splits the room left to an asset two accounts would add to, so both orders together stay under its max', () => {
+    const [tfsa, taxed] = guidesOf([{ a: add({}), valueCad: 1000 }, { a: add({ account: 'non_registered' }), valueCad: 800 }])
+    expect([bought(tfsa), bought(taxed)]).toEqual([11, 11]) // C$1,200 left, C$600 each
+    expect(tfsa!.order!.notes).toContain(SPLIT)
+    expect(taxed!.order!.notes).toContain(SPLIT)
+  })
+
+  it("counts another account's shares whatever its action, a buy since the last run included", () => {
+    const hold = action({ account: 'non_registered', refPrice: 50 })
+    for (const acted of [true, false]) {
+      const [tfsa] = guidesOf([{ a: add({}), valueCad: 1000 }, { a: hold, valueCad: 800, acted }])
+      expect(bought(tfsa)).toBe(23) // all C$1,200
+      expect(tfsa!.order!.notes).not.toContain(SPLIT)
+    }
+    const [over] = guidesOf([{ a: add({}), valueCad: 1000 }, { a: hold, valueCad: 2200 }])
+    expect(over!.order).toBeNull()
+  })
+
+  it('keeps a coin and a stock of one symbol apart', () => {
+    const coin = action({ account: 'crypto', symbol: 'ACH', assetType: 'crypto', refPrice: 1 })
+    const [stock] = guidesOf([{ a: add({ symbol: 'ACH', refPrice: 10, trailingStop: 9 }), valueCad: 1000 }, { a: coin, valueCad: 9000 }])
+    expect(bought(stock)).toBeGreaterThan(0)
+  })
+
+  it("prices the orders at the book's latest price, and skips a holding without an action", () => {
+    const sell = action({ action: 'sell', refPrice: 50 })
+    const view = {
+      holdings: [{ key: positionKey(sell), valueCad: 300, action: sell }, { key: 'tfsa:stock:TD.TO', valueCad: 100, action: null }],
+      sellable: [
+        { key: positionKey(sell), symbol: 'RY.TO', assetType: 'stock' as const, qty: 5 },
+        { key: 'tfsa:stock:TD.TO', symbol: 'TD.TO', assetType: 'stock' as const, qty: 1 },
+      ],
+      totals: { valueCad: 400 },
+    }
+    const live = new PriceBook(new Map([['stock:RY.TO', [{ day: '2026-10-28', close: 60, currency: 'CAD' as const }]]]))
+    const guides = portfolioGuides(view, live, ctx)
+    expect([...guides.keys()]).toEqual([positionKey(sell)])
+    expect(guides.get(positionKey(sell))!.order!.steps[0]).toMatchObject({ qty: 5, price: 59.4 }) // 1% under C$60
   })
 })

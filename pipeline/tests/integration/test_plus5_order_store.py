@@ -18,7 +18,7 @@ def pick(rank, symbol, day=DAY, **over):
 
 def order_row(id, order_rank, **over):
     return {"id": id, "order_rank": order_rank, "order_score": 12.5, "order_price": 2.2, "order_move": 0.1,
-            "order_at": AT, **over}
+            "order_at": AT, "order_high_mid_pct": 17.1, "order_high_tenth_pct": 70.3, **over}
 
 
 def ids(db, day=DAY):
@@ -40,6 +40,13 @@ def test_the_newest_order_model_comes_back_and_prune_keeps_two(db):
     assert [r["model"] for r in db.execute("select model from plus5_order_models order by id")] == ["two", "three"]
 
 
+def test_an_order_model_keeps_its_likely_high_models_or_none(db):
+    repo.insert_plus5_order_model(db, order_model(high_model='{"0.5": []}'))
+    assert repo.latest_plus5_order_model(db)["high_model"] == '{"0.5": []}'
+    repo.insert_plus5_order_model(db, order_model())  # one trained before there were any
+    assert repo.latest_plus5_order_model(db)["high_model"] is None
+
+
 def test_a_pick_keeps_its_order_inputs_with_a_missing_one(db):
     repo.insert_plus5_picks(db, [pick(1, "AAA", order_inputs={"range_5": 0.12, "gap_1": None}), pick(2, "BBB")])
     first, second = repo.plus5_picks_on(db, DAY)
@@ -51,11 +58,14 @@ def test_the_order_is_written_once_for_a_day(db):
     repo.insert_plus5_picks(db, [pick(1, "AAA"), pick(2, "BBB")])
     i = ids(db)
     assert repo.set_plus5_order(db, DAY, [
-        order_row(i["AAA"], 2, order_price=None, order_move=None, order_at=None), order_row(i["BBB"], 1)]) == 2
+        order_row(i["AAA"], 2, order_price=None, order_move=None, order_at=None, order_high_mid_pct=None,
+                  order_high_tenth_pct=None), order_row(i["BBB"], 1)]) == 2
     a, b = repo.plus5_picks_on(db, DAY)
     assert (a["order_rank"], a["order_price"], a["order_move"], a["order_at"]) == (2, None, None, None)
     assert (b["order_rank"], b["order_score"], b["order_price"], b["order_move"], b["order_at"]) == (
         1, Decimal("12.5"), Decimal("2.2"), Decimal("0.1"), AT)
+    assert [(r["order_high_mid_pct"], r["order_high_tenth_pct"], r["high_mid_pct"]) for r in (a, b)] == [
+        (None, None, 8), (Decimal("17.1"), Decimal("70.3"), 8)]  # the evening's own figure stays beside them
     assert (a["rank"], b["rank"]) == (1, 2)  # the pre-market order stays
 
     assert repo.set_plus5_order(db, DAY, [order_row(i["AAA"], 1), order_row(i["BBB"], 2)]) == 0

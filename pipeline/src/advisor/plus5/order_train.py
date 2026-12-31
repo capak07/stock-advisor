@@ -4,8 +4,9 @@ Run as `python -m advisor.plus5.order_train --data DIR` with DATABASE_URL and Al
 of a month or by hand. It rebuilds each past morning since 2021 as the 9:25 job reads one: the TRAINED stocks with the
 best chance, scored by a model of the years before, with their daily inputs from the build's bars and their pre-market
 inputs from Alpaca's. It then tests the order year by year beside the two orders the pages have (the 8:15 pre-market
-move, the chance), fits it on every morning and stores it with that test as one `plus5_order_models` row, keeping the
-newest KEEP. Stocks outside the pages' 30 are trained on too, for more mornings of the same kind.
+move, the chance), fits it and the likely highs on every morning and stores them with that test as one
+`plus5_order_models` row, keeping the newest KEEP. Stocks outside the pages' 30 are trained on too, for more mornings
+of the same kind.
 
 The morning job reads the newest model. A failure is logged and exits 1, and leaves that model in use; it never fails
 the training job.
@@ -38,6 +39,7 @@ from advisor.plus5.order import (
     BAR,
     BARS_FROM,
     HIGH_CAP,
+    HIGH_LEVELS,
     INPUTS,
     MORNING,
     PARAMS,
@@ -45,6 +47,7 @@ from advisor.plus5.order import (
     ROUNDS,
     SEEDS,
     fit,
+    fit_highs,
     load,
     morning_inputs,
 )
@@ -207,7 +210,8 @@ def year_by_year(rows: pd.DataFrame, sessions: Sequence[date], rounds: int = ROU
 def run(
     conn: psycopg.Connection, data: Path, bars: SipFetch, *, chance_rounds: int = CHANCE_ROUNDS, rounds: int = ROUNDS,
 ) -> dict:
-    """Rebuild the mornings, test, fit and store one order model. Returns what it was trained on and its test."""
+    """Rebuild the mornings, test, fit and store one order model with its likely highs. Returns what it was trained on
+    and its test."""
     prices = _prices(data)
     events = pd.read_parquet(data / "events_US.parquet")
     sessions = sessions_of(prices)
@@ -220,14 +224,15 @@ def run(
     log.info("%d past mornings to read", pool["session"].nunique())
     rows, failed = with_mornings(pool, sessions, bars)
     backtest = year_by_year(rows, sessions, rounds)
-    model = fit(rows[INPUTS].to_numpy(np.float32), rows["high_pct"].to_numpy(), rounds)
+    x, high_pct = rows[INPUTS].to_numpy(np.float32), rows["high_pct"].to_numpy()
+    model, high_model = fit(x, high_pct, rounds), fit_highs(x, high_pct, rounds)
     data_to, trained = rows["day"].max(), {"rows": len(rows), "mornings": int(rows["session"].nunique()),
                                            "mornings_failed": failed}
     settings = {"inputs": INPUTS, "params": PARAMS, "seeds": list(SEEDS), "rounds": rounds, "high_cap": HIGH_CAP,
-                "trained_on": trained}
+                "high_levels": list(HIGH_LEVELS), "trained_on": trained}
     with conn.transaction():
         repo.insert_plus5_order_model(conn, {"data_to": data_to, "settings": settings, "model": model,
-                                             "backtest": backtest})
+                                             "high_model": high_model, "backtest": backtest})
         repo.prune_plus5_order_models(conn, keep=KEEP)
     return {**trained, "data_to": data_to.isoformat(), "backtest": backtest}
 

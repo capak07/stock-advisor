@@ -11,7 +11,7 @@ from advisor.daytrade.bars import YahooClient, YahooError
 from advisor.flags.alpaca import SipBar
 from advisor.models import ET
 from advisor.plus5 import order_job
-from advisor.plus5.order import INPUTS, fit
+from advisor.plus5.order import INPUTS, fit, fit_highs
 from advisor.plus5.order_inputs import DAILY
 from advisor.plus5.order_job import run_job, wait_for_start, yahoo_tail
 from advisor.store import repo
@@ -115,7 +115,7 @@ def test_the_list_is_ordered_and_the_pre_market_order_stays(db, by_move):
     store_model(db)
     clock, sip, tail = Clock("9:25:05"), alpaca(), yahoo(lambda k: 2.4 if k == 7 else 2.0 + k / 100)
     got = job(db, clock, sip, tail)
-    assert got == {"day": "2026-12-29", "ordered": 30, "answered": 30, "yahoo": 30, "splits": 0}
+    assert got == {"day": "2026-12-29", "ordered": 30, "answered": 30, "yahoo": 30, "splits": 0, "highs": 0}
     rows = sorted(picks(db), key=lambda r: r["order_rank"])
     assert [r["symbol"] for r in rows] == ["S07", *[s for s in reversed(SYMBOLS) if s != "S07"]]
     first = rows[0]
@@ -133,10 +133,75 @@ def test_a_real_model_reads_the_chance_the_stored_inputs_and_the_morning(db):
     x = rng.uniform(0, 1, size=(2000, len(INPUTS)))
     y = 40 * x[:, INPUTS.index("chance")]
     store_list(db)
-    store_model(db, model=fit(x, y, rounds=60))
-    assert job(db, Clock("9:25:05"))["ordered"] == 30
+    store_model(db, model=fit(x, y, rounds=60), high_model=fit_highs(x, y, rounds=60))
+    got = job(db, Clock("9:25:05"))
+    assert (got["ordered"], got["highs"]) == (30, 30)
     rows = sorted(picks(db), key=lambda r: r["order_rank"])
     assert {r["symbol"] for r in rows[:10]} & set(SYMBOLS[:12]) == {r["symbol"] for r in rows[:10]}  # the best chances
+    for r in rows:  # chances of 60% to 89%: a high of 24% to 36%
+        assert 20 < float(r["order_high_mid_pct"]) <= float(r["order_high_tenth_pct"]) < 40
+
+
+@pytest.fixture
+def highs_by_move(monkeypatch):
+    """Likely highs of 100 and 300 times a stock's pre-market move; none counts as +5%."""
+    def load_highs(text):
+        def highs(x):
+            move = np.nan_to_num(x[:, INPUTS.index("pm_move")], nan=0.05)
+            return np.column_stack([100 * move, 300 * move])
+        return highs
+
+    monkeypatch.setattr(order_job, "load_highs", load_highs)
+
+
+def highs_of(row):
+    return [None if row[c] is None else round(float(row[c]), 6) for c in ("order_high_mid_pct", "order_high_tenth_pct")]
+
+
+def test_every_stock_gets_its_likely_highs_from_the_nine_twenty_five_inputs(db, by_move, highs_by_move):
+    store_list(db)
+    store_model(db, high_model="levels")
+
+    def sip(symbols, start, end):
+        return {s: [bar(D, "15:55", 2.0)] + ([] if s == "S30" else [bar(E, "9:05", 2.0 + int(s[1:]) / 100)])
+                for s in symbols}
+
+    got = job(db, Clock("9:25:05"), sip, yahoo())
+    assert (got["ordered"], got["highs"]) == (30, 30) and "highs_error" not in got
+    by_symbol = {r["symbol"]: r for r in picks(db)}
+    assert highs_of(by_symbol["S20"]) == [10.0, 30.0]
+    assert highs_of(by_symbol["S30"]) == [5.0, 15.0]  # no pre-market trade: made from the daily inputs
+    assert {float(r["high_mid_pct"]) for r in picks(db)} == {8.0}  # the evening's own figure stays
+
+
+def test_a_splits_price_gives_no_likely_high(db, by_move, highs_by_move):
+    store_list(db)
+    store_model(db, high_model="levels")
+    got = job(db, Clock("9:25:05"), alpaca(lambda k: 20.0 if k == 3 else 2.1))
+    by_symbol = {r["symbol"]: r for r in picks(db)}
+    assert (got["splits"], got["highs"]) == (1, 29)
+    assert highs_of(by_symbol["S03"]) == [None, None] and highs_of(by_symbol["S04"]) == [5.0, 15.0]
+
+
+@pytest.mark.parametrize("text", ["not json", '{"0.5": []}'])
+def test_likely_highs_that_cannot_be_read_never_hold_up_the_order(db, by_move, text):
+    store_list(db)
+    store_model(db, high_model=text)
+    got = job(db, Clock("9:25:05"))
+    assert (got["ordered"], got["highs"]) == (30, 0) and got["highs_error"]
+    assert {r["order_rank"] for r in picks(db)} == set(range(1, 31))
+    assert [highs_of(r) for r in picks(db)] == [[None, None]] * 30
+
+
+def test_without_the_likely_high_columns_the_job_stops_for_the_missing_migration(db, by_move):
+    """Migration 0049 not applied: the error `main` answers with MISSING, not one of its own."""
+    db.execute("alter table plus5_order_models drop column high_model")
+    db.execute("alter table plus5_picks drop column order_high_mid_pct, drop column order_high_tenth_pct")
+    store_list(db)
+    db.execute("insert into plus5_order_models (data_to, settings, model, backtest) values (%s, %s, '[]', '{}')",
+               (D, json.dumps({"inputs": INPUTS})))
+    with pytest.raises(psycopg.errors.UndefinedColumn):
+        job(db, Clock("9:25:05"))
 
 
 def test_a_second_start_changes_nothing_and_asks_nothing(db, by_move):
@@ -361,4 +426,5 @@ def test_main_fails_only_when_a_due_morning_got_no_order(monkeypatch, capsys):
         raise psycopg.errors.UndefinedTable("plus5_order_models")
 
     monkeypatch.setattr(order_job, "run_job", missing)
-    assert order_job.main([]) == 0 and "0046" in json.loads(capsys.readouterr().out)["skipped"]
+    assert order_job.main([]) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == "tables or columns missing: apply migrations 0046 and 0049"

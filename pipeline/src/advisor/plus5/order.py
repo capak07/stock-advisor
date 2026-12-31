@@ -1,8 +1,8 @@
 """The 9:25 order's model: a stock's pre-market inputs, the fit, and the order its scores give.
 
 The order re-ranks the +5% list's 30 stocks just before the open by the day's high it expects above the open, from the
-+5% model's chance, the 100 daily inputs of `advisor.plus5.order_inputs` and the 26 here. Training and the 9:25 job
-share all of them.
++5% model's chance, the 100 daily inputs of `advisor.plus5.order_inputs` and the 26 here. The same inputs give each
+stock's likely high (`fit_highs`). Training and the 9:25 job share all of them.
 
 A morning is read as the job can read it live: prices from five-minute closes up to 9:25 AM New York time (Alpaca's to
 9:10, then Yahoo's), and traded dollars from Alpaca's bars before 9:10, as its free plan answers 15 minutes late.
@@ -41,7 +41,10 @@ PARAMS = {"objective": "regression", "num_leaves": 15, "learning_rate": 0.03, "m
           "force_row_wise": True, "verbose": -1}
 SEEDS = (19, 20, 21, 22, 23)
 ROUNDS = 300
-HIGH_CAP = 50.0  # percent: a day's high counts up to this
+HIGH_CAP = 50.0  # percent: a day's high counts up to this in the order's score
+# The likely highs, by the share of such stocks that stay under each: the middle (half go past it), and what only one in
+# ten goes past. On the real highs, never capped.
+HIGH_LEVELS = (0.5, 0.9)
 
 Score = Callable[[np.ndarray], np.ndarray]
 
@@ -140,17 +143,39 @@ def is_split(now: float, overnight: float) -> bool:
 def fit(x: np.ndarray, high_pct: np.ndarray, rounds: int = ROUNDS) -> str:
     """Five models of the day's high above the open (percent, 0 to HIGH_CAP), one per seed, as a JSON list of
     LightGBM's own texts. `x` holds INPUTS, in order."""
-    y = np.clip(np.asarray(high_pct, dtype=float), 0.0, HIGH_CAP)
-    texts = []
-    for seed in SEEDS:
-        data = lgb.Dataset(np.asarray(x, dtype=np.float32), label=y, feature_name=INPUTS)
-        texts.append(lgb.train({**PARAMS, "seed": seed}, data, num_boost_round=rounds).model_to_string())
-    return json.dumps(texts)
+    return json.dumps(_five(x, np.clip(np.asarray(high_pct, dtype=float), 0.0, HIGH_CAP), rounds))
 
 
 def load(text: str) -> Score:
     """The scorer of a `fit` text: the mean of its models' predictions."""
-    models = [lgb.Booster(model_str=one) for one in json.loads(text)]
+    return _mean(json.loads(text))
+
+
+def fit_highs(x: np.ndarray, high_pct: np.ndarray, rounds: int = ROUNDS) -> str:
+    """The likely-high models: five for each of HIGH_LEVELS, fitted as the order's but to that level of the day's high
+    above the open (percent, not capped), as a JSON object of LightGBM's own texts by level."""
+    y = np.asarray(high_pct, dtype=float)
+    return json.dumps({str(level): _five(x, y, rounds, objective="quantile", alpha=level) for level in HIGH_LEVELS})
+
+
+def load_highs(text: str) -> Score:
+    """The likely highs of a `fit_highs` text: a column for each of HIGH_LEVELS, in percent above the open, never under
+    0 and never under the level before."""
+    models = json.loads(text)
+    levels = [_mean(models[str(level)]) for level in HIGH_LEVELS]
+    return lambda x: np.maximum.accumulate(np.maximum([level(x) for level in levels], 0.0), axis=0).T
+
+
+def _five(x: np.ndarray, y: np.ndarray, rounds: int, **objective: str | float) -> list[str]:
+    texts = []
+    for seed in SEEDS:
+        data = lgb.Dataset(np.asarray(x, dtype=np.float32), label=y, feature_name=INPUTS)
+        texts.append(lgb.train({**PARAMS, **objective, "seed": seed}, data, num_boost_round=rounds).model_to_string())
+    return texts
+
+
+def _mean(texts: Sequence[str]) -> Score:
+    models = [lgb.Booster(model_str=one) for one in texts]
     return lambda x: np.mean([m.predict(np.asarray(x, dtype=np.float32)) for m in models], axis=0)
 
 

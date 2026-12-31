@@ -1469,10 +1469,12 @@ def plus5_picks_on(conn: psycopg.Connection, day: date) -> list[dict]:
 
 
 def insert_plus5_order_model(conn: psycopg.Connection, row: Mapping[str, Any]) -> int:
-    """Store a trained 9:25 order model with its settings and backtest. Returns its id."""
+    """Store a trained 9:25 order model with its settings and backtest; `high_model`, its likely-high models, may be
+    left out (stored as null). Returns its id."""
     r = conn.execute(
-        "insert into plus5_order_models (data_to, settings, model, backtest) values (%s, %s, %s, %s) returning id",
-        (row["data_to"], Jsonb(row["settings"]), row["model"], Jsonb(row["backtest"])),
+        "insert into plus5_order_models (data_to, settings, model, high_model, backtest)"
+        " values (%s, %s, %s, %s, %s) returning id",
+        (row["data_to"], Jsonb(row["settings"]), row["model"], row.get("high_model"), Jsonb(row["backtest"])),
     ).fetchone()
     return r["id"]
 
@@ -1494,7 +1496,7 @@ def prune_plus5_order_models(conn: psycopg.Connection, keep: int) -> int:
 def set_plus5_order(
     conn: psycopg.Connection, day: date, rows: Sequence[Mapping[str, Any]], replayed: bool = False,
 ) -> int:
-    """Store `day`'s 9:25 order: each pick (by id) with its place, score and reading, all of them or none.
+    """Store `day`'s 9:25 order: each pick (by id) with its place, score, reading and likely highs, all of them or none.
 
     `replayed` marks an order worked out after that morning. A day keeps the first order it gets. Returns how many picks
     were given a place: 0 when the day had an order.
@@ -1508,9 +1510,10 @@ def set_plus5_order(
         with conn.cursor() as cur:
             cur.executemany(
                 "update plus5_picks set order_rank = %s, order_score = %s, order_price = %s, order_move = %s,"
-                " order_at = %s, order_replayed = %s where id = %s and day = %s",
-                [(r["order_rank"], r["order_score"], r["order_price"], r["order_move"], r["order_at"], replayed, r["id"],
-                  day) for r in rows],
+                " order_at = %s, order_high_mid_pct = %s, order_high_tenth_pct = %s, order_replayed = %s"
+                " where id = %s and day = %s",
+                [(r["order_rank"], r["order_score"], r["order_price"], r["order_move"], r["order_at"],
+                  r["order_high_mid_pct"], r["order_high_tenth_pct"], replayed, r["id"], day) for r in rows],
             )
             return cur.rowcount
 

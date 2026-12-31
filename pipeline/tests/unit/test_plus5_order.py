@@ -15,8 +15,10 @@ from advisor.plus5.order import (
     MORNING,
     PRICE_CUT,
     fit,
+    fit_highs,
     is_split,
     load,
+    load_highs,
     morning_inputs,
     ranked,
 )
@@ -171,3 +173,34 @@ def test_fit_averages_five_models_of_the_high_capped_at_fifty():
     ones = [load(json.dumps([one]))(x) for one in json.loads(text)]
     assert got == pytest.approx(np.mean(ones, axis=0))
     assert not np.allclose(ones[0], ones[1])  # five seeds, five models
+
+
+@pytest.fixture(scope="module")
+def highs():
+    """4,000 made-up stock-mornings: a stock up before the open has ten times the high of the others, and both have
+    the odd huge day. Half of the draws are over 0.69 times their scale, one in ten over 2.3 times."""
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(4000, len(INPUTS))).astype(np.float32)
+    up = x[:, INPUTS.index("pm_move")] > 0
+    high = np.where(up, 100.0, 10.0) * rng.exponential(size=4000)
+    return x, up, high, fit_highs(x, high, rounds=120)
+
+
+def test_fit_highs_learns_the_middle_and_what_one_in_ten_goes_past(highs):
+    x, up, high, text = highs
+    assert {level: len(models) for level, models in json.loads(text).items()} == {"0.5": 5, "0.9": 5}
+    got = load_highs(text)(x)
+    assert got.shape == (4000, 2)
+    assert (high[:, None] > got).mean(axis=0) == pytest.approx([0.5, 0.1], abs=0.04)
+    assert np.median(got[up, 0]) == pytest.approx(69, rel=0.25) and np.median(got[~up, 0]) == pytest.approx(6.9, rel=0.5)
+    assert np.median(got[up, 1]) > 150  # the real highs, not the order's +50% cap
+    one = load_highs(json.dumps({level: models[:1] for level, models in json.loads(text).items()}))(x)
+    assert not np.allclose(one, got)  # five seeds, averaged
+
+
+def test_a_likely_high_is_never_under_zero_nor_over_what_one_in_ten_goes_past(highs):
+    x, _, _, text = highs
+    models = json.loads(text)
+    crossed = load_highs(json.dumps({"0.5": models["0.9"], "0.9": models["0.5"]}))(x)
+    assert (crossed[:, 0] <= crossed[:, 1]).all() and crossed.max() > 150
+    assert load_highs(fit_highs(x[:300], np.full(300, -3.0), rounds=5))(x[:9]).tolist() == [[0.0, 0.0]] * 9

@@ -9,7 +9,7 @@ import pytest
 from advisor.flags.alpaca import SipBar
 from advisor.models import ET
 from advisor.plus5 import order_train
-from advisor.plus5.order import INPUTS, PARAMS, load
+from advisor.plus5.order import INPUTS, PARAMS, load, load_highs
 from advisor.schedule import sessions_between
 from advisor.store import repo
 
@@ -55,11 +55,13 @@ def test_the_run_stores_a_model_of_every_morning_with_its_test_and_keeps_the_new
     mornings = sum(d >= date(2021, 1, 4) for d in days) - 2  # the last day is partial, and one before is no list day
     assert row["settings"] == {
         "inputs": INPUTS, "params": PARAMS, "seeds": [19, 20, 21, 22, 23], "rounds": 5, "high_cap": 50.0,
+        "high_levels": [0.5, 0.9],
         "trained_on": {"rows": got["rows"], "mornings": mornings, "mornings_failed": 0}}
     assert row["data_to"] == days[-2] and got["data_to"] == days[-2].isoformat()
     assert row["backtest"] == got["backtest"] and set(got["backtest"]["orders"]) == {"order", "premarket", "model"}
     assert got["backtest"]["mornings"] == sum(d >= date(2022, 1, 3) for d in days) - 2
     assert load(row["model"])(np.zeros((2, 127))).shape == (2,)
+    assert load_highs(row["high_model"])(np.zeros((2, 127))).shape == (2, 2)
     assert json.dumps(got)
     assert [r["id"] for r in db.execute("select id from plus5_order_models order by id")] == [old[1], row["id"]]
 

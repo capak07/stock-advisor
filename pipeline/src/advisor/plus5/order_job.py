@@ -4,16 +4,17 @@
 workflow at 9:12 and, as a backup, 9:20) and waits for 9:25:05, when Yahoo's last five-minute bar is whole. It then
 reads Alpaca's bars from noon of the session before to 9:10 (its free plan answers 15 minutes late) and Yahoo's closes
 from 9:10 to 9:25, scores the stocks with the newest stored model (`advisor.plus5.order`) and stores each one's place,
-score, price, move and time. The morning run's own order (`rank`) is never changed: the page falls back to it on a day
-without this one.
+score, price, move and time, with its two likely highs (`load_highs`) when that model has them. The morning run's own
+order (`rank`) and likely high are never changed: the page falls back to them on a day without these.
 
 A day is ordered once and only before 9:30. Nothing is written when Alpaca does not answer by 9:29, when it has the last
 session's bars for under MIN_ANSWERED of the stocks, when no stock has a pre-market price, or when the morning run
-stored no daily inputs; Yahoo missing leaves the prices at 9:10 and is named. Prints one JSON summary; exits 1 only
-when a due morning got no order because something failed.
+stored no daily inputs; Yahoo missing leaves the prices at 9:10 and is named. Likely highs that fail are left empty and
+named; the order never waits for them. Prints one JSON summary; exits 1 only when a due morning got no order because
+something failed.
 Display only: nothing here places an order.
 
-Spec: docs/superpowers/specs/2026-12-29-plus5-925-order-design.md
+Specs: docs/superpowers/specs/2026-12-29-plus5-925-order-design.md, 2026-12-31-chance-925-high-design.md
 """
 
 import argparse
@@ -43,6 +44,7 @@ from advisor.plus5.order import (
     INPUTS,
     PRICE_CUT,
     load,
+    load_highs,
     morning_inputs,
     ranked,
 )
@@ -59,7 +61,7 @@ READY = dtime(9, 25, 5)
 GIVE_UP = dtime(9, 29)  # no new try from here on
 RETRY_S = 15.0
 MIN_ANSWERED = 0.8  # of the list's stocks must have the last session's bars
-MISSING = "tables missing: apply migration 0046"
+MISSING = "tables or columns missing: apply migrations 0046 and 0049"
 
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], None]
@@ -138,9 +140,21 @@ def _day_dollars(row: Mapping[str, Any]) -> float:
     return math.nan if logged is None else math.exp(logged)
 
 
+def _likely_highs(text: str | None, x: np.ndarray) -> tuple[np.ndarray | None, str | None]:
+    """The two likely highs of each row of `x`, or None and the error; None alone for a model stored without them."""
+    if text is None:
+        return None, None
+    try:
+        return load_highs(text)(x), None
+    except Exception as exc:  # noqa: BLE001 - the order is stored without them
+        log.warning("no likely highs at 9:25", exc_info=True)
+        return None, f"{type(exc).__name__}: {exc}"[:200]
+
+
 def run_job(conn: psycopg.Connection, *, clock: Clock, sleep: Sleep, sip: SipFetch, tail: Tail) -> dict:
     """Order today's list and store it (see the module docstring); the summary: `ordered`, `answered`, `yahoo` (stocks
-    with a price after 9:10), `splits` and `yahoo_error`, or why not under `skipped` (nothing to do) or `failed`."""
+    with a price after 9:10), `splits`, `highs` (stocks given their likely highs), `yahoo_error` and `highs_error`, or
+    why not under `skipped` (nothing to do) or `failed`."""
     day = clock().astimezone(ET).date()
     summary: dict = {"day": day.isoformat()}
     model = repo.latest_plus5_order_model(conn)
@@ -182,23 +196,29 @@ def run_job(conn: psycopg.Connection, *, clock: Clock, sleep: Sleep, sip: SipFet
         return summary | {"failed": f"Alpaca has {prev.day:%A}'s bars for only {answered} of {len(rows)} stocks"}
     if all(m.price is None for m in read):
         return summary | {"failed": "no stock has a pre-market price"}
-    scores = load(model["model"])(np.array([_values(row, m.values) for row, m in zip(rows, read, strict=True)]))
+    x = np.array([_values(row, m.values) for row, m in zip(rows, read, strict=True)])
+    scores = load(model["model"])(x)
     order = ranked([row["model_rank"] for row in rows], scores, [m.split for m in read])
+    highs, highs_error = _likely_highs(model.get("high_model"), x)
 
     def placed(place: int, k: int) -> dict:
         m, base = read[k], rows[k]["prev_close"]
         known = m.price is not None and base and not m.split
+        mid, tenth = (None, None) if highs is None or m.split else map(float, highs[k])
         return {"id": rows[k]["id"], "order_rank": place, "order_score": float(scores[k]), "order_price": m.price,
-                "order_move": m.price / float(base) - 1 if known else None, "order_at": m.at}
+                "order_move": m.price / float(base) - 1 if known else None, "order_at": m.at,
+                "order_high_mid_pct": mid, "order_high_tenth_pct": tenth}
 
     if clock() >= _at(day, OPEN):
         return summary | {"failed": "the market had opened"}
     stored = repo.set_plus5_order(conn, day, [placed(place, k) for place, k in enumerate(order, start=1)])
     if not stored:  # another start stored it first: that order stands
         return summary | {"skipped": "the list has its 9:25 order"}
-    summary.update(ordered=stored, answered=answered, yahoo=sum(1 for s in symbols if closes.get(s)),
-                   splits=sum(m.split for m in read))
-    return summary | ({"yahoo_error": yahoo_error} if yahoo_error else {})
+    splits = sum(m.split for m in read)
+    summary.update(ordered=stored, answered=answered, yahoo=sum(1 for s in symbols if closes.get(s)), splits=splits,
+                   highs=0 if highs is None else stored - splits)
+    errors = {"yahoo_error": yahoo_error, "highs_error": highs_error}
+    return summary | {name: error for name, error in errors.items() if error}
 
 
 def _clock_from(start: str | None) -> Clock:
@@ -229,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
                 summary = run_job(conn, clock=clock, sleep=time.sleep, sip=sip,
                                   tail=lambda symbols, day, now: yahoo_tail(client, symbols, day, now))
         except (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn):
-            summary = {"skipped": MISSING}  # migration 0046 not applied yet: not a failure
+            summary = {"skipped": MISSING}  # a migration not applied yet: not a failure
     print(json.dumps(summary))
     return 1 if "failed" in summary else 0
 

@@ -17,8 +17,13 @@ import {
 const card = (page: Page) => page.getByTestId('ah-card')
 const rows = (page: Page) => card(page).getByTestId('ah-row')
 const folds = (page: Page) => card(page).getByTestId('ah-earlier')
-/** A record row's values as shown (the phone labels are hidden at this width). */
-const recordCells = (page: Page, id: string) => card(page).getByTestId('ah-record').getByTestId(id).getByRole('cell').allInnerTexts()
+/** A record row's values as shown (the phone labels are hidden at this width), once the row is in view: right after
+ * `goto` the page can still be behind its loading screen, where a cell has no role to find. */
+const recordCells = async (page: Page, id: string) => {
+  const row = card(page).getByTestId('ah-record').getByTestId(id)
+  await row.waitFor()
+  return row.getByRole('cell').allInnerTexts()
+}
 /** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts): Price now runs from the 4:10 PM
  * build to 8:00 PM New York time on the night's day. */
 const pinServerClock = (page: Page, at: Date) =>

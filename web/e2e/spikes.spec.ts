@@ -7,8 +7,13 @@ const lists = (page: Page) => page.getByTestId('spike-list')
 const folds = (page: Page) => page.getByTestId('spike-earlier')
 /** Opens the folded Notes. */
 const openNotes = (page: Page) => page.getByTestId('spike-notes').locator('summary').click()
-/** A record row's values as shown (the phone labels are hidden at this width). */
-const recordCells = (page: Page, id: string) => page.getByTestId('spike-record').getByTestId(id).getByRole('cell').allInnerTexts()
+/** A record row's values as shown (the phone labels are hidden at this width), once the row is in view: right after
+ * `goto` the page can still be behind its loading screen, where a cell has no role to find. */
+const recordCells = async (page: Page, id: string) => {
+  const row = page.getByTestId('spike-record').getByTestId(id)
+  await row.waitFor()
+  return row.getByRole('cell').allInnerTexts()
+}
 /** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts): the live prices update every
  * minute only during the list day's session, at the server's time. */
 const pinServerClock = (page: Page, at: Date) =>

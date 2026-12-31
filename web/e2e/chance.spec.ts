@@ -452,7 +452,11 @@ test('a morning that did not get its 9:25 order keeps the pre-market order and s
 const pinServerClock = (page: Page, at: Date) =>
   page.context().addCookies([{ name: E2E_NOW_COOKIE, value: at.toISOString(), url: 'http://127.0.0.1:3100' }])
 
-/** Mon 2026-11-23 at 9:20 AM, open on the page: the morning's 30 stored, its 9:25 order still to come. */
+/**
+ * Mon 2026-11-23 at 9:20 AM, open on the page: the morning's 30 stored, its 9:25 order still to come. Returns once the
+ * live prices have answered: the page asks them from the same effects that set OrderWatch's timers, so the tests' clock
+ * never runs ahead of a page that is still loading (its timers would then be set for looks the clock has passed).
+ */
 async function openWaiting(page: Page) {
   await seedPlus5Model()
   await seedPlus5OrderModel('2026-11-21T10:00:00Z')
@@ -465,6 +469,7 @@ async function openWaiting(page: Page) {
     'Ranked by the pre-market move for now. The 9:25 order replaces it just before the open.',
   )
   await expect(newest.getByTestId('chance-pick').first().locator('.sym')).toHaveText('ZQ1')
+  await expect(newest.getByTestId('chance-now-status')).toBeVisible()
   return newest
 }
 

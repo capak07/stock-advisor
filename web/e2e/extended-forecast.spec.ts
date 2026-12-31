@@ -7,8 +7,13 @@ import { nyAt, passMinutes, resetData, seedAhNight, seedAhRow, seedExtendedDay, 
 const card = (page: Page) => page.getByTestId('xf-card')
 const rows = (page: Page) => card(page).getByTestId('xf-row')
 const folds = (page: Page) => card(page).getByTestId('xf-earlier')
-/** A record row's values as shown (the phone labels are hidden at this width). */
-const recordCells = (page: Page, id: string) => card(page).getByTestId('xf-record').getByTestId(id).getByRole('cell').allInnerTexts()
+/** A record row's values as shown (the phone labels are hidden at this width), once the row is in view: right after
+ * `goto` the page can still be behind its loading screen, where a cell has no role to find. */
+const recordCells = async (page: Page, id: string) => {
+  const row = card(page).getByTestId('xf-record').getByTestId(id)
+  await row.waitFor()
+  return row.getByRole('cell').allInnerTexts()
+}
 /** Pins the server's clock to `at` (honoured only under these tests: lib/clock.ts): Price now starts at 4:00 AM New
  * York time on the forecast's result day. */
 const pinServerClock = (page: Page, at: Date) =>

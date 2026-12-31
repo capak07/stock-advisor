@@ -1,3 +1,5 @@
+import { shortDay, todayInToronto } from './dates'
+import { splitName, type Split } from './portfolio/splits'
 import type { AssetType } from './portfolio/types'
 import { isValidSymbol, marketOf } from './symbols'
 import { parseAmount, type FieldErrors } from './trade-form'
@@ -23,13 +25,34 @@ export type ParsedAlert =
 export const alertCurrency = (symbol: string, assetType: AssetType): 'USD' | 'CAD' =>
   assetType === 'stock' && marketOf(symbol) === 'TSX' ? 'CAD' : 'USD'
 
-/** The level as the alert lists show it: "$400.00". */
-export const fmtLevel = (value: number): string =>
-  `$${value.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 8 })}`
+/** The level as the alert lists show it: "$400.00". One a split moved (100 / 3) is rounded; one that was typed is not. */
+export const fmtLevel = (value: number, moved = false): string => {
+  const shown = !moved ? value : value >= 1 ? Math.round(value * 100) / 100 : Number(value.toPrecision(4))
+  return `$${shown.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 8 })}`
+}
 
 /** The feed line for a hit alert (the card shows the symbol before it). */
-export const alertTitle = (direction: AlertDirection, level: number): string =>
-  `crossed ${direction} ${fmtLevel(level)} by the last run`
+export const alertTitle = (direction: AlertDirection, level: number, moved = false): string =>
+  `crossed ${direction} ${fmtLevel(level, moved)} by the last run`
+
+/**
+ * An alert's level in the shares the runs check it in (the pipeline's `move_level`), and the splits that moved it:
+ * "the 1-for-20 split on Jan 12", or "2 splits". Those from after the New York day it was set count, up to the day
+ * it was hit. A hit whose price never reached the moved level was checked against the typed one, before splits
+ * were counted, so it keeps that.
+ */
+export function alertLevel(
+  a: { level: number; direction: AlertDirection; createdAt: string; hitAt: string | null; hitPrice: number | null },
+  splits: readonly Split[],
+): { level: number; after: string | null } {
+  const set = todayInToronto(new Date(a.createdAt))
+  const hit = a.hitAt === null ? null : todayInToronto(new Date(a.hitAt))
+  const since = splits.filter((s) => s.counted && s.day > set && (hit === null || s.day <= hit))
+  const level = since.reduce((value, s) => value / s.ratio, a.level)
+  const crossed = (price: number) => (a.direction === 'above' ? price >= level : price <= level)
+  if (since.length === 0 || (hit !== null && (a.hitPrice === null || !crossed(a.hitPrice)))) return { level: a.level, after: null }
+  return { level, after: since.length > 1 ? `${since.length} splits` : `the ${splitName(since[0].ratio)} split on ${shortDay(since[0].day)}` }
+}
 
 /** Checks an alert form's input; the database's CHECKs are the last line. */
 export function parseAlert(input: AlertInput): ParsedAlert {

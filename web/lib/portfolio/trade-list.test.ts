@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../dates'
 import { FxRates } from './lookup'
-import { NO_SPLITS, type StockSplits } from './splits'
-import { buyChangedAsset, problemsOfAdding, replaceTrade, tradeList } from './trade-list'
+import { countTrades, NO_SPLITS, type StockSplits } from './splits'
+import { buyChangedAsset, historyLines, latestLines, problemsOfAdding, problemsOfCounting, replaceTrade, tradeList } from './trade-list'
 import type { RecordedTrade } from './types'
 
 const FX = new FxRates([{ day: '2026-09-01', usdCad: 1.4 }])
@@ -197,5 +197,49 @@ describe('problemsOfAdding', () => {
 
   it('reads several trades together, so a file can hold a buy and its sell', () => {
     expect(problemsOfAdding([], [sell({ qty: 10, day: '2026-09-20' }), trade({ qty: 10 })], NO_SPLITS, FX)).toEqual([])
+  })
+})
+
+describe('historyLines', () => {
+  const typed = [
+    BOUGHT,
+    trade({ ...XYZ, id: 2, qty: 4, price: 9, day: '2026-01-12' }),
+    trade({ ...XYZ, id: 1, side: 'sell', qty: 2, price: 11, day: '2026-01-20' }),
+    trade({ ...XYZ, id: 3, account: 'rrsp', qty: 40, price: 0.5, day: '2026-01-06' }),
+  ]
+  const lines = historyLines(tradeList(typed, SPLIT, FX), countTrades(typed, SPLIT).events)
+  const names = (rows: typeof lines) => rows.map((row) => ('side' in row ? row.key : `split:${row.account}`))
+
+  it("puts a split under its day's trades, which are already in new shares, and over the earlier ones", () => {
+    expect(names(lines)).toEqual(['sell:1', 'buy:2', 'split:tfsa', 'split:rrsp', 'buy:3', 'buy:1'])
+  })
+
+  it('keeps the newest trades with the splits between them', () => {
+    expect(names(latestLines(lines, 2))).toEqual(['sell:1', 'buy:2'])
+    expect(names(latestLines(lines, 3))).toEqual(['sell:1', 'buy:2', 'split:tfsa', 'split:rrsp', 'buy:3'])
+    expect(latestLines(lines, 10)).toEqual(lines)
+  })
+})
+
+describe('problemsOfCounting', () => {
+  const sold = trade({ ...XYZ, id: 1, side: 'sell', qty: 6, price: 10, day: '2026-01-20' })
+  const none: StockSplits['counts'] = []
+
+  it('is empty for a count that every later sell fits', () => {
+    expect(problemsOfCounting([BOUGHT], SPLIT, corrected(6).counts, FX)).toEqual([])
+    expect(problemsOfCounting([BOUGHT, sold], corrected(6), corrected(7).counts, FX)).toEqual([])
+  })
+
+  it('names a later sell that the count would leave short', () => {
+    const short = ['XYZ on 2026-01-20: sold 6 but held 5; counted as 5.']
+    expect(problemsOfCounting([BOUGHT, sold], corrected(6), corrected(5).counts, FX)).toEqual(short)
+    // back to Yahoo's own 5.5 too
+    expect(problemsOfCounting([BOUGHT, sold], corrected(6), none, FX)).toEqual(['XYZ on 2026-01-20: sold 6 but held 5.5; counted as 5.5.'])
+  })
+
+  it('lets a count through that makes an older problem smaller', () => {
+    const more = { ...sold, qty: 8 }
+    // 8 sold of 5.5: a count of 7 is still short, by less
+    expect(problemsOfCounting([BOUGHT, more], SPLIT, corrected(7).counts, FX)).toEqual([])
   })
 })

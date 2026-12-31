@@ -1,6 +1,6 @@
 import { buildLedger, positionKey, tradeCad } from './ledger'
 import type { FxRates } from './lookup'
-import { countTrades, type StockSplits } from './splits'
+import { countTrades, type SplitCount, type SplitEvent, type StockSplits } from './splits'
 import type { Account, AssetType, Currency, RecordedTrade, Trade } from './types'
 
 /** One row of the History page's trade list (Plan 5c), as it was typed. */
@@ -81,6 +81,16 @@ export function problemsOfAdding(typed: readonly Trade[], added: readonly Trade[
 }
 
 /**
+ * What other counts of these splits would break: a later sell left with less than it sold. Only when there is
+ * more wrong than before, so a count that makes an older problem smaller goes through.
+ */
+export function problemsOfCounting(typed: readonly Trade[], splits: StockSplits, counts: readonly SplitCount[], fx: FxRates): string[] {
+  const before = problemsOf(typed, splits, fx)
+  const after = problemsOf(typed, { ...splits, counts }, fx)
+  return after.length > before.length ? addedProblems(before, after) : []
+}
+
+/**
  * Every trade, newest first (a day's sells before its buys, the reverse of the ledger's order).
  * A buy that later sells depend on is marked, so Delete can say what it would break.
  */
@@ -129,4 +139,25 @@ export function tradeList(typed: readonly RecordedTrade[], splits: StockSplits, 
     if (a.side !== b.side) return a.side === 'sell' ? -1 : 1
     return b.id - a.id
   })
+}
+
+/**
+ * History's rows: the trades with each split under its day's trades, which are already in new shares, and over
+ * the earlier ones it changed.
+ */
+export function historyLines(lines: readonly TradeLine[], events: readonly SplitEvent[]): (TradeLine | SplitEvent)[] {
+  const rows: (TradeLine | SplitEvent)[] = []
+  const left = [...events].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
+  for (const line of lines) {
+    while (left.length > 0 && left[0].day > line.day) rows.push(left.shift()!)
+    rows.push(line)
+  }
+  return [...rows, ...left]
+}
+
+/** History's rows down to its `count`th trade. */
+export function latestLines(rows: readonly (TradeLine | SplitEvent)[], count: number): (TradeLine | SplitEvent)[] {
+  let trades = 0
+  const end = rows.findIndex((row) => 'side' in row && ++trades === count)
+  return end < 0 ? [...rows] : rows.slice(0, end + 1)
 }

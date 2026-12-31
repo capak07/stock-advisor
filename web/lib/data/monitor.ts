@@ -1,10 +1,11 @@
 import 'server-only'
-import { alertTitle, fmtLevel } from '../alert-form'
+import { alertLevel, alertTitle, fmtLevel } from '../alert-form'
 import { addDays, shortDay, todayInToronto } from '../dates'
 import type { Quarter } from '../earnings'
 import { isImportant, itemLabels } from '../filings'
 import { buildFeed, type FeedItem } from '../monitor'
 import { buildLedger } from '../portfolio/ledger'
+import type { Split } from '../portfolio/splits'
 import { assetKey, type AssetType } from '../portfolio/types'
 import type { Supabase } from '../supabase/server'
 import { fetchAll, must } from './fetch'
@@ -58,7 +59,7 @@ export async function feedSince(supabase: Supabase, now: Date): Promise<string> 
  * insider trades: stored since then and filed in the last 14 days). */
 export async function loadMonitorFeed(supabase: Supabase): Promise<FeedItem[]> {
   const now = new Date()
-  const [{ trades }, fx, watch, since] = await Promise.all([
+  const [{ trades, splits }, fx, watch, since] = await Promise.all([
     loadBook(supabase),
     loadFx(supabase),
     loadWatchlist(supabase),
@@ -78,21 +79,35 @@ export async function loadMonitorFeed(supabase: Supabase): Promise<FeedItem[]> {
   const alertRows = must(
     await supabase
       .from('price_alerts')
-      .select('id, symbol, asset_type, direction, level, hit_at, hit_price')
+      .select('id, symbol, asset_type, direction, level, created_at, hit_at, hit_price')
       .not('hit_at', 'is', null)
       .is('dismissed_at', null)
       .order('hit_at', { ascending: false }),
-  ) as { id: number; symbol: string; asset_type: AssetType; direction: 'above' | 'below'; level: unknown; hit_at: string; hit_price: unknown }[]
+  ) as {
+    id: number
+    symbol: string
+    asset_type: AssetType
+    direction: 'above' | 'below'
+    level: unknown
+    created_at: string
+    hit_at: string
+    hit_price: unknown
+  }[]
   const alerts = alertRows.map(
     (r): FeedItem => {
       const hit = num(r.hit_price)
+      const own = r.asset_type === 'stock' ? splits.splits.filter((s) => s.symbol === r.symbol) : [] // a coin can share the symbol
+      const { level, after } = alertLevel(
+        { level: Number(r.level), direction: r.direction, createdAt: r.created_at, hitAt: r.hit_at, hitPrice: hit },
+        own,
+      )
       return {
         kind: 'alert',
         assetType: r.asset_type,
         alertId: r.id,
         symbol: r.symbol,
         at: r.hit_at,
-        title: alertTitle(r.direction, Number(r.level)),
+        title: alertTitle(r.direction, level, after !== null),
         detail: hit === null ? undefined : fmtLevel(hit),
       }
     },
@@ -216,7 +231,12 @@ export interface FilingRow {
 export interface PriceAlert {
   id: number
   direction: 'above' | 'below'
+  /** As it was typed. */
   level: number
+  /** What the runs check: `level` after the splits since it was set. */
+  movedTo: number
+  /** Those splits, as a card names them; null when none moved it. */
+  after: string | null
   note: string | null
   createdAt: string
   hitAt: string | null
@@ -345,8 +365,13 @@ export async function loadHoldingData(supabase: Supabase, symbol: string, { us }
   }
 }
 
-/** The owner's alerts on one asset (stock or coin), newest first. */
-export async function loadAlerts(supabase: Supabase, symbol: string, assetType: AssetType): Promise<PriceAlert[]> {
+/** The owner's alerts on one asset (stock or coin), newest first. `splits`: that asset's own, none for a coin. */
+export async function loadAlerts(
+  supabase: Supabase,
+  symbol: string,
+  assetType: AssetType,
+  splits: readonly Split[],
+): Promise<PriceAlert[]> {
   const rows = must(
     await supabase
       .from('price_alerts')
@@ -364,14 +389,18 @@ export async function loadAlerts(supabase: Supabase, symbol: string, assetType: 
     hit_price: unknown
     dismissed_at: string | null
   }[]
-  return rows.map((r) => ({
-    id: r.id,
-    direction: r.direction,
-    level: Number(r.level),
-    note: r.note,
-    createdAt: r.created_at,
-    hitAt: r.hit_at,
-    hitPrice: num(r.hit_price),
-    dismissedAt: r.dismissed_at,
-  }))
+  return rows.map((r) => {
+    const typed = {
+      id: r.id,
+      direction: r.direction,
+      level: Number(r.level),
+      note: r.note,
+      createdAt: r.created_at,
+      hitAt: r.hit_at,
+      hitPrice: num(r.hit_price),
+      dismissedAt: r.dismissed_at,
+    }
+    const { level, after } = alertLevel(typed, splits)
+    return { ...typed, movedTo: level, after }
+  })
 }

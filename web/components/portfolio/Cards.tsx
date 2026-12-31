@@ -29,6 +29,7 @@ import { tickerHref } from '@/lib/ticker'
 import { moveWhen } from '@/lib/today'
 import { ExitPlanCardLines, ExitPlanWithAlert, PlanFootnote, planBenchmark } from './ExitPlan'
 import { HoldList } from './HoldList'
+import { SplitNote } from './SplitNote'
 
 /** A holding with its latest run action. */
 type Acted = HoldingRow & { action: HoldingAction }
@@ -401,7 +402,7 @@ export function HoldingsCard({
                 const warns = h.notes.filter((n) => n.warn)
                 const plain = h.notes.filter((n) => !n.warn)
                 const trailing = a?.trailingStop ?? null
-                // the row keeps the trailing stop and the warnings; the rest folds under Plan (owner request 2026-11-25)
+                // the row keeps its splits, the trailing stop and the warnings; the rest folds under Plan (owner request 2026-11-25)
                 const planned = stop !== null || plain.length > 0 || (a !== null && (a.exitPlan !== null || hasPlanFacts(a)))
                 return (
                   <tr key={h.key}>
@@ -412,8 +413,15 @@ export function HoldingsCard({
                         </Link>
                         {about && <span className="sub">{about}</span>}
                       </div>
-                      {(trailing !== null || warns.length > 0 || planned) && (
+                      {(h.splits.length > 0 || trailing !== null || warns.length > 0 || planned) && (
                         <div className="h-detail">
+                          {h.splits.length > 0 && (
+                            <div className="h-note">
+                              {h.splits.map((e) => (
+                                <SplitNote key={e.day} event={e} />
+                              ))}
+                            </div>
+                          )}
                           {(trailing !== null || warns.length > 0) && (
                             <div className="h-note">
                               {trailing !== null && (

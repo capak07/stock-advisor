@@ -12,6 +12,33 @@ import { shortDay, todayInToronto } from '@/lib/dates'
 import type { AssetType } from '@/lib/portfolio/types'
 import type { FormState } from '@/lib/trade-form'
 
+/** One alert's line: the level, what a split made of it, and the note. */
+export function AlertText({ alert: a, currency }: { alert: PriceAlert; currency: 'USD' | 'CAD' }) {
+  const moved = a.after !== null
+  if (a.hitAt === null) {
+    return (
+      <>
+        {a.direction === 'above' ? 'Above' : 'Below'} {fmtLevel(a.level)} <span className="sub">{currency}</span>
+        {moved && `, now ${fmtLevel(a.movedTo, true)} after ${a.after}`}
+        {a.note && ` · ${a.note}`}
+      </>
+    )
+  }
+  return (
+    <>
+      Crossed {a.direction} {fmtLevel(a.movedTo, moved)} <span className="sub">{currency}</span> by the last run
+      {a.hitPrice !== null && `, at ${fmtLevel(a.hitPrice)}`} on {shortDay(todayInToronto(new Date(a.hitAt)))}
+      {moved && (
+        <span className="sub">
+          {' '}
+          · set at {fmtLevel(a.level)} before {a.after}
+        </span>
+      )}
+      {a.note && <span className="sub"> · {a.note}</span>}
+    </>
+  )
+}
+
 /**
  * The stock page's Alerts button and its glass sheet (spec §7.7): above/below price alerts on this asset; add
  * one, see which are active or hit, dismiss or delete. The form starts from `initialLevel`, `initialDirection`
@@ -95,18 +122,7 @@ export function AlertsCard({
                 <div key={a.id} className="news-item" data-testid="alert-row" data-hit={a.hitAt ? 'true' : 'false'}>
                   <span className={`badge${a.hitAt ? ' attention' : ''}`}>{a.hitAt ? 'Hit' : 'Active'}</span>
                   <span>
-                    {a.hitAt ? (
-                      <>
-                        Crossed {a.direction} {fmtLevel(a.level)} <span className="sub">{currency}</span> by the last run
-                        {a.hitPrice !== null && `, at ${fmtLevel(a.hitPrice)}`} on {shortDay(todayInToronto(new Date(a.hitAt)))}
-                        {a.note && <span className="sub"> · {a.note}</span>}
-                      </>
-                    ) : (
-                      <>
-                        {a.direction === 'above' ? 'Above' : 'Below'} {fmtLevel(a.level)} <span className="sub">{currency}</span>
-                        {a.note && ` · ${a.note}`}
-                      </>
-                    )}
+                    <AlertText alert={a} currency={currency} />
                   </span>
                   <span />
                   <span className="flex gap-2">

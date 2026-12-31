@@ -4,25 +4,39 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { Fragment, useState, useTransition } from 'react'
 import { deleteTrade } from '@/app/(app)/trades'
 import { Drawer } from '@/components/Drawer'
+import { SplitNote } from '@/components/portfolio/SplitNote'
 import { EditTradeForm } from '@/components/portfolio/TradeForms'
 import { useToast } from '@/components/Toast'
 import { longDay } from '@/lib/dates'
 import { fmtAmount, fmtPrice, fmtQty } from '@/lib/format'
 import type { FxRate } from '@/lib/portfolio/lookup'
-import type { Split } from '@/lib/portfolio/splits'
-import type { TradeLine } from '@/lib/portfolio/trade-list'
+import type { Split, SplitEvent } from '@/lib/portfolio/splits'
+import { historyLines, latestLines, type TradeLine } from '@/lib/portfolio/trade-list'
 import { ACCOUNT_LABELS } from '@/lib/portfolio/types'
 
 const LATEST = 10
 
-/** Every buy and sell, newest first, each with Edit and Delete. */
-export function TradeList({ lines, rates, splits, today }: { lines: TradeLine[]; rates: FxRate[]; splits: readonly Split[]; today: string }) {
+/** Every buy and sell as typed, newest first, each with Edit and Delete, and each split of what was held. */
+export function TradeList({
+  lines,
+  events,
+  rates,
+  splits,
+  today,
+}: {
+  lines: TradeLine[]
+  events: readonly SplitEvent[]
+  rates: FxRate[]
+  splits: readonly Split[]
+  today: string
+}) {
   const toast = useToast()
   const [all, setAll] = useState(false)
   const [asking, setAsking] = useState<string | null>(null)
   const [editing, setEditing] = useState<TradeLine | null>(null)
   const [pending, startTransition] = useTransition()
-  const shown = all ? lines : lines.slice(0, LATEST)
+  const rows = historyLines(lines, events)
+  const shown = all ? rows : latestLines(rows, LATEST)
 
   const remove = (line: TradeLine) =>
     startTransition(async () => {
@@ -56,6 +70,20 @@ export function TradeList({ lines, rates, splits, today }: { lines: TradeLine[];
           </thead>
           <tbody>
             {shown.map((line) => {
+              if (!('side' in line)) {
+                return (
+                  <tr key={`split:${line.account}:${line.symbol}:${line.day}`} className="trade-split">
+                    <td className="num t-day">{longDay(line.day)}</td>
+                    <td className="sub t-acct">{ACCOUNT_LABELS[line.account]}</td>
+                    <td colSpan={5} className="t-split">
+                      <span className="sym">{line.symbol}</span> <SplitNote event={line} />
+                      <span className="sub t-where" aria-hidden="true">
+                        {longDay(line.day)} · {ACCOUNT_LABELS[line.account]}
+                      </span>
+                    </td>
+                  </tr>
+                )
+              }
               const what = line.side === 'buy' ? 'Buy' : 'Sell'
               return (
                 <Fragment key={line.key}>
@@ -64,6 +92,11 @@ export function TradeList({ lines, rates, splits, today }: { lines: TradeLine[];
                   <td className="sub t-acct">{ACCOUNT_LABELS[line.account]}</td>
                   <td className="t-what">
                     <span className="badge">{what}</span> <span className="sym">{line.symbol}</span>
+                    {line.countsAs && (
+                      <span className="sub t-counts">
+                        counts as {fmtQty(line.countsAs.qty)} @ {fmtPrice(line.countsAs.price, line.currency)}
+                      </span>
+                    )}
                   </td>
                   <td className="r num t-qty">{fmtQty(line.qty)}</td>
                   <td className="r num t-price">{fmtPrice(line.price, line.currency)}</td>

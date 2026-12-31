@@ -118,7 +118,8 @@
 }
 
 /* ---------- Trade list (Plan 5c, in the portfolio page's table style) ---------- */
-#trades td.t-meta { display: none; }
+#trades td.t-meta, #trades .t-where { display: none; }
+#trades .t-counts { display: block; font-size: 12px; margin-top: 2px; }
 #trades td.t-del { width: 1%; text-align: right; }
 .trade-actions { display: flex; justify-content: flex-end; gap: 2px; }
 .trade-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; white-space: normal; }
@@ -134,6 +135,9 @@
   #trades td.t-amount::before { content: "C$"; }
   #trades td.t-meta { display: block; grid-area: meta; }
   #trades td.t-del { display: block; grid-area: del; }
+  #trades tr.trade-split { display: block; }
+  #trades td.t-split { display: block; }
+  #trades .t-where { display: block; margin-top: 4px; }
   #trades tr.trade-ask { display: block; padding: 0 0 10px; }
   #trades td.t-ask { display: block; }
   .trade-confirm { justify-content: flex-start; }
@@ -283,6 +287,8 @@
 .kpi b { font: 600 17px/1.1 var(--font-mono) !important; }
 a.sym:hover, .sym a:hover { text-decoration: underline !important; }
 .text-link { text-decoration: underline !important; text-underline-offset: 2px; }
+button.text-link { padding: 0; border: 0; background: none; font: inherit; color: var(--foreground); cursor: pointer; }
+.split-note { font-size: 12px; white-space: normal; }
 .find { position: relative; }
 .find svg { position: absolute; left: 10px; top: 50%; width: 15px; height: 15px; transform: translateY(-50%); color: var(--muted-foreground); pointer-events: none; }
 .find .input { padding-left: 32px; }

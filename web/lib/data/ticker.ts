@@ -4,6 +4,7 @@ import { ACTION_KINDS, type ActionKind } from '../portfolio/actions'
 import { parseExitPlan, type ExitPlan } from '../portfolio/exit-plan'
 import { buildLedger } from '../portfolio/ledger'
 import type { FxRates } from '../portfolio/lookup'
+import type { Split } from '../portfolio/splits'
 import { assetKey, type Account, type AssetType, type Close, type Currency, type Market, type Position } from '../portfolio/types'
 import type { Run } from '../runs'
 import { isValidSymbol, marketOf } from '../symbols'
@@ -94,6 +95,8 @@ export interface TickerData {
   /** In the active stock lists or the stored coin list, so it can be watched. */
   watchable: boolean
   positions: Position[]
+  /** The stock's stored splits; none for a coin. */
+  splits: readonly Split[]
   /** Null when this asset has neither a forecast nor, for a stock, past picks. */
   forecast: TickerForecast | null
   /** From the run the forecast comes from; null when that run gave none. */
@@ -214,6 +217,7 @@ export async function loadTicker(supabase: Supabase, ref: AssetRef): Promise<Tic
     watched: (must(watch) as unknown[]).length > 0,
     watchable: listed?.active === true,
     positions: buildLedger(trades, fx).positions,
+    splits: splits.splits,
     forecast,
     verdict,
   }

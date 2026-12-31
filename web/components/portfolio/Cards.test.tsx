@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ActionsCard, HoldingsCard } from './Cards'
 import type { ActionKind, HoldingAction } from '@/lib/portfolio/actions'
 import type { HoldingRow } from '@/lib/portfolio/view'
+
+vi.mock('@/app/(app)/splits', () => ({ correctCount: vi.fn(), clearCount: vi.fn() }))
 
 const action = (symbol: string, kind: ActionKind): HoldingAction =>
   ({
@@ -36,7 +38,8 @@ const holding = (symbol: string, valueCad: number, kind: ActionKind | null): Hol
   action: kind === null ? null : action(symbol, kind),
   notes: [],
   priceMove: null,
-  today: null, splits: [],
+  today: null,
+  splits: [],
 })
 
 /** The markup of one holding's row. */
@@ -45,6 +48,25 @@ const rowOf = (html: string, symbol: string) => html.split('<tr>').find((row) =>
 describe('HoldingsCard', () => {
   const render = (holdings: HoldingRow[], qtys = new Map<string, number>()) =>
     renderToStaticMarkup(<HoldingsCard holdings={holdings} accounts={1} guides={new Map()} qtys={qtys} asOf="2026-11-20" today="2026-11-20" />)
+
+  it('says under a holding what a split did to its shares', () => {
+    const split = {
+      symbol: 'XYZ',
+      day: '2026-01-12',
+      ratio: 0.05,
+      counted: true,
+      account: 'tfsa' as const,
+      before: 110,
+      after: 5.5,
+      yahoo: 5.5,
+      corrected: false,
+      factor: 0.05,
+    }
+    const html = render([{ ...holding('XYZ', 600, null), splits: [split] }, holding('RY.TO', 300, null)])
+    expect(rowOf(html, 'XYZ')).toContain('1-for-20 split on Jan 12: 110 shares became 5.5.')
+    expect(rowOf(html, 'XYZ')).toContain('>Correct the count</button>')
+    expect(rowOf(html, 'RY.TO')).not.toContain('Correct the count')
+  })
 
   it("shows each holding's shares, value and weight, and draws the weight bar orange only on a Trim", () => {
     const html = render(

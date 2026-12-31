@@ -38,7 +38,13 @@ export default async function HistoryPage() {
       ) : (
         <div className="portfolio-col">
           <ResultsCard results={stockResults(data.trades, data.prices, data.fx)} taxPct={settings.marginal_tax_pct} />
-          <TradeList lines={tradeList(data.typed, data.splits, data.fx)} rates={[...data.fx.rates]} splits={data.splits.splits} today={today} />
+          <TradeList
+            lines={tradeList(data.typed, data.splits, data.fx)}
+            events={data.events}
+            rates={[...data.fx.rates]}
+            splits={data.splits.splits}
+            today={today}
+          />
         </div>
       )}
     </main>

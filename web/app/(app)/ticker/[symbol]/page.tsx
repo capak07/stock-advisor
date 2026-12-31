@@ -79,7 +79,7 @@ export default async function TickerPage({ params, searchParams }: Props) {
   const rank = assetType === 'stock' ? (await loadRankFlags(supabase, [symbol])).get(symbol) : undefined
   const [holding, alerts, held, check] = await Promise.all([
     coin ? null : loadHoldingData(supabase, symbol, { us }),
-    loadAlerts(supabase, symbol, assetType),
+    loadAlerts(supabase, symbol, assetType, data.splits),
     data.positions.length > 0 ? loadHeldAction(supabase, symbol, assetType) : [],
     rank?.avoid ? loadAvoidCheck(supabase) : null, // the check's numbers explain only an avoid flag
   ])

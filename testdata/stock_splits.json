@@ -1,0 +1,168 @@
+{
+  "about": "Made-up trades and splits that the pipeline (portfolio/splits.py) and the web (lib/portfolio/splits.ts) must count the same way. A trade is [side, account, symbol, asset type, day, quantity, price]; `counted` is [quantity, price] for each trade in the same order; `held` is by account:asset type:symbol; a ratio is new shares per old one, so 0.05 is 1-for-20.",
+  "ratios": [
+    [0.05, true],
+    [0.43763, true],
+    [0.9, true],
+    [1.1, true],
+    [1.3333, true],
+    [1.5, true],
+    [2, true],
+    [10, true],
+    [1.021, false],
+    [1.04, false],
+    [1.196, false],
+    [1.253, false],
+    [1.281, false],
+    [1.324, false],
+    [1, false],
+    [0, false],
+    [-2, false]
+  ],
+  "levels": [
+    { "level": 1, "day": "2026-01-05", "splits": [["2026-01-12", 0.05, true]], "moved": 20 },
+    { "level": 1, "day": "2026-01-11", "splits": [["2026-01-12", 0.05, true]], "moved": 20 },
+    { "level": 1, "day": "2026-01-12", "splits": [["2026-01-12", 0.05, true]], "moved": 1 },
+    { "level": 250, "day": "2026-01-05", "splits": [["2026-01-12", 10, true]], "moved": 25 },
+    { "level": 1, "day": "2026-01-05", "splits": [["2026-02-02", 0.1, true], ["2026-06-01", 2, true]], "moved": 5 },
+    { "level": 1, "day": "2026-03-02", "splits": [["2026-02-02", 0.1, true], ["2026-06-01", 2, true]], "moved": 0.5 },
+    { "level": 280, "day": "2026-01-05", "splits": [["2026-04-02", 1.281, false]], "moved": 280 }
+  ],
+  "books": [
+    {
+      "name": "1-for-20",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.5]],
+      "counted": [[5.5, 10]],
+      "held": { "tfsa:stock:XYZ": 5.5 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 110, "after": 5.5, "yahoo": 5.5, "corrected": false }]
+    },
+    {
+      "name": "10-for-1",
+      "splits": [["XYZ", "2026-01-12", 10, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 10, 250]],
+      "counted": [[100, 25]],
+      "held": { "tfsa:stock:XYZ": 100 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 10, "after": 100, "yahoo": 100, "corrected": false }]
+    },
+    {
+      "name": "two in a row, listed newest first, with a buy between them",
+      "splits": [["XYZ", "2026-06-01", 2, true], ["XYZ", "2026-02-02", 0.1, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 100, 1], ["buy", "tfsa", "XYZ", "stock", "2026-03-02", 6, 12]],
+      "counted": [[20, 5], [12, 6]],
+      "held": { "tfsa:stock:XYZ": 32 },
+      "events": [
+        { "account": "tfsa", "symbol": "XYZ", "day": "2026-02-02", "before": 100, "after": 10, "yahoo": 10, "corrected": false },
+        { "account": "tfsa", "symbol": "XYZ", "day": "2026-06-01", "before": 16, "after": 32, "yahoo": 32, "corrected": false }
+      ]
+    },
+    {
+      "name": "a sell before and a sell after, listed out of order",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [],
+      "trades": [["sell", "tfsa", "XYZ", "stock", "2026-01-20", 2, 11], ["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.5], ["sell", "tfsa", "XYZ", "stock", "2026-01-08", 10, 0.6]],
+      "counted": [[2, 11], [5.5, 10], [0.5, 12]],
+      "held": { "tfsa:stock:XYZ": 3 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 100, "after": 5, "yahoo": 5, "corrected": false }]
+    },
+    {
+      "name": "a buy on the day itself is already in new shares",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.5], ["buy", "tfsa", "XYZ", "stock", "2026-01-12", 4, 9]],
+      "counted": [[5.5, 10], [4, 9]],
+      "held": { "tfsa:stock:XYZ": 9.5 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 110, "after": 5.5, "yahoo": 5.5, "corrected": false }]
+    },
+    {
+      "name": "a corrected count, then a sell",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [["XYZ", "2026-01-12", "tfsa", 6]],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.6], ["sell", "tfsa", "XYZ", "stock", "2026-01-20", 2, 11]],
+      "counted": [[6, 11], [2, 11]],
+      "held": { "tfsa:stock:XYZ": 4 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 110, "after": 6, "yahoo": 5.5, "corrected": true }]
+    },
+    {
+      "name": "a corrected count, then another split",
+      "splits": [["XYZ", "2026-01-12", 0.05, true], ["XYZ", "2026-06-01", 2, true]],
+      "counts": [["XYZ", "2026-01-12", "tfsa", 6]],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.6]],
+      "counted": [[12, 5.5]],
+      "held": { "tfsa:stock:XYZ": 12 },
+      "events": [
+        { "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 110, "after": 6, "yahoo": 5.5, "corrected": true },
+        { "account": "tfsa", "symbol": "XYZ", "day": "2026-06-01", "before": 6, "after": 12, "yahoo": 12, "corrected": false }
+      ]
+    },
+    {
+      "name": "two accounts, one corrected",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [["XYZ", "2026-01-12", "tfsa", 6]],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.6], ["buy", "rrsp", "XYZ", "stock", "2026-01-06", 30, 0.5]],
+      "counted": [[6, 11], [1.5, 10]],
+      "held": { "tfsa:stock:XYZ": 6, "rrsp:stock:XYZ": 1.5 },
+      "events": [
+        { "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 110, "after": 6, "yahoo": 5.5, "corrected": true },
+        { "account": "rrsp", "symbol": "XYZ", "day": "2026-01-12", "before": 30, "after": 1.5, "yahoo": 1.5, "corrected": false }
+      ]
+    },
+    {
+      "name": "a spin-off is listed and not counted",
+      "splits": [["XYZ", "2026-04-02", 1.281, false]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 10, 280]],
+      "counted": [[10, 280]],
+      "held": { "tfsa:stock:XYZ": 10 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-04-02", "before": 10, "after": 10, "yahoo": 10, "corrected": false }]
+    },
+    {
+      "name": "shares did arrive on one that isn't counted",
+      "splits": [["XYZ", "2026-04-02", 1.281, false]],
+      "counts": [["XYZ", "2026-04-02", "tfsa", 12.5]],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 10, 280]],
+      "counted": [[12.5, 224]],
+      "held": { "tfsa:stock:XYZ": 12.5 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-04-02", "before": 10, "after": 12.5, "yahoo": 10, "corrected": true }]
+    },
+    {
+      "name": "sold in full before the split, bought again after it",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 110, 0.5], ["sell", "tfsa", "XYZ", "stock", "2026-01-08", 110, 0.6], ["buy", "tfsa", "XYZ", "stock", "2026-01-20", 3, 10]],
+      "counted": [[5.5, 10], [5.5, 12], [3, 10]],
+      "held": { "tfsa:stock:XYZ": 3 },
+      "events": []
+    },
+    {
+      "name": "bought and sold on one day, so a count left over has nothing to correct",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [["XYZ", "2026-01-12", "tfsa", 6]],
+      "trades": [["sell", "tfsa", "XYZ", "stock", "2026-01-08", 110, 0.6], ["buy", "tfsa", "XYZ", "stock", "2026-01-08", 110, 0.5]],
+      "counted": [[5.5, 12], [5.5, 10]],
+      "held": {},
+      "events": []
+    },
+    {
+      "name": "a sell of more than was held before the split",
+      "splits": [["XYZ", "2026-01-12", 0.05, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 100, 0.5], ["sell", "tfsa", "XYZ", "stock", "2026-01-08", 150, 0.6], ["buy", "tfsa", "XYZ", "stock", "2026-01-09", 40, 0.55]],
+      "counted": [[5, 10], [7.5, 12], [2, 11]],
+      "held": { "tfsa:stock:XYZ": 2 },
+      "events": [{ "account": "tfsa", "symbol": "XYZ", "day": "2026-01-12", "before": 40, "after": 2, "yahoo": 2, "corrected": false }]
+    },
+    {
+      "name": "a split before the first buy, another stock's split, and a coin of the same symbol",
+      "splits": [["XYZ", "2025-06-02", 0.05, true], ["OTHR", "2026-01-12", 0.1, true], ["COIN", "2026-01-12", 0.05, true]],
+      "counts": [],
+      "trades": [["buy", "tfsa", "XYZ", "stock", "2026-01-05", 10, 10], ["buy", "crypto", "COIN", "crypto", "2026-01-05", 110, 0.5]],
+      "counted": [[10, 10], [110, 0.5]],
+      "held": { "tfsa:stock:XYZ": 10, "crypto:crypto:COIN": 110 },
+      "events": []
+    }
+  ]
+}

@@ -20,6 +20,9 @@ export const isValidSymbol = (symbol: string, assetType: AssetType): boolean =>
 
 export const marketOf = (symbol: string): Market => (symbol.endsWith('.TO') ? 'TSX' : 'US')
 
+/** Yahoo's form of a stock symbol: a US share class takes a dash (BRK.B is BRK-B); a TSX one is stored in Yahoo's form. */
+export const yahooStock = (symbol: string): string => (marketOf(symbol) === 'US' ? symbol.replaceAll('.', '-') : symbol)
+
 /** Wealthsimple trades US stocks in USD and everything else, coins included, in CAD (spec rev 2). */
 export const tradeCurrency = (assetType: AssetType, symbol: string): Currency =>
   assetType === 'stock' && marketOf(symbol) === 'US' ? 'USD' : 'CAD'

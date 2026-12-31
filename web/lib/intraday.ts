@@ -7,6 +7,7 @@
 
 import { getJson, listedAs, type Fetch } from './quotes'
 import { assetKey, type AssetType, type Currency } from './portfolio/types'
+import { yahooStock } from './symbols'
 
 export const BAR_SECONDS = 300
 
@@ -39,9 +40,9 @@ export const chartBase = () => process.env.YAHOO_CHART_URL ?? 'https://query1.fi
 export const intradayUrl = (yahooSymbol: string): string =>
   `${chartBase()}/${encodeURIComponent(yahooSymbol)}?range=1d&interval=5m`
 
-/** A stock under its own symbol; a coin as its CAD pair. */
+/** A stock in Yahoo's form; a coin as its CAD pair. */
 export const yahooSymbolOf = (symbol: string, assetType: AssetType): string =>
-  assetType === 'crypto' ? `${listedAs(symbol)}-CAD` : symbol
+  assetType === 'crypto' ? `${listedAs(symbol)}-CAD` : yahooStock(symbol)
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 

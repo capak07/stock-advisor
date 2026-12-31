@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { PriceBook } from './portfolio/lookup'
+import { FxRates, PriceBook } from './portfolio/lookup'
+import { growth } from './portfolio/returns'
 import {
+  QUOTES_COOKIE,
   QUOTES_MAX_AGE_SECONDS,
   coingeckoUrl,
   decodeQuotes,
@@ -8,6 +10,7 @@ import {
   fetchQuotes,
   parseCoingecko,
   parseYahoo,
+  refreshPrices,
   withLiveClose,
   withQuotes,
   yahooUrl,
@@ -33,6 +36,11 @@ describe('parsing the sources', () => {
     expect(yahooUrl('RCI-B.TO')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/RCI-B.TO?range=1d&interval=1d')
   })
 
+  it("asks for a US share class by Yahoo's dash, and leaves a TSX symbol's dot", () => {
+    expect(yahooUrl('BRK.B')).toBe('https://query1.finance.yahoo.com/v8/finance/chart/BRK-B?range=1d&interval=1d')
+    expect(yahooUrl('RY.TO')).toContain('/RY.TO?')
+  })
+
   it("takes CoinGecko's top-ranked coin for each ticker, in CAD, and skips a stale listing", () => {
     const rows = [
       { symbol: 'btc', market_cap_rank: 1, current_price: 113481, last_updated: '2026-10-28T18:10:00Z' },
@@ -46,6 +54,16 @@ describe('parsing the sources', () => {
     })
     expect(coingeckoUrl(['BTC', 'MATIC'])).toBe('https://api.coingecko.com/api/v3/coins/markets?vs_currency=cad&symbols=btc%2Cpol')
   })
+
+  it('compares coin ranks as numbers, in any order, with an unranked namesake last', () => {
+    const row = (rank: number | null, price: number) => ({
+      symbol: 'sol', market_cap_rank: rank, current_price: price, last_updated: '2026-10-28T18:10:00Z',
+    })
+    // as text, 1500 sorts before 6
+    for (const rows of [[row(6, 250), row(1500, 0.01)], [row(1500, 0.01), row(6, 250)], [row(null, 3), row(6, 250)], [row(6, 250), row(null, 3)]]) {
+      expect(parseCoingecko(['SOL'], rows, NOW).SOL.price).toBe(250)
+    }
+  })
 })
 
 describe('the cookie', () => {
@@ -55,12 +73,40 @@ describe('the cookie', () => {
     expect(decodeQuotes(encodeQuotes(quotes), NOW)).toEqual(quotes)
     const later = new Date(NOW.getTime() + (QUOTES_MAX_AGE_SECONDS + 1) * 1000)
     expect(decodeQuotes(encodeQuotes(quotes), later)).toBeNull()
-    expect(decodeQuotes('not json', NOW)).toBeNull()
-    expect(decodeQuotes(JSON.stringify({ fetchedAt: NOW.toISOString(), quotes: { x: { price: -1 } } }), NOW)).toEqual({
+    for (const text of [undefined, '', 'garbage', 'v2', 'v2!', 'v2!?', JSON.stringify(quotes)]) expect(decodeQuotes(text, NOW)).toBeNull()
+  })
+
+  it('drops a malformed quote and keeps the rest', () => {
+    const good = encodeQuotes(quotes)
+    for (const bad of ['', 'sX', 'sX~-1~U~abc', 'sX~1~G~abc', 'sX~1~U~', 'sX~1~U~?', 'xX~1~U~abc', 's~1~U~abc']) {
+      expect(decodeQuotes(`${good}!${bad}`, NOW)).toEqual(quotes)
+    }
+  })
+
+  it('keeps coins and stocks of one symbol, both currencies and tiny prices apart', () => {
+    const at = '2026-10-28T18:10:05.000Z'
+    const mixed: LiveQuotes = {
       fetchedAt: NOW.toISOString(),
-      quotes: {},
-    })
-    expect(decodeQuotes(undefined, NOW)).toBeNull()
+      quotes: {
+        'stock:ACH': { price: 10.5, currency: 'USD', at },
+        'crypto:ACH': { price: 0.000000175, currency: 'CAD', at },
+        'stock:RCI-B.TO': { price: 1234.5678, currency: 'CAD', at },
+      },
+    }
+    expect(decodeQuotes(encodeQuotes(mixed), NOW)).toEqual(mixed)
+  })
+
+  it('holds 150 assets in the 4,096 bytes a browser keeps', () => {
+    const many: LiveQuotes = {
+      fetchedAt: NOW.toISOString(),
+      quotes: Object.fromEntries(
+        Array.from({ length: 150 }, (_, i) => [`stock:SY${100 + i}.TO`, { price: 123.456 + i, currency: 'CAD' as const, at: NOW.toISOString() }]),
+      ),
+    }
+    expect(Object.keys(many.quotes)).toHaveLength(150)
+    const sent = `${QUOTES_COOKIE}=${encodeURIComponent(encodeQuotes(many))}`
+    expect(sent.length).toBeLessThanOrEqual(4096)
+    expect(Object.keys(decodeQuotes(encodeQuotes(many), NOW)!.quotes)).toHaveLength(150)
   })
 })
 
@@ -144,5 +190,57 @@ describe('fetchQuotes', () => {
       throw new Error('offline')
     }, NOW)
     expect(out.missing).toEqual(['VEEA'])
+  })
+})
+
+describe('refreshPrices', () => {
+  const RY = { symbol: 'RY.TO', assetType: 'stock' as const }
+  const at = NOW.getTime() / 1000
+  const prices: Record<string, unknown> = { 'RY.TO': yahoo(286, 'CAD', at), 'XIU.TO': yahoo(45, 'CAD', at), SPY: yahoo(690, 'USD', at) }
+  const fake = async (url: string) => {
+    const symbol = decodeURIComponent(/chart\/([^?]+)/.exec(url)?.[1] ?? '')
+    return symbol in prices ? Response.json(prices[symbol]) : new Response('Not Found', { status: 404 })
+  }
+
+  it("adds the day to the portfolio's days, so Today is today's move", async () => {
+    const day = (closes: number[], currency: 'CAD' | 'USD') => closes.map((close, i) => ({ day: `2026-10-2${6 + i}`, close, currency }))
+    const book = new PriceBook(
+      new Map([
+        ['stock:RY.TO', day([270, 280], 'CAD')],
+        ['stock:XIU.TO', day([43, 44], 'CAD')],
+        ['stock:SPY', day([670, 680], 'USD')],
+      ]),
+    )
+    const buy = { side: 'buy' as const, account: 'tfsa' as const, ...RY, qty: 1, price: 270, currency: 'CAD' as const, fxRateCad: null, day: '2026-10-26' }
+    const fresh = await refreshPrices([RY], fake, NOW)
+    const live = withQuotes(book, decodeQuotes(fresh.cookie!, NOW))
+    const g = growth([buy], live, new FxRates([{ day: '2026-10-26', usdCad: 1.4 }]))!
+    expect(g.days).toEqual(['2026-10-26', '2026-10-27', '2026-10-28'])
+    expect(g.gainCad.at(-1)).toBeCloseTo(6) // C$280 at the last close, C$286 live
+  })
+
+  it("counts and names only the owner's assets, not the benchmarks it also prices", async () => {
+    expect(await refreshPrices([RY, RY], fake, NOW)).toMatchObject({ ok: true, message: 'Live prices for 1 of 1.' })
+    const some = await refreshPrices([RY, { symbol: 'NOPE', assetType: 'stock' }], fake, NOW)
+    expect(some).toMatchObject({ ok: true, message: "Live prices for 1 of 2. No answer for NOPE: those keep the last run's price." })
+    const noBenchmarks = await refreshPrices([RY], async (url) => (url.includes('RY.TO') ? fake(url) : new Response('', { status: 429 })), NOW)
+    expect(noBenchmarks).toMatchObject({ ok: true, message: 'Live prices for 1 of 1.' })
+    // a benchmark the owner holds counts like any other
+    expect(await refreshPrices([RY, { symbol: 'SPY', assetType: 'stock' }], fake, NOW)).toMatchObject({ message: 'Live prices for 2 of 2.' })
+  })
+
+  it('keeps nothing when none of the assets was priced, even with the benchmarks', async () => {
+    const none = await refreshPrices([{ symbol: 'NOPE', assetType: 'stock' }], fake, NOW)
+    expect(none.cookie).toBeNull()
+    expect(none.ok).toBe(false)
+    expect(none.message).toMatch(/^No live prices/)
+  })
+
+  it('says it failed when the prices are too many for a cookie, instead of losing them in silence', async () => {
+    const many = Array.from({ length: 400 }, (_, i) => ({ symbol: `S${i}.TO`, assetType: 'stock' as const }))
+    const over = await refreshPrices(many, async () => Response.json(yahoo(123.45, 'CAD', at)), NOW)
+    expect(over.cookie).toBeNull()
+    expect(over.ok).toBe(false)
+    expect(over.message).toBe("Too many assets to keep live prices for (400). Showing the last run's.")
   })
 })

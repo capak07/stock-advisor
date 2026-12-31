@@ -3,7 +3,9 @@ import type { FxRates, PriceBook } from './lookup'
 import { assetKey } from './types'
 import type { Trade } from './types'
 
-export const BENCHMARKS = { xiu: assetKey('stock', 'XIU.TO'), spy: assetKey('stock', 'SPY') } as const
+/** The two benchmarks. Their closes also give the days returns are measured on, so a Refresh prices them too. */
+export const BENCHMARK_SYMBOLS = { xiu: 'XIU.TO', spy: 'SPY' } as const
+export const BENCHMARKS = { xiu: assetKey('stock', BENCHMARK_SYMBOLS.xiu), spy: assetKey('stock', BENCHMARK_SYMBOLS.spy) } as const
 
 /**
  * Growth of 1 C$ over the trading days since the first buy: the portfolio's, and XIU.TO's and

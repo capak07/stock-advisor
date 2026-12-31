@@ -6,7 +6,7 @@ import { ownerClient } from '@/lib/auth'
 import { loadFx, loadTrades } from '@/lib/data/portfolio'
 import { loadWatchlist } from '@/lib/data/watchlist'
 import { buildLedger } from '@/lib/portfolio/ledger'
-import { QUOTES_COOKIE, QUOTES_MAX_AGE_SECONDS, encodeQuotes, fetchQuotes } from '@/lib/quotes'
+import { QUOTES_COOKIE, QUOTES_MAX_AGE_SECONDS, refreshPrices } from '@/lib/quotes'
 
 export interface RefreshResult {
   ok: boolean
@@ -28,10 +28,9 @@ export async function refreshQuotes(): Promise<RefreshResult> {
   ]
   if (assets.length === 0) return { ok: false, message: 'Nothing held or watched to price.', at: Date.now() }
 
-  const { quotes, missing } = await fetchQuotes(assets)
-  const priced = Object.keys(quotes.quotes).length
-  if (priced > 0) {
-    ;(await cookies()).set(QUOTES_COOKIE, encodeQuotes(quotes), {
+  const { ok, message, cookie } = await refreshPrices(assets)
+  if (cookie !== null) {
+    ;(await cookies()).set(QUOTES_COOKIE, cookie, {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',
@@ -40,8 +39,5 @@ export async function refreshQuotes(): Promise<RefreshResult> {
     })
     revalidatePath('/', 'layout')
   }
-  const total = priced + missing.length
-  if (priced === 0) return { ok: false, message: `No live prices: Yahoo and CoinGecko didn't answer. Showing the last run's.`, at: Date.now() }
-  const note = missing.length ? ` No answer for ${missing.join(', ')}: those keep the last run's price.` : ''
-  return { ok: true, message: `Live prices for ${priced} of ${total}.${note}`, at: Date.now() }
+  return { ok, message, at: Date.now() }
 }

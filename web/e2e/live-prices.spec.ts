@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { QUOTES_COOKIE, encodeQuotes } from '../lib/quotes'
 import { daysAgo, resetData, seedCloses, seedFx, seedLot, seedSymbols, weekdays } from './db'
 
 test.beforeEach(async () => {
@@ -15,8 +16,8 @@ const ry = (page: Page) => page.locator('#holdings tbody tr').filter({ hasText: 
 /** What a Refresh leaves behind (app/(app)/quotes.ts), set directly so the test never calls Yahoo. */
 async function refreshedTo(page: Page, price: number) {
   const now = new Date().toISOString()
-  const value = JSON.stringify({ fetchedAt: now, quotes: { 'stock:RY.TO': { price, currency: 'CAD', at: now } } })
-  await page.context().addCookies([{ name: 'live_quotes', value: encodeURIComponent(value), url: 'http://127.0.0.1:3100' }])
+  const value = encodeQuotes({ fetchedAt: now, quotes: { 'stock:RY.TO': { price, currency: 'CAD', at: now } } })
+  await page.context().addCookies([{ name: QUOTES_COOKIE, value: encodeURIComponent(value), url: 'http://127.0.0.1:3100' }])
 }
 
 test("without a refresh, holdings are valued at the last run's prices", async ({ page }) => {

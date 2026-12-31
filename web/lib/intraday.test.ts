@@ -120,5 +120,6 @@ describe('fetchIntraday', () => {
     expect(urls).toEqual([intradayUrl('POWL'), intradayUrl('NVDA'), intradayUrl('POL-CAD')])
     expect([...got.keys()]).toEqual(['stock:POWL', 'crypto:MATIC'])
     expect(yahooSymbolOf('RY.TO', 'stock')).toBe('RY.TO')
+    expect(yahooSymbolOf('BRK.B', 'stock')).toBe('BRK-B') // Yahoo's form of a US share class
   })
 })

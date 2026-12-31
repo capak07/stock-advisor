@@ -8,6 +8,9 @@ import {
   FALLBACK_LINE,
   HEAVY_VOLUME_LINE,
   HEAVY_VOLUME_RATIO,
+  LEAD_LEVELS,
+  LEAD_NOTE,
+  LIKELY_HIGH_925_NOTE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   MODEL_PAGE_LINE,
@@ -34,6 +37,8 @@ import {
   isShortSurge,
   isStrong,
   isWideRange,
+  leadLine,
+  likelyHighNote,
   likelyHighPct,
   runnerOf,
   listedRankLine,
@@ -103,6 +108,8 @@ const pick = (rank: number, status: ChanceStatus, resultPct: number | null, spre
     orderAt: null,
     orderReplayed: false,
     orderScore: null,
+    orderHighMidPct: null,
+    orderHighTenthPct: null,
   }
 }
 
@@ -362,6 +369,17 @@ describe("likelyHighPct (owner 2026-12-28: the first stock's estimate counts its
     expect(likelyHighPct(first({ premarketStatus: 'failed', premarketMove: null }))).toBe(8)
     expect(likelyHighPct(first({ premarketStatus: null, premarketMove: null }))).toBe(8)
   })
+  it('is the figure made at 9:25 once the pick has one, the first stock and the rest alike (owner 2026-12-31)', () => {
+    expect(likelyHighPct(first({ orderHighMidPct: 17.1 }))).toBe(17.1)
+    expect(likelyHighPct(first({ rank: 2, orderHighMidPct: 17.1 }))).toBe(17.1)
+    expect(likelyHighPct(first({ rank: 2, orderHighMidPct: 0 }))).toBe(0)
+    // opened at 2.00, high 2.20 (+10%): over the model's +8%, under the 9:25 figure
+    const settled = { ...pick(2, 'hit', 5, 2), high: 2.2 }
+    expect(reachedLikelyHigh(settled)).toBe(true)
+    expect(reachedLikelyHigh({ ...settled, orderHighMidPct: 17.1 })).toBe(false)
+    expect(recordOf([{ ...settled, orderHighMidPct: 17.1 }], 3).reachedMid).toBe(0)
+    expect(recordOf([{ ...settled, orderHighMidPct: 9.9 }], 3).reachedMid).toBe(1)
+  })
   it('is what reachedLikelyHigh and the record count against', () => {
     // opened at 2.00, high 2.20 (+10%): over the model's +8%, under the first stock's +11.8%
     const settled = { ...pick(1, 'hit', 5, 2), premarketStatus: 'priced' as const, premarketMove: 0.3 }
@@ -593,6 +611,43 @@ describe('the 9:25 order (2026-12-29)', () => {
     for (const l of SCORE_LEVELS) expect(l.reached5 >= l.reached10 && l.reached10 >= l.reached20).toBe(true)
     expect(SCORE_NOTE).toContain('1,195 replayed mornings')
     expect(`${SCORE_NOTE} ${scoreLine([ordered(1, 1, { orderScore: 20 })])}`).not.toMatch(/\b(buy|sell|invest|should)\b/i)
+  })
+  it("says how far the first stock leads the second, and how often a #1 that close went higher (owner 2026-12-31)", () => {
+    const line = (first: number, second: number) => leadLine([ordered(1, 2, { orderScore: second }), ordered(2, 1, { orderScore: first })])
+    expect(line(28.7, 27.1)).toBe('S2 leads S1 by 1.6 points: nearly tied. On 571 past mornings this close, the #1 went higher on 49%.')
+    expect(line(28.7, 25.5)).toBe('S2 leads S1 by 3.2 points. On 398 past mornings with a lead of 2 to 5 points, the #1 went higher on 56%.')
+    expect(line(28.7, 22.3)).toBe('S2 leads S1 by 6.4 points. On 226 past mornings with a lead of 5 points or more, the #1 went higher on 70%.')
+    expect(line(20.04, 20)).toBe('S2 leads S1 by less than 0.1 points: nearly tied. On 571 past mornings this close, the #1 went higher on 49%.')
+  })
+  it('puts a lead in its band before rounding, so the line always reads right', () => {
+    const line = (lead: number) => leadLine([ordered(1, 1, { orderScore: 10 + lead }), ordered(2, 2, { orderScore: 10 })])
+    expect(line(2)).toContain('by 2.0 points: nearly tied. On 571 ')
+    expect(line(2.04)).toContain('by 2.0 points. On 398 past mornings with a lead of 2 to 5 points')
+    expect(line(5)).toContain('by 5.0 points. On 398 past mornings with a lead of 2 to 5 points')
+    expect(line(5.04)).toContain('by 5.0 points. On 226 past mornings with a lead of 5 points or more')
+  })
+  it('has no lead line until both of the first two have a 9:25 score', () => {
+    const second = ordered(2, 2, { orderScore: 20 })
+    expect(leadLine([ordered(1, 1), second])).toBeNull()
+    expect(leadLine([ordered(1, 1, { orderScore: 22 }), ordered(2, 2)])).toBeNull()
+    expect(leadLine([ordered(1, 1, { orderScore: 22 }), ordered(3, 3, { orderScore: 20 })])).toBeNull()
+    expect(leadLine(waiting)).toBeNull()
+    expect(leadLine([])).toBeNull()
+  })
+  it('counts every studied morning in one lead band, the closest first, and advises nothing', () => {
+    expect(LEAD_LEVELS.map((l) => l.upTo)).toEqual([2, 5, Infinity])
+    expect(LEAD_LEVELS.reduce((sum, l) => sum + l.mornings, 0)).toBe(1195)
+    expect(LEAD_NOTE).toContain('1,195 replayed mornings')
+    expect(LEAD_NOTE).not.toMatch(/\b(buy|sell|invest|should)\b/i)
+  })
+  it("explains the likely high the list shows: the 9:25 one once a pick has it, else the evening's (owner 2026-12-31)", () => {
+    const made = ordered(2, 2, { orderHighMidPct: 17.1, orderHighTenthPct: 70.3 })
+    expect(likelyHighNote([ordered(1, 1), made])).toBe(LIKELY_HIGH_925_NOTE)
+    expect(likelyHighNote([ordered(1, 1)])).toBe(LIKELY_HIGH_NOTE)
+    expect(likelyHighNote([])).toBe(LIKELY_HIGH_NOTE)
+    expect(LIKELY_HIGH_925_NOTE).toContain("On 1,195 past mornings (2022 to Oct 2026), 52% of the 9:25 order's top 10 went past the first and 13% past the second")
+    expect(LIKELY_HIGH_925_NOTE).toContain('Past days, not a forecast.')
+    expect(LIKELY_HIGH_925_NOTE).not.toMatch(/\b(buy|sell|invest|should)\b/i)
   })
   it('counts the mornings of the three orders that were ranked afterwards', () => {
     const replayed = ordered(1, 1, { id: 2, day: '2026-12-02', orderReplayed: true })

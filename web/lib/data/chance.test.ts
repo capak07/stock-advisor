@@ -67,11 +67,13 @@ const ROW = {
   order_at: '2026-12-11T14:25:00+00:00',
   order_replayed: true,
   order_score: '22.2177',
+  order_high_mid_pct: '17.1',
+  order_high_tenth_pct: '70.3',
 }
 
 describe('loadChance', () => {
   it("reads each pick's 9:25 order, or null without one, and never the order's stored inputs", async () => {
-    const before = { ...ROW, id: 8, rank: 3, symbol: 'ZNRD', order_rank: null, order_price: null, order_move: null, order_at: null, order_replayed: false, order_score: null }
+    const before = { ...ROW, id: 8, rank: 3, symbol: 'ZNRD', order_rank: null, order_price: null, order_move: null, order_at: null, order_replayed: false, order_score: null, order_high_mid_pct: null, order_high_tenth_pct: null }
     const { client, calls } = fakeClient({
       plus5_picks: [
         { data: [ROW, before], error: null },
@@ -95,6 +97,23 @@ describe('loadChance', () => {
       ['order', 'trained_at'],
       ['limit', 1],
     ])
+  })
+  it('reads the likely high made at 9:25 and the level 1 in 10 go past, or null without them (migration 0049)', async () => {
+    const before = { ...ROW, id: 8, order_high_mid_pct: null, order_high_tenth_pct: null }
+    const { client, calls } = fakeClient({
+      plus5_picks: [
+        { data: [ROW, before], error: null },
+        { data: [ROW, before], error: null },
+      ],
+    })
+    const data = await loadChance(client)
+    for (const picks of [data.lists[0].picks, data.settled])
+      expect(picks.map((p) => [p.highMidPct, p.orderHighMidPct, p.orderHighTenthPct])).toEqual([
+        [9.2, 17.1, 70.3],
+        [9.2, null, null],
+      ])
+    const selects = calls.filter((c) => c.table === 'plus5_picks' && c.method === 'select').map((c) => String(c.args[0]))
+    expect(selects.map((s) => s.endsWith('order_high_mid_pct, order_high_tenth_pct'))).toEqual([true, true])
   })
   it('keeps the newest list and the 20 mornings before it, and asks for enough rows to cover them', async () => {
     // 23 mornings, newest first, one pick each

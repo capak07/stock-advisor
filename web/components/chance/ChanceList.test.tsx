@@ -8,6 +8,7 @@ import {
   CHANCE_STUDY,
   FALLBACK_LINE,
   HEAVY_VOLUME_LINE,
+  LIKELY_HIGH_925_NOTE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   MODEL_TOP_LINE,
@@ -16,6 +17,7 @@ import {
   RUNNER_LINE,
   SHORT_SURGE_LINE,
   WIDE_RANGE_LINE,
+  leadLine,
   scoreLine,
   type ChancePick,
 } from '@/lib/chance'
@@ -52,6 +54,8 @@ const pick = (over: Partial<ChancePick> = {}): ChancePick => ({
   orderPrice: null,
   orderMove: null,
   orderScore: null,
+  orderHighMidPct: null,
+  orderHighTenthPct: null,
   orderAt: null,
   orderReplayed: false,
   ...over,
@@ -186,6 +190,51 @@ describe('ChanceList', () => {
       expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} order="model" />)).not.toContain('chance-score-line')
       expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} state="ordered" />)).not.toContain('chance-score-line')
       expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={morning()} state="waiting" />)).not.toContain('chance-score-line')
+    })
+    it('says under the score how far the first stock leads the second, on +5% Chance only (owner 2026-12-31)', () => {
+      const picks = ordered().map((p) => ({ ...p, orderScore: p.orderRank === 1 ? 28.7 : p.orderRank === 2 ? 27.1 : 14 }))
+      const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} state="ordered" />)
+      expect(html).toContain('data-testid="chance-lead-line"')
+      expect(html).toContain(`${picks[29].symbol} leads ${picks[28].symbol} by 1.6 points: nearly tied. On 571 past mornings this close`)
+      // after the score and before the table
+      expect(html.indexOf('chance-score-line')).toBeLessThan(html.indexOf('chance-lead-line'))
+      expect(html.indexOf('chance-lead-line')).toBeLessThan(html.indexOf('<table'))
+      expect(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={picks} state="ordered" />)).toContain(esc(leadLine(picks)!))
+      // never on the Model top 10 page, and not for an order stored without scores
+      expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} order="model" />)).not.toContain('chance-lead-line')
+      expect(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} state="ordered" />)).not.toContain('chance-lead-line')
+    })
+    describe('with the likely high made at 9:25 (owner 2026-12-31)', () => {
+      /** The same morning, every stock with a likely high of +17.1% and +70.3% as the level 1 in 10 go past. */
+      const made = () => ordered().map((p) => ({ ...p, orderHighMidPct: 17.14, orderHighTenthPct: 70.3 }))
+
+      it('shows it with the level 1 in 10 go past under it, and its own note, on both pages', () => {
+        for (const order of ['listed', 'model'] as const) {
+          const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={made()} state="ordered" order={order} note />)
+          const rows = rowsOf(html)
+          expect(rows).toHaveLength(10)
+          for (const row of rows) {
+            expect(row).toContain('<span class="num">+17.1%</span>')
+            expect(row).toMatch(/data-testid="chance-high-tenth">1 in 10 go past <span class="num">\+70%<\/span></)
+            expect(row).not.toContain('+9.2%')
+          }
+          expect(html).toContain(esc(LIKELY_HIGH_925_NOTE))
+          expect(html).not.toContain(esc(LIKELY_HIGH_NOTE))
+        }
+      })
+      it("keeps the evening's figure, without a second one, for a stock that got none", () => {
+        const picks = made().map((p) => (p.orderRank === 2 ? { ...p, orderHighMidPct: null, orderHighTenthPct: null } : p))
+        const rows = rowsOf(renderToStaticMarkup(<ChanceList day="2026-12-01" picks={picks} state="ordered" />))
+        expect(rows[1]).toContain('<span class="num">+9.2%</span>')
+        expect(rows.map((row) => row.includes('chance-high-tenth'))).toEqual(rows.map((_, i) => i !== 1))
+      })
+      it('says once settled whether the high got to it, before the second figure', () => {
+        const settled = made().map((p): ChancePick => ({ ...p, status: 'hit', resultPct: 5, open: 2, high: p.orderRank === 1 ? 2.4 : 2.3, close: 2.05 }))
+        const rows = rowsOf(renderToStaticMarkup(<ChanceFold day="2026-12-01" picks={settled} state="ordered" />))
+        expect(rows[0]).toContain('Reached it') // +20% on +17.1%
+        expect(rows[1]).toContain('Below it') // +15%
+        expect(rows[0].indexOf('Reached it')).toBeLessThan(rows[0].indexOf('1 in 10 go past'))
+      })
     })
     it("shows its own study box, and the pre-market order's until then", () => {
       const html = renderToStaticMarkup(<ChanceList day="2026-12-01" picks={ordered()} state="ordered" />)

@@ -9,7 +9,8 @@ import {
   BEST_LINE,
   CHANCE_STUDY,
   HEAVY_VOLUME_LINE,
-  LIKELY_HIGH_NOTE,
+  HIGH_TENTH_NOTE,
+  LEAD_NOTE,
   MODEL_TOP_LINE,
   RUNNER_LINE,
   SCORE_NOTE,
@@ -23,6 +24,8 @@ import {
   isShortSurge,
   isStrong,
   isWideRange,
+  leadLine,
+  likelyHighNote,
   likelyHighPct,
   listedRankLine,
   modelOrderOf,
@@ -203,6 +206,11 @@ function Row({
         <K>Likely high</K>
         <span className="num">{fmtPct(likelyHighPct(p))}</span>
         {mid !== null && <div className="sub">{mid ? 'Reached it' : 'Below it'}</div>}
+        {p.orderHighTenthPct !== null && (
+          <div className="sub" title={HIGH_TENTH_NOTE} data-testid="chance-high-tenth">
+            1 in 10 go past <span className="num">{fmtPct(p.orderHighTenthPct, 0)}</span>
+          </div>
+        )}
       </td>
       <td role="cell" className="ch-prev r">
         <K>Previous close</K>
@@ -319,17 +327,24 @@ const OrderLine = ({ picks, order, state, today }: { picks: ChancePick[]; order:
 )
 
 /**
- * The first stock's 9:25 score and what past mornings at that level showed (owner 2026-12-29, lib/chance scoreLine):
- * under the order line of a +5% Chance morning in its 9:25 order; never on the Model top 10 page, which keeps its own
- * order. Display only.
+ * The first stock's 9:25 score and what past mornings at that level showed (owner 2026-12-29, lib/chance scoreLine),
+ * then how far it leads the second and how often a #1 with such a lead went higher (owner 2026-12-31, leadLine): under
+ * the order line of a +5% Chance morning in its 9:25 order; never on the Model top 10 page, which keeps its own order.
+ * Display only.
  */
-function ScoreLine({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }) {
-  const line = order === 'listed' ? scoreLine(picks) : null
-  if (line === null) return null
-  return (
-    <p className="sub ch-score" title={SCORE_NOTE} data-testid="chance-score-line">
-      {line}
-    </p>
+function ScoreLines({ picks, order }: { picks: ChancePick[]; order: ChanceOrder }) {
+  if (order !== 'listed') return null
+  const lines = [
+    { id: 'chance-score-line', text: scoreLine(picks), note: SCORE_NOTE },
+    { id: 'chance-lead-line', text: leadLine(picks), note: LEAD_NOTE },
+  ]
+  return lines.map(
+    ({ id, text, note }) =>
+      text !== null && (
+        <p key={id} className="sub ch-score" title={note} data-testid={id}>
+          {text}
+        </p>
+      ),
   )
 }
 
@@ -358,8 +373,9 @@ function Study({ of }: { of: keyof typeof CHANCE_STUDY }) {
  * The newest morning's list, a card: its day and the stake, how it was ranked, and the top 10 with each pick's
  * pre-market move (its own column: the list is ranked by it) over its price and time, the model's chance of
  * reaching +5% above the open over its rank of the 30 ("Model #4 of 30"), its likely high (lib/chance likelyHighPct;
- * and, once settled, whether the high got there), the previous close and its move, and, once settled, what US$100 at the open did
- * (with how high the day went above the open). With `refresh` (the page passes the server action
+ * once settled, whether the high got there; and, when it was made at 9:25, the level 1 in 10 such stocks go past), the
+ * previous close and its move, and, once settled, what US$100 at the open did (with how high the day went above the
+ * open). With `refresh` (the page passes the server action
  * `refreshChanceNow`), a Price now column and a Refresh button (owner 2026-12-07): each stock's live price and its
  * change since today's open, asked when the page opens, every minute in the list day's session while the tab is in
  * view (from the open when the page opened before it) and on Refresh, never stored (components/useLiveNow). With
@@ -367,7 +383,7 @@ function Study({ of }: { of: keyof typeof CHANCE_STUDY }) {
  * top 10 is the model's own by chance, each with its place on +5% Chance ("Listed #9 of 30") under the chance.
  * `state` is where the morning's 9:25 order stands (lib/chance orderStateOf) and `today` whether the morning is today's:
  * with the order, the ranks, the pre-market column and the study box are that order's, and a line under the order
- * line gives the first stock's 9:25 score with what past mornings at that level showed.
+ * line gives the first stock's 9:25 score with what past mornings at that level showed, and its lead over the second.
  * Display only: nothing is ordered.
  */
 export function ChanceList({
@@ -414,7 +430,7 @@ export function ChanceList({
         </div>
       </div>
       <OrderLine picks={picks} order={order} state={state} today={today} />
-      <ScoreLine picks={picks} order={order} />
+      <ScoreLines picks={picks} order={order} />
       {result && (
         <p className="sub ch-now-status" data-testid="chance-now-status" role="status">
           {nowStatus(result)}
@@ -425,7 +441,7 @@ export function ChanceList({
       {note && (
         <p className="sub ch-note" data-testid="chance-note">
           <Info aria-hidden />
-          <span>{LIKELY_HIGH_NOTE}</span>
+          <span>{likelyHighNote(picks)}</span>
         </p>
       )}
     </section>
@@ -485,7 +501,7 @@ export function ChanceFold({
       </summary>
       <div className="ch-fold-body">
         <OrderLine picks={picks} order={order} state={state} today={false} />
-        <ScoreLine picks={picks} order={order} />
+        <ScoreLines picks={picks} order={order} />
         <PickTable picks={picks} order={order} labelledBy={id} />
       </div>
     </details>

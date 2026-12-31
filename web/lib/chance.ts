@@ -84,6 +84,14 @@ export interface ChancePick {
    * without an order.
    */
   orderScore: number | null
+  /**
+   * Percent: the middle of the day's high above the open, made at 9:25 on the order's own inputs, so it counts the
+   * pre-market trading (owner 2026-12-31). The likely high shown once a pick has it (`likelyHighPct`); null without an
+   * order or its models, when the 9:25 price is a split's, and on rows from before migration 0049.
+   */
+  orderHighMidPct: number | null
+  /** Percent: the level above the open about 1 in 10 such stocks go past, made with `orderHighMidPct`, never under it. */
+  orderHighTenthPct: number | null
 }
 
 /** One top-N group of the newest weekly test; any number is null when its mean ran over nothing. */
@@ -158,6 +166,21 @@ export const LIKELY_HIGH_NOTE =
   "Likely high is the model's middle estimate of the day's high above the open: in testing, about half went higher and half did not. For the #1 by the pre-market move it also counts that move, which came closer to the real high on 58 test mornings."
 
 /**
+ * The same note over a list whose likely highs were made at 9:25 (owner 2026-12-31, design 2026-12-31-chance-925-high):
+ * 1,195 replayed mornings, each year read by models of the years before it.
+ */
+export const LIKELY_HIGH_925_NOTE =
+  "Likely high is made again at 9:25 with the pre-market trading counted: about half of such stocks go past it, and about 1 in 10 past the second figure. On 1,195 past mornings (2022 to Oct 2026), 52% of the 9:25 order's top 10 went past the first and 13% past the second; for its first stock, selling there did no better than selling at +5%. Past days, not a forecast. Mornings without the second figure show the older estimate."
+
+/** What the second figure is: its tooltip. */
+export const HIGH_TENTH_NOTE =
+  'The level above the open that about 1 in 10 such stocks go past, made at 9:25 with the pre-market trading counted.'
+
+/** The likely-high note for a morning's list: the 9:25 one once any of its picks has that figure. */
+export const likelyHighNote = (picks: readonly Pick<ChancePick, 'orderHighMidPct'>[]): string =>
+  picks.some((p) => p.orderHighMidPct !== null) ? LIKELY_HIGH_925_NOTE : LIKELY_HIGH_NOTE
+
+/**
  * The first stock's likely high (owner 2026-12-28, from the 2026-12-08 study): ln(1 + high) = A + B ln(1 + the
  * model's estimate) + C x the pre-market move, the move clipped to [MOVE_MIN, MOVE_MAX] (the study's 1st and 99th
  * percentiles). A median regression fitted on 58 mornings (Sep 9 to Nov 30, 2026), where on the list's first stock
@@ -167,13 +190,15 @@ export const LIKELY_HIGH_NOTE =
 const FIRST_HIGH = { A: -0.0097, B: 1.1119, C: 0.1194, MOVE_MIN: -0.305, MOVE_MAX: 0.764 } as const
 
 /**
- * The likely high shown for a pick, in percent above the open: the model's own estimate, and on +5% Chance's first
- * stock (rank 1 with a priced pre-market move) the estimate that also counts the move (FIRST_HIGH), never below 0.
- * The same pick shows the same number on the Model top 10 page.
+ * The likely high shown for a pick, in percent above the open: the one made at 9:25 once it has one (owner
+ * 2026-12-31). Without it, the model's own estimate, and on +5% Chance's first stock (rank 1 with a priced pre-market
+ * move) the estimate that also counts the move (FIRST_HIGH), never below 0. The same pick shows the same number on the
+ * Model top 10 page.
  */
 export function likelyHighPct(
-  p: Pick<ChancePick, 'rank' | 'highMidPct' | 'premarketStatus' | 'premarketMove'>,
+  p: Pick<ChancePick, 'rank' | 'highMidPct' | 'premarketStatus' | 'premarketMove' | 'orderHighMidPct'>,
 ): number {
+  if (p.orderHighMidPct !== null) return p.orderHighMidPct
   if (p.rank !== 1 || p.premarketStatus !== 'priced' || p.premarketMove === null) return p.highMidPct
   const move = Math.min(Math.max(p.premarketMove, FIRST_HIGH.MOVE_MIN), FIRST_HIGH.MOVE_MAX)
   const log = FIRST_HIGH.A + FIRST_HIGH.B * Math.log1p(p.highMidPct / 100) + FIRST_HIGH.C * move
@@ -399,6 +424,48 @@ export function scoreLine(picks: ChancePick[]): string | null {
   if (score === null) return null
   const level = scoreLevelOf(score)
   return `The first stock's 9:25 score is ${oneDecimal(score).toFixed(1)}. On ${level.mornings} past mornings (2022 to Oct 2026) with a score ${level.phrase}, the first stock's high reached +5% above the open on ${level.reached5}%, +10% on ${level.reached10}% and +20% on ${level.reached20}%. Past days, not a forecast.`
+}
+
+/** A band of the first stock's lead over the second, with how those mornings went. */
+export interface LeadLevel {
+  /** The band's widest lead, in points of the 9:25 score and before rounding; the next band starts above it. */
+  upTo: number
+  /** Whether the line calls the two nearly tied. */
+  tied: boolean
+  /** How the band reads after "past mornings ". */
+  phrase: string
+  mornings: number
+  /** The percent of those mornings on which the first stock's high above the open was the bigger of the two. */
+  higher: number
+}
+
+/**
+ * How often the 9:25 order's first stock went higher than its second, by the gap between their scores (owner
+ * 2026-12-31): the 1,195 replayed mornings of SCORE_LEVELS. Up to 2 points it was about even in every year (45% to 53%),
+ * and nothing tested told the two apart (design 2026-12-31-chance-925-high). Display only: nothing here advises a trade.
+ */
+export const LEAD_LEVELS: readonly LeadLevel[] = [
+  { upTo: 2, tied: true, phrase: 'this close', mornings: 571, higher: 49 },
+  { upTo: 5, tied: false, phrase: 'with a lead of 2 to 5 points', mornings: 398, higher: 56 },
+  { upTo: Infinity, tied: false, phrase: 'with a lead of 5 points or more', mornings: 226, higher: 70 },
+]
+
+/** What the lead is and where its past mornings come from: the lead line's tooltip. */
+export const LEAD_NOTE =
+  "The lead is the gap between the first two stocks' 9:25 scores. Went higher: its day's high above the open was the bigger of the two. The past mornings are the same 1,195 replayed mornings as the score's, Jan 2022 to Oct 2026."
+
+/**
+ * How far the first stock leads the second in the 9:25 order, and how often a #1 with such a lead went higher (owner
+ * 2026-12-31); null until both have a score.
+ */
+export function leadLine(picks: ChancePick[]): string | null {
+  const first = picks.find((p) => p.orderRank === 1)
+  const second = picks.find((p) => p.orderRank === 2)
+  if (!first || !second || first.orderScore === null || second.orderScore === null) return null
+  const lead = first.orderScore - second.orderScore
+  const level = LEAD_LEVELS.find((l) => lead <= l.upTo) ?? LEAD_LEVELS[LEAD_LEVELS.length - 1]
+  const points = oneDecimal(lead) > 0 ? oneDecimal(lead).toFixed(1) : 'less than 0.1'
+  return `${first.symbol} leads ${second.symbol} by ${points} points${level.tied ? ': nearly tied' : ''}. On ${level.mornings} past mornings ${level.phrase}, the #1 went higher on ${level.higher}%.`
 }
 
 /** A folded morning's line, in parts so the count can stand out: "Top 3: " "2 of 3" " reached +5%". */

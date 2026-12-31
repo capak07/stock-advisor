@@ -4,6 +4,7 @@ import {
   CHANCE_STUDY,
   EMPTY_LINE,
   FALLBACK_LINE,
+  LIKELY_HIGH_925_NOTE,
   LIKELY_HIGH_NOTE,
   MODEL_ORDER_LINE,
   MODEL_PAGE_LINE,
@@ -34,7 +35,8 @@ const cell = (page: Page, testId: string, n: number) => page.getByTestId(testId)
  * settled outcome; `moveOf` each priced rank's move (a fraction); `shortDevOf` each rank's short-sale share above its
  * 20-session average (a fraction; none by default); `pmOf` each rank's pre-market volume ratio and range (none by
  * default); `orderOf` each rank's place in the 9:25 order, at US$1.80 (+32.4%) at 9:25 AM, the first with a score of
- * 29.5 and half a point less each place down (no order by default).
+ * 29.5 and half a point less each place down, each with a likely high of +17.1% and +70.3% as the level 1 in 10 go past
+ * (no order by default).
  */
 async function seedMorning(
   day: string,
@@ -87,6 +89,8 @@ async function seedMorning(
       orderAt: orderRank === null ? null : nyAt(day, '09:25').toISOString(),
       orderReplayed,
       orderScore: orderRank === null ? null : 30 - orderRank / 2,
+      orderHighMidPct: orderRank === null ? null : 17.1,
+      orderHighTenthPct: orderRank === null ? null : 70.3,
     })
   }
 }
@@ -398,6 +402,13 @@ test('a morning in its 9:25 order shows that order, its prices and its study, an
   expect(await rows.locator('a.sym').allTextContents()).toEqual(Array.from({ length: 10 }, (_, i) => `ZQ${30 - i}`))
   await expect(rows.first().getByTestId('chance-premarket')).toContainText('+32.4%')
   await expect(rows.first().getByTestId('chance-premarket')).toContainText('US$1.80 · 9:25 AM')
+  // the first two are half a point apart; the likely high is the one made at 9:25, with the level 1 in 10 go past
+  await expect(newest.getByTestId('chance-lead-line')).toHaveText(
+    'ZQ30 leads ZQ29 by 0.5 points: nearly tied. On 571 past mornings this close, the #1 went higher on 49%.',
+  )
+  await expect(rows.first().locator('td.ch-high')).toContainText('+17.1%')
+  await expect(newest.getByTestId('chance-high-tenth')).toHaveText(Array(10).fill('1 in 10 go past +70%'))
+  await expect(newest.getByTestId('chance-note')).toHaveText(LIKELY_HIGH_925_NOTE)
   await expect(folds(page).locator('summary')).toContainText('Top 3: 3 of 3 reached +5%')
   await expect(cell(page, 'chance-record-1', 1)).toContainText('1 of 1')
 
@@ -414,11 +425,15 @@ test('a morning in its 9:25 order shows that order, its prices and its study, an
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `at ${width}px`).toBe(0)
   }
 
-  // the Model top 10 page keeps its order and the 8:25 reading, and names the rank shown on +5% Chance
+  // the Model top 10 page keeps its order and the 8:25 reading, names the rank shown on +5% Chance and shows the same
+  // likely high for the same stock
   await page.goto('/chance-model')
   await expect(rows.first().locator('.sym')).toHaveText('ZQ1')
   await expect(rows.first().getByTestId('chance-listed-rank')).toHaveText('Listed #30 of 30')
   await expect(rows.first().getByTestId('chance-premarket')).toContainText('8:25 AM')
+  await expect(rows.first().locator('td.ch-high')).toContainText('+17.1%')
+  await expect(rows.first().getByTestId('chance-high-tenth')).toHaveText('1 in 10 go past +70%')
+  await expect(lists(page).getByTestId('chance-lead-line')).toHaveCount(0)
   await expect(page.getByTestId('chance-orders-mornings')).toHaveCount(0)
 })
 

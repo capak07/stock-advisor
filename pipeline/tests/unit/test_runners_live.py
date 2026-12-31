@@ -2,7 +2,8 @@ from datetime import date
 
 import pandas as pd
 
-from advisor.run import runner_splits
+from advisor.model.live import SPLIT_REACH
+from advisor.run import runner_splits, split_source
 from advisor.runners.live import _add_warnings
 from fakes import FakeSec
 from runner_data import filing
@@ -57,10 +58,14 @@ def test_runner_splits_reads_yahoos_split_ratios_and_names_every_symbol_it_price
     asked = []
 
     def download(tickers, start, end):
-        asked.append(sorted(tickers))
+        asked.append((sorted(tickers), start))
         return frame
 
+    expected = {"AKAN": [(date(2026, 10, 16), 0.1)], "MULN": [(date(2026, 10, 15), 2.0)], "QUIET": []}
     got = runner_splits(download, AS_OF)(["AKAN", "MULN", "QUIET", "GONE"])
-    assert asked == [["AKAN", "GONE", "MULN", "QUIET"]]
-    assert got == {"AKAN": [(date(2026, 10, 16), 0.1)], "MULN": [(date(2026, 10, 15), 2.0)], "QUIET": []}
-    assert runner_splits(None, AS_OF) is None
+    assert got == expected
+    # the portfolio's splits come from the same download, from the day asked for
+    assert split_source(download, AS_OF)(["AKAN", "MULN", "QUIET", "GONE"], date(2026, 1, 5)) == expected
+    symbols = ["AKAN", "GONE", "MULN", "QUIET"]
+    assert asked == [(symbols, AS_OF - SPLIT_REACH), (symbols, date(2026, 1, 5))]
+    assert runner_splits(None, AS_OF) is None and split_source(None, AS_OF) is None

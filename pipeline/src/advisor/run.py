@@ -10,7 +10,7 @@ import math
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -42,6 +42,7 @@ from advisor.daytrade.bars import YahooClient
 from advisor.enrich import EnrichTargets, interleave, ranked_shortlist, run_enrichment
 from advisor.flags import alpaca
 from advisor.grade import grade_stage
+from advisor.history import SplitSource
 from advisor.history import record as record_price_history
 from advisor.markets import BENCHMARKS, MARKETS, market_of
 from advisor.model.crypto import BTC, CRYPTO
@@ -285,16 +286,16 @@ def news_stage(
     return {**outcome.summary, "sentiment": sentiment}
 
 
-def runner_splits(download: Downloader | None, today: date) -> Splits | None:
-    """Yahoo's split events for the runners' warnings, as {symbol: [(day, ratio), ...]}.
+def split_source(download: Downloader | None, today: date) -> SplitSource | None:
+    """Yahoo's split events from a day to `today`, as {symbol: [(day, ratio), ...]}.
 
     Every symbol Yahoo priced has a key, with no splits too: a missing symbol was not checked.
     """
     if download is None:
         return None
 
-    def splits(symbols: Sequence[str]) -> dict[str, list[tuple[date, float]]]:
-        history = download_history(list(symbols), today - SPLIT_REACH, today, download=download)
+    def splits(symbols: Sequence[str], since: date) -> dict[str, list[tuple[date, float]]]:
+        history = download_history(list(symbols), since, today, download=download)
         found: dict[str, list[tuple[date, float]]] = {s: [] for s in symbols if s not in history.missing}
         events = history.events
         for row in events[events["split"] != 0].itertuples():
@@ -302,6 +303,12 @@ def runner_splits(download: Downloader | None, today: date) -> Splits | None:
         return found
 
     return splits
+
+
+def runner_splits(download: Downloader | None, today: date) -> Splits | None:
+    """The same events for the runners' warnings, reaching back past any filing in use."""
+    source = split_source(download, today)
+    return None if source is None else lambda symbols: source(symbols, today - SPLIT_REACH)
 
 
 def record_history(
@@ -312,8 +319,10 @@ def record_history(
     stocks: Sequence[str],
     coins: Sequence[str],
     results: Mapping[str, CollectorResult],
+    alerted: Iterable[AssetRef],
 ) -> dict:
-    """Store the dashboard's daily closes and USD/CAD (Plan 5a). Errors land in the summary.
+    """Store the dashboard's daily closes, the stock splits behind them (for the trades and the `alerted`
+    stocks) and USD/CAD (Plan 5a). Errors land in the summary.
 
     Each stock's closes come from its last 100 days of bars only: every close given is rewritten,
     and the rest of the 400-day window is there for the model's features, not the chart.
@@ -325,6 +334,7 @@ def record_history(
         return record_price_history(
             deps.conn,
             today=today,
+            now=now_utc,
             stocks=stocks,
             stock_bars=recent,
             coins=coins,
@@ -332,6 +342,8 @@ def record_history(
             valet=valet.records if valet is not None else [],
             download=deps.download,
             http=deps.http,
+            splits=split_source(deps.split_download, today),
+            alerted=alerted,
         )
     except Exception as exc:  # the price history is for the dashboard; it never fails a run
         return {"error": f"{type(exc).__name__}: {exc}"[:200]}
@@ -795,7 +807,9 @@ def execute_run(
             # Price history for the dashboard (Plan 5a), only from a run that can publish: a failed
             # run's prices may be why it failed. Its errors land in the summary, never fail the run.
             stocks = list(dict.fromkeys([*priority, *price_only, *targets.ranked_stocks, *BENCHMARKS]))
-            price_history = record_history(deps, now_utc, bars, candles, stocks, [*crypto, *alert_coins], results)
+            price_history = record_history(
+                deps, now_utc, bars, candles, stocks, [*crypto, *alert_coins], results, alerted
+            )
 
             # The holding monitor: 8-Ks, quarters, earnings dates and insider trades from enrichment,
             # then the price alerts, checked against the closes just stored. Display only: a failure
@@ -1032,6 +1046,15 @@ def _check_overdue(now: datetime) -> int:
     return 0
 
 
+def log_line(outcome: RunOutcome) -> str:
+    """The finished run in one line. The price history's lists are counts here: a split is only looked up
+    for a stock bought or with an alert, and the run log is public. `runs.summary` keeps the names."""
+    summary = dict(outcome.summary)
+    if isinstance(history := summary.get("history"), dict):
+        summary["history"] = {k: len(v) if isinstance(v, list) else v for k, v in history.items()}
+    return json.dumps({"run_id": outcome.run_id, "status": outcome.status.value, **summary})
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     now = datetime.fromisoformat(args.now) if args.now else datetime.now(UTC)
@@ -1069,7 +1092,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("Email alerts off: missing " + ", ".join(alerts.missing_settings(os.environ)))
             outcome = execute_run(deps, kind, now)
 
-    print(json.dumps({"run_id": outcome.run_id, "status": outcome.status.value, **outcome.summary}))
+    print(log_line(outcome))
     return 1 if outcome.status is RunStatus.FAILED else 0
 
 

@@ -486,7 +486,7 @@ def advise_stage(
     `summary["actions"]`; a failure is caught and returned as `model_failure`, never raised. `avoid` is
     this run's flagged stocks, by symbol: a flagged holding that isn't a Buy is sold."""
     try:
-        ledger = build_ledger(repo.load_trades(conn), repo.load_fx_rates(conn))
+        ledger = build_ledger(repo.load_counted_trades(conn), repo.load_fx_rates(conn))
         positions = ledger.positions
         days = {}
         for market in Market:

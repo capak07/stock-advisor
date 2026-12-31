@@ -38,6 +38,14 @@ from advisor.monitor.quarters import QuarterRow
 from advisor.monitor.rows import EarningsRow, FilingRow, InsiderRow, PriceAlert
 from advisor.news.stage import NewsRow, StoredNews
 from advisor.portfolio.ledger import Trade
+from advisor.portfolio.splits import (
+    Split,
+    SplitChange,
+    SplitCount,
+    StockSplits,
+    count_trades,
+    held_assets,
+)
 from advisor.recommend.verdicts import Verdict
 from advisor.screen_rank import AVOID_CHECK_MAX_AGE
 
@@ -574,15 +582,9 @@ def write_sectors(conn: psycopg.Connection, rows: Sequence[tuple[str, str, str |
 
 
 def load_held_symbols(conn: psycopg.Connection) -> set[AssetRef]:
-    rows = conn.execute(
-        "with bought as (select symbol, asset_type, sum(qty) as qty from lots"
-        "   group by symbol, asset_type),"
-        " sold as (select symbol, asset_type, sum(qty) as qty from sells"
-        "   group by symbol, asset_type)"
-        " select b.symbol, b.asset_type from bought b left join sold s using (symbol, asset_type)"
-        " where b.qty - coalesce(s.qty, 0) > 0"
-    ).fetchall()
-    return {AssetRef(r["symbol"], AssetType(r["asset_type"])) for r in rows}
+    """What the owner holds in any account, with splits counted: 110 bought and 5.5 sold is nothing left
+    after a 1-for-20."""
+    return held_assets(load_counted_trades(conn))
 
 
 def load_watchlist(conn: psycopg.Connection) -> set[AssetRef]:
@@ -1050,7 +1052,7 @@ def load_fx_rates(conn: psycopg.Connection) -> dict[date, float]:
 
 
 def load_trades(conn: psycopg.Connection) -> list[Trade]:
-    """Every buy (lots) and sell, for the ledger to put in order."""
+    """Every buy (lots) and sell as it was typed. `load_counted_trades` is what the ledger needs."""
     rows = conn.execute(
         "select 'buy' as side, account, symbol, asset_type, qty, price, currency, fx_rate_cad,"
         "   bought_at as day, pick_id from lots"
@@ -1068,6 +1070,42 @@ def load_trades(conn: psycopg.Connection) -> list[Trade]:
         )
         for r in rows
     ]
+
+
+def load_splits(conn: psycopg.Connection) -> StockSplits:
+    """Every stored stock split, by day, and the owner's own counts after them."""
+    splits = conn.execute(
+        "select symbol, day, ratio, counted from stock_splits order by symbol, day"
+    ).fetchall()
+    counts = conn.execute(
+        "select symbol, day, account, qty from split_counts order by symbol, day, account"
+    ).fetchall()
+    return StockSplits(
+        tuple(Split(r["symbol"], r["day"], r["ratio"], r["counted"]) for r in splits),
+        tuple(SplitCount(r["symbol"], r["day"], r["account"], float(r["qty"])) for r in counts),
+    )
+
+
+def write_splits(conn: psycopg.Connection, changes: Sequence[SplitChange], now: datetime) -> None:
+    """Store new splits and corrected ones. A correction updates the row it replaces, so the owner's
+    count follows a day that moved, and the row keeps the time the split was first found."""
+    for change in changes:
+        split = change.split
+        if change.was is None:
+            conn.execute(
+                "insert into stock_splits (symbol, day, ratio, counted, found_at) values (%s, %s, %s, %s, %s)",
+                (split.symbol, split.day, split.ratio, split.counted, now),
+            )
+        else:
+            conn.execute(
+                "update stock_splits set day = %s, ratio = %s, counted = %s where symbol = %s and day = %s",
+                (split.day, split.ratio, split.counted, split.symbol, change.was),
+            )
+
+
+def load_counted_trades(conn: psycopg.Connection) -> list[Trade]:
+    """Every buy and sell in today's shares, as the stored closes are (portfolio/splits.py)."""
+    return count_trades(load_trades(conn), load_splits(conn))
 
 
 def prune_daily_closes(conn: psycopg.Connection, before: date, keep: Iterable[str]) -> int:

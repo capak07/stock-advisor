@@ -17,11 +17,19 @@ run's oldest fresh closes all differ from the stored ones by one factor, the old
 are rescaled by it, so a 2-for-1 split doesn't show as a 50% drop. A lone bad quote moves one
 day, not all of them, so it changes nothing.
 
+**Splits in the trades.** Trades and alert levels stay as they were typed, so the split itself is
+stored too (`stock_splits`), for stocks ever bought, with an active alert, or with more sold than held.
+A new or corrected split and that stock's closes, downloaded again, are stored in one step: a count
+in new shares never meets a price for old ones. When the closes can't be had, neither is stored and
+the next run tries again. A move of 20% or more with no split listed is named, and that stock's
+alerts wait a run.
+
 **USD/CAD.** The Bank of Canada's daily rate, from the run's Valet call, backfilled the same way.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from statistics import median
 
@@ -36,6 +44,7 @@ from advisor.collectors.series import SeriesObservation
 from advisor.collectors.yfinance_bars import SYMBOLS_PER_DOWNLOAD, Downloader, parse_frame, to_yahoo
 from advisor.markets import BENCHMARKS, market_of
 from advisor.models import AssetRef, AssetType, DailyBar, DailyClose, Market
+from advisor.portfolio.splits import SAME_SPLIT, changes, oversold
 from advisor.prices import group_bars
 from advisor.store import repo
 
@@ -48,6 +57,10 @@ REBASE_AGREEMENT = 0.01  # days within 1% of the median ratio agree on it
 USD_CAD = "FXUSDCAD"
 COIN_WINDOW = timedelta(days=300)  # Coinbase answers at most 300 daily candles a request
 BENCHMARK_REFS = tuple(AssetRef(symbol, AssetType.STOCK) for symbol in BENCHMARKS)
+SPLIT_MOVE = 0.2  # past closes that move this much are a split's work, not a dividend's
+
+# Yahoo's split events since a day, by symbol, each [(day, ratio), ...]. A symbol without a key was not checked.
+SplitSource = Callable[[Sequence[str], date], Mapping[str, Sequence[tuple[date, float]]]]
 
 
 def currency_of(ref: AssetRef) -> str:
@@ -84,22 +97,22 @@ def rebase_factor(stored: Mapping[date, float], fresh: Sequence[DailyClose]) -> 
     return factor if len(agreeing) >= min(3, len(ratios)) else None
 
 
-def store_closes(conn: psycopg.Connection, closes: Sequence[DailyClose]) -> list[str]:
+def store_closes(conn: psycopg.Connection, closes: Sequence[DailyClose]) -> dict[str, float]:
     """Write closes, first rescaling older stored ones that Yahoo re-adjusted.
 
     A stock's rescale also rescales the prices picks and holding actions recorded for it before
     this run (`repo.rescale_refs`), so a split mid-hold isn't graded as a stop-out.
 
     All of it happens in one transaction: a rescale kept without its fresh closes would be found,
-    and applied, again by the next run. Returns the rescaled symbols.
+    and applied, again by the next run. Returns the rescaled symbols, each with its factor.
     """
     by_ref: dict[AssetRef, list[DailyClose]] = defaultdict(list)
     for close in closes:
         by_ref[close.ref].append(close)
     if not by_ref:
-        return []
+        return {}
     stored = repo.stored_closes(conn, by_ref, min(c.day for c in closes))
-    rescaled = []
+    rescaled = {}
     with conn.transaction():
         for ref, fresh in by_ref.items():
             factor = rebase_factor(stored.get(ref, {}), fresh)
@@ -107,9 +120,9 @@ def store_closes(conn: psycopg.Connection, closes: Sequence[DailyClose]) -> list
                 repo.rescale_closes(conn, ref, min(c.day for c in fresh), factor)
                 if ref.asset_type is AssetType.STOCK:  # the refs grading and trailing stops compare with
                     repo.rescale_refs(conn, ref, factor)
-                rescaled.append(ref.symbol)
+                rescaled[ref.symbol] = factor
         repo.write_daily_closes(conn, closes)
-    return sorted(rescaled)
+    return rescaled
 
 
 def backfill_starts(
@@ -145,6 +158,96 @@ def download_closes(
         frame = download(list(yahoo), min(starts[ref] for ref in batch), today + timedelta(days=1))
         closes += closes_from_bars(group_bars(parse_frame(frame, yahoo)), batch)
     return closes
+
+
+def split_refs(
+    conn: psycopg.Connection, stocks: Iterable[AssetRef], buys: Mapping[AssetRef, date], alerted: Iterable[AssetRef]
+) -> set[AssetRef]:
+    """The stocks whose splits matter: ever bought and in this run, with an active alert, or with more
+    sold than held, which is how a split nobody recorded looks."""
+    adrift = {AssetRef(symbol, AssetType.STOCK) for symbol in oversold(repo.load_counted_trades(conn))}
+    return {ref for ref in stocks if ref in buys} | {ref for ref in alerted if ref.asset_type is AssetType.STOCK} | adrift
+
+
+@dataclass
+class SplitStep:
+    """What looking for splits did, before the run's other closes are stored."""
+
+    stored: set[AssetRef] = field(default_factory=set)  # with their closes
+    held_back: set[AssetRef] = field(default_factory=set)  # found, but neither they nor the closes are stored
+    closes: int = 0
+    rescaled: dict[str, float] = field(default_factory=dict)
+    error: str | None = None  # an exception's type only: its text could name a stock, and run logs are public
+
+
+def store_splits(
+    conn: psycopg.Connection,
+    asked: set[AssetRef],
+    own: Mapping[AssetRef, Sequence[DailyClose]],
+    buys: Mapping[AssetRef, date],
+    source: SplitSource,
+    download: Downloader | None,
+    *,
+    today: date,
+    now: datetime,
+) -> SplitStep:
+    """Ask Yahoo for splits, and store each new or corrected one with that stock's closes.
+
+    The closes are downloaded again back to the first stored one. When that fails, the run's `own` do
+    if some of their days are stored, since those show how far Yahoo moved the older ones, or if none
+    are stored at all. Otherwise the stock is held back whole.
+    """
+    step = SplitStep()
+    year_ago = today - HISTORY
+    try:
+        listed = source(sorted(ref.symbol for ref in asked), min([year_ago, *(buys[r] for r in asked if r in buys)]))
+    except Exception as exc:  # what is stored stays, and the next run asks again
+        step.error = type(exc).__name__
+        return step
+    stored = repo.load_splits(conn).splits
+    found = {}
+    for ref in sorted(asked, key=lambda ref: ref.symbol):
+        # an announced split changes nothing before its day
+        if new := changes(stored, [e for e in listed.get(ref.symbol, ()) if e[0] <= today], ref.symbol):
+            found[ref] = new
+    if not found:
+        return step
+
+    earliest = repo.earliest_closes(conn, found)
+    fetched: dict[AssetRef, list[DailyClose]] = defaultdict(list)
+    if download is not None:
+        starts = {ref: min(year_ago, buys.get(ref, year_ago), earliest.get(ref, year_ago)) for ref in found}
+        try:
+            for close in download_closes(starts, today, download):
+                fetched[close.ref].append(close)
+        except Exception as exc:
+            step.error = type(exc).__name__
+    for ref, new in found.items():
+        closes = fetched.get(ref)
+        if closes is None:
+            closes = own.get(ref, ())
+            days = repo.stored_closes(conn, [ref], earliest[ref])[ref] if ref in earliest else None
+            if days is not None and not any(close.day in days for close in closes):
+                step.held_back.add(ref)
+                continue
+        with conn.transaction():
+            repo.write_splits(conn, new, now)
+            step.rescaled |= store_closes(conn, closes)
+        step.closes += len(closes)
+        step.stored.add(ref)
+    return step
+
+
+def unexplained_moves(
+    conn: psycopg.Connection, asked: Iterable[AssetRef], rescaled: Mapping[str, float], today: date
+) -> list[str]:
+    """Stocks whose past closes moved as far as a split moves them, with none listed near today."""
+    known = {split.symbol for split in repo.load_splits(conn).splits if today - split.day <= SAME_SPLIT}
+    return sorted(
+        ref.symbol
+        for ref in asked
+        if abs(rescaled.get(ref.symbol, 1.0) - 1) >= SPLIT_MOVE and ref.symbol not in known
+    )
 
 
 def coin_backfill_starts(
@@ -210,6 +313,7 @@ def record(
     conn: psycopg.Connection,
     *,
     today: date,
+    now: datetime,
     stocks: Iterable[str],
     stock_bars: Mapping[str, Sequence[DailyBar]],
     coins: Iterable[str],
@@ -217,22 +321,36 @@ def record(
     valet: Iterable[SeriesObservation],
     download: Downloader | None,
     http: httpx.Client | None,
+    splits: SplitSource | None,
+    alerted: Iterable[AssetRef],
 ) -> dict:
-    """The run's history step. A failed backfill is reported in the summary, not raised."""
+    """The run's history step. A failed backfill is reported in the summary, not raised. The splits it
+    stored, held back or missed are named there only when there are any."""
     stock_refs = [AssetRef(s, AssetType.STOCK) for s in sorted(set(stocks))]
     coin_refs = [AssetRef(c, AssetType.CRYPTO) for c in sorted(set(coins))]
     closes = closes_from_bars(stock_bars, stock_refs) + closes_from_bars(coin_bars, coin_refs)
-    rescaled = store_closes(conn, closes)
-    summary: dict = {"closes": len(closes), "backfilled": [], "fx": 0}
-
     buys = repo.first_buys(conn)
+
+    # Splits first: a stock with one is stored whole, or held back whole, and left out of the rest.
+    asked = split_refs(conn, stock_refs, buys, alerted)
+    step = SplitStep()
+    if asked and splits is not None:
+        own: dict[AssetRef, list[DailyClose]] = defaultdict(list)
+        for close in closes:
+            own[close.ref].append(close)
+        step = store_splits(conn, asked, own, buys, splits, download, today=today, now=now)
+    closes = [c for c in closes if c.ref not in step.stored | step.held_back]
+    moved = store_closes(conn, closes)
+    summary: dict = {"closes": len(closes) + step.closes, "backfilled": [], "fx": 0}
+
     watched = repo.load_watchlist(conn)
     history_refs = {*buys, *watched, *BENCHMARK_REFS}
     starts = backfill_starts(today, buys, watched, repo.earliest_closes(conn, history_refs))
+    starts = {ref: start for ref, start in starts.items() if ref not in step.held_back}
     if starts and download is not None:
         try:
             fetched = download_closes(starts, today, download)
-            rescaled += store_closes(conn, fetched)
+            moved |= store_closes(conn, fetched)
             got = {c.ref for c in fetched}
             summary["backfilled"] = sorted(ref.symbol for ref in got)
             if missing := sorted(ref.symbol for ref in starts if ref not in got):
@@ -268,6 +386,14 @@ def record(
         except Exception as exc:
             summary["fx_error"] = f"{type(exc).__name__}: {exc}"[:200]
     summary["fx"] = len({day for day, _ in rates})
-    summary["rescaled"] = sorted(set(rescaled))
+    summary["rescaled"] = sorted({*moved, *step.rescaled})
+    waiting = unexplained_moves(conn, asked - step.stored, moved, today)
+    for key, refs in (("splits", step.stored), ("splits_held_back", step.held_back)):
+        if refs:
+            summary[key] = sorted(ref.symbol for ref in refs)
+    if waiting:
+        summary["splits_waiting"] = waiting
+    if step.error is not None:
+        summary["splits_error"] = step.error
     summary["pruned"] = repo.prune_daily_closes(conn, today - KEEP, BENCHMARKS)
     return summary

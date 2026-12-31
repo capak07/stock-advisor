@@ -27,6 +27,7 @@ from advisor.models import (
 from advisor.monitor.quarters import QuarterRow
 from advisor.monitor.rows import EarningsRow, FilingRow, InsiderRow
 from advisor.news.stage import NewsRow, StoredNews
+from advisor.portfolio.splits import Split, SplitChange, SplitCount, StockSplits
 from advisor.recommend.verdicts import Verdict
 from advisor.store import repo
 from fakes import FakeCollector, info
@@ -177,6 +178,42 @@ def test_load_held_symbols_nets_sells(db):
         AssetRef("AAPL", AssetType.STOCK),
         AssetRef("BTC", AssetType.CRYPTO),
     }
+
+
+def add_trades(db, *trades):
+    for table, account, symbol, qty, day in trades:
+        db.execute(
+            f"insert into {table} (account, symbol, asset_type, qty, price, currency, fx_rate_cad,"
+            f" {'bought_at' if table == 'lots' else 'sold_at'}) values (%s, %s, 'stock', %s, 1, 'USD', 1.37, %s)",
+            (account, symbol, qty, day),
+        )
+
+
+@pytest.mark.parametrize(("ratio", "bought", "sold", "held"), [
+    (0.05, 110, 5.5, False),  # 1-for-20: the 5.5 left were all sold
+    (10, 10, 50, True),  # 10-for-1: 50 of the 100 were sold
+])
+def test_held_symbols_count_splits(db, ratio, bought, sold, held):
+    add_trades(db, ("lots", "tfsa", "XYZ", bought, "2026-01-05"), ("sells", "tfsa", "XYZ", sold, "2026-01-20"))
+    repo.write_splits(db, [SplitChange(Split("XYZ", date(2026, 1, 12), ratio, True), None)], NOW)
+    assert repo.load_held_symbols(db) == ({AssetRef("XYZ", AssetType.STOCK)} if held else set())
+
+
+def test_a_stock_sold_in_one_account_and_held_in_another_is_held(db):
+    add_trades(db, ("lots", "tfsa", "XYZ", 5, "2026-01-05"), ("lots", "rrsp", "XYZ", 5, "2026-01-05"),
+               ("sells", "tfsa", "XYZ", 5, "2026-01-20"))
+    assert repo.load_held_symbols(db) == {AssetRef("XYZ", AssetType.STOCK)}
+
+
+def test_a_splits_first_day_found_is_kept_when_its_day_moves(db):
+    first = Split("XYZ", date(2026, 1, 12), 0.05, True)
+    moved = Split("XYZ", date(2026, 1, 13), 0.05, True)
+    repo.write_splits(db, [SplitChange(first, None)], NOW)
+    db.execute("insert into split_counts (symbol, day, account, qty) values ('XYZ', '2026-01-12', 'tfsa', 6)")
+    repo.write_splits(db, [SplitChange(moved, first.day)], NOW + timedelta(days=1))
+    found = repo.load_splits(db)
+    assert found == StockSplits((moved,), (SplitCount("XYZ", date(2026, 1, 13), "tfsa", 6.0),))
+    assert db.execute("select found_at from stock_splits").fetchone()["found_at"] == NOW
 
 
 def test_load_watchlist(db):

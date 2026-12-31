@@ -663,7 +663,7 @@ def _advise(monkeypatch, latest_exit_check, configs: dict) -> tuple[dict, list]:
     ledger = SimpleNamespace(positions=[position], losses=[], problems=[])
     monkeypatch.setattr(stage, "build_ledger", lambda trades, rates: ledger)
     for name, value in {
-        "load_trades": [], "load_fx_rates": {}, "latest_fx_rate": 1.4, "previous_trailing_stops": {},
+        "load_counted_trades": [], "load_fx_rates": {}, "latest_fx_rate": 1.4, "previous_trailing_stops": {},
         "load_picks": {}, "fee_settings": (0.0, 0.0),
     }.items():
         monkeypatch.setattr(repo, name, lambda *a, value=value, **k: value)

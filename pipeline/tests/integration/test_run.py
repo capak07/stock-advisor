@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import math
 from datetime import UTC, date, datetime, timedelta
 
@@ -978,6 +979,29 @@ def test_a_run_stores_closes_for_holdings_watchlist_shortlist_and_benchmarks(db,
     assert outcome.summary["history"] == {
         "closes": 630, "backfilled": [], "fx": 0, "rescaled": [], "pruned": 0,
     }  # no backfill: these tests leave the Yahoo download off
+
+
+def test_nothing_the_run_prints_names_a_split_stock(db, tmp_path):
+    # The Actions log is public, and a split is only looked up for stocks bought or with an alert.
+    hold(db, "XYZ")
+
+    def split_download(tickers, start, end):
+        if "XYZ" not in tickers:
+            return None
+        columns = pd.MultiIndex.from_product([["XYZ"], ["Open", "High", "Low", "Close", "Volume", "Stock Splits"]])
+        return pd.DataFrame([[9, 9, 9, 9.0, 100, 0.05]], index=pd.DatetimeIndex(["2026-10-12"]), columns=columns)
+
+    deps = dataclasses.replace(make_deps(db, tmp_path), split_download=split_download)
+    outcome = execute_run(deps, RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+
+    stored = run_row(db, outcome.run_id)["summary"]["history"]
+    assert stored["splits"] == ["XYZ"]
+    line = run.log_line(outcome)
+    printed = json.loads(line)
+    assert (printed["run_id"], printed["status"]) == (outcome.run_id, "success")
+    assert printed["history"] == {**stored, "backfilled": 0, "rescaled": 0, "splits": 1}
+    assert "XYZ" not in line
+    assert outcome.summary["history"]["splits"] == ["XYZ"]  # the summary itself is left as it was
 
 
 def test_held_coins_get_coinbase_closes_in_usd(db, tmp_path):

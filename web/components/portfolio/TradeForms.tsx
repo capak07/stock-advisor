@@ -10,6 +10,7 @@ import { useToast } from '@/components/Toast'
 import { shortDay } from '@/lib/dates'
 import { fmtMoney, fmtQty, plainNumber } from '@/lib/format'
 import { FxRates, type FxRate } from '@/lib/portfolio/lookup'
+import { factorAfter, splitHint, type Split } from '@/lib/portfolio/splits'
 import { ACCOUNTS, ACCOUNT_LABELS, TAXABLE } from '@/lib/portfolio/types'
 import type { Account, Trade } from '@/lib/portfolio/types'
 import type { TradeLine } from '@/lib/portfolio/trade-list'
@@ -92,7 +93,12 @@ export interface BuyInitial {
   pickId: number
 }
 
-export function BuyForm({ rates, today, onDone, onCancel, initial }: FormProps & { initial?: BuyInitial }) {
+/** The stored splits, for the line under a date from before one. */
+interface WithSplits {
+  splits: readonly Split[]
+}
+
+export function BuyForm({ rates, splits, today, onDone, onCancel, initial }: FormProps & WithSplits & { initial?: BuyInitial }) {
   const [state, action, pending] = useActionState<FormState, FormData>(addBuy, {})
   const { error, touch, editedSince } = useFieldErrors(state)
   useDone(state, onDone)
@@ -108,6 +114,7 @@ export function BuyForm({ rates, today, onDone, onCancel, initial }: FormProps &
   const boc = useBocRate(rates, day)
   // The unlisted-symbol question stands until the symbol changes.
   const askConfirm = state.confirm && !editedSince('symbol') ? state.confirm : null
+  const hint = account === 'crypto' ? null : splitHint(splits, normalizeSymbol(symbol), day)
   // Changing the symbol makes it another buy, no longer the pick's.
   const linked = initial && normalizeSymbol(symbol) === initial.symbol ? initial : null
 
@@ -183,7 +190,7 @@ export function BuyForm({ rates, today, onDone, onCancel, initial }: FormProps &
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Date" error={error('day')}>
+          <Field label="Date" error={error('day')} hint={hint}>
             <input
               className="input num-input"
               type="date"
@@ -271,14 +278,14 @@ function SellForm({ options, rates, today, onDone, onCancel }: FormProps & { opt
   const [rate, setRate] = useState<string | null>(null)
   const boc = useBocRate(rates, day)
   const usd = option?.currency === 'USD'
+  const hint = option ? splitHint(option.splits, option.symbol, day) : null
 
   const q = parseAmount(qty)
   const p = parseAmount(price)
   const r = usd ? parseAmount(rate ?? boc.rate) : 1
-  const gain =
-    option && q !== null && p !== null && r !== null && q > 0 && q <= option.qty + 1e-9
-      ? q * p * r - (option.costCad * q) / option.qty
-      : null
+  // the share of the holding this sells: typed in the shares of its day, held in today's
+  const part = option && q !== null ? (q * factorAfter(option.splits, day)) / option.qty : null
+  const gain = option && part !== null && part > 0 && part <= 1 + 1e-6 && p !== null && r !== null ? q! * p * r - option.costCad * part : null
 
   return (
     <form action={action} style={{ display: 'contents' }} noValidate>
@@ -332,7 +339,7 @@ function SellForm({ options, rates, today, onDone, onCancel }: FormProps & { opt
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Date" error={error('day')}>
+          <Field label="Date" error={error('day')} hint={hint}>
             <input
               className="input num-input"
               type="date"
@@ -390,10 +397,11 @@ function SellForm({ options, rates, today, onDone, onCancel }: FormProps & { opt
 export function EditTradeForm({
   line,
   rates,
+  splits,
   today,
   onDone,
   onCancel,
-}: FormProps & { line: TradeLine }) {
+}: FormProps & WithSplits & { line: TradeLine }) {
   const [state, action, pending] = useActionState<FormState, FormData>(updateTrade, {})
   const { error, touch, editedSince } = useFieldErrors(state)
   useDone(state, onDone)
@@ -408,6 +416,7 @@ export function EditTradeForm({
   const [confirmed, setConfirmed] = useState(false)
   const currency = buy ? tradeCurrency(account === 'crypto' ? 'crypto' : 'stock', normalizeSymbol(symbol)) : line.currency
   const boc = useBocRate(rates, day)
+  const hint = account === 'crypto' ? null : splitHint(splits, normalizeSymbol(symbol), day)
   const askConfirm = state.confirm && !editedSince('symbol') ? state.confirm : null
 
   return (
@@ -481,7 +490,7 @@ export function EditTradeForm({
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Date" error={error('day')}>
+          <Field label="Date" error={error('day')} hint={hint}>
             <input
               className="input num-input"
               type="date"
@@ -555,13 +564,14 @@ export function EditTradeForm({
 export function TradeButtons({
   sellable,
   rates,
+  splits,
   today,
   existing,
-}: {
+}: WithSplits & {
   sellable: SellOption[]
   rates: FxRate[]
   today: string
-  /** Trades already recorded, so an import can skip them. */
+  /** Trades already recorded, as typed, so an import can skip them. */
   existing: Trade[]
 }) {
   const toast = useToast()
@@ -599,7 +609,7 @@ export function TradeButtons({
         </button>
       </div>
       <Drawer id="buy-drawer" title="Add a buy" open={open === 'buy'} onClose={close}>
-        <BuyForm key={`buy-${round}`} rates={rates} today={today} onDone={done} onCancel={close} />
+        <BuyForm key={`buy-${round}`} rates={rates} splits={splits} today={today} onDone={done} onCancel={close} />
       </Drawer>
       <Drawer id="sell-drawer" title="Add a sell" open={open === 'sell'} onClose={close}>
         <SellForm key={`sell-${round}`} options={sellable} rates={rates} today={today} onDone={done} onCancel={close} />

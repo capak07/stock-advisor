@@ -2,6 +2,7 @@
  * CHECK constraints are the last line. */
 
 import { QTY_EPSILON } from './portfolio/ledger'
+import { factorAfter, type SplitEvent } from './portfolio/splits'
 import { ACCOUNTS, ACCOUNT_LABELS } from './portfolio/types'
 import type { Account, AssetType, Currency } from './portfolio/types'
 import { fmtQty } from './format'
@@ -102,8 +103,11 @@ export interface Held {
   account: Account
   symbol: string
   assetType: AssetType
+  /** In today's shares. */
   qty: number
   openedOn: string
+  /** Its splits since it was opened. */
+  splits: readonly SplitEvent[]
 }
 
 export interface SellInput extends Common {
@@ -113,6 +117,10 @@ export interface SellInput extends Common {
   currency: Currency
 }
 
+/** The form shows a quantity to 8 decimals, so one typed from it can be half of the last one off. */
+const SHOWN = 0.5e-8 + QTY_EPSILON
+
+/** A sell typed in the shares of its own day, checked against what is held in today's. */
 export function parseSell(
   form: Record<string, string>,
   held: readonly Held[],
@@ -126,8 +134,16 @@ export function parseSell(
   }
   const currency = tradeCurrency(position.assetType, position.symbol)
   const rest = common(form, today, currency, errors)
-  if (rest && rest.qty > position.qty + QTY_EPSILON) {
-    errors.qty = `You hold ${fmtQty(position.qty)} in your ${ACCOUNT_LABELS[position.account]}.`
+  if (rest) {
+    const factor = factorAfter(position.splits, rest.day)
+    const over = rest.qty * factor - position.qty
+    const shown = SHOWN * Math.max(1, factor)
+    if (over > shown) {
+      const then = factor === 1 ? '' : `, ${fmtQty(position.qty / factor)} of that day's shares`
+      errors.qty = `You hold ${fmtQty(position.qty)} in your ${ACCOUNT_LABELS[position.account]}${then}.${
+        position.splits.length > 0 ? ' If the split was counted wrong, correct the count on My Portfolio.' : ''
+      }`
+    } else if (over >= -shown) rest.qty = position.qty / factor // all of it: nothing is left behind
   }
   if (rest && rest.day < position.openedOn) errors.day = `That's before you bought it, on ${longDay(position.openedOn)}.`
   if (!rest || Object.keys(errors).length > 0) return { errors }

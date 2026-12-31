@@ -6,8 +6,9 @@ import { dayReturn, type DayReturn } from './day-return'
 import { buildLedger, positionKey } from './ledger'
 import type { FxRate, FxRates, PriceBook } from './lookup'
 import { PERIODS, growth, periodReturns, type Period, type PeriodReturns } from './returns'
+import { splitsOf, type SplitEvent } from './splits'
 import { ACCOUNT_LABELS, assetKey } from './types'
-import type { Account, AssetType, Close, Currency, Market, Trade } from './types'
+import type { Account, AssetType, Close, CountedTrade, Currency, Market } from './types'
 import {
   breakdown,
   byRisk,
@@ -43,6 +44,8 @@ export interface HoldingRow {
   priceMove: PriceDirection | null
   /** Today's return (`dayReturn`); null without the prices to compare. */
   today: DayReturn | null
+  /** Its splits since it was opened. */
+  splits: SplitEvent[]
 }
 
 /** What the sell form offers: each open position at average cost. */
@@ -56,6 +59,8 @@ export interface SellOption {
   currency: Currency
   /** The latest stored close in the trade currency, or null when there's none (or, for a coin, no rate). */
   lastClose: Close | null
+  /** Its splits since it was opened. */
+  splits: SplitEvent[]
 }
 
 export interface PortfolioView {
@@ -75,7 +80,9 @@ export interface PortfolioView {
 }
 
 export interface PortfolioInputs {
-  trades: Trade[]
+  trades: CountedTrade[]
+  /** The splits counted in them. */
+  events: readonly SplitEvent[]
   prices: PriceBook
   fx: FxRates
   names: Map<string, string>
@@ -115,7 +122,7 @@ export function priceMove(p: { assetType: AssetType; symbol: string }, prices: P
 
 /** Everything the portfolio page shows: values, returns, the model's actions and the checks (spec §7, §9). */
 export function portfolioView(
-  { trades, prices, fx, names, guideline, actions, sectors }: PortfolioInputs,
+  { trades, events, prices, fx, names, guideline, actions, sectors }: PortfolioInputs,
   today: string,
 ): PortfolioView {
   const ledger = buildLedger(trades, fx)
@@ -151,6 +158,7 @@ export function portfolioView(
       notes,
       priceMove: priceMove(h, prices, fx),
       today: dayReturn(h, prices.latest(asset), prices.previous(asset), fx.latest()?.usdCad ?? null),
+      splits: splitsOf(events, h),
     }
   })
 
@@ -185,6 +193,7 @@ export function portfolioView(
         costCad: p.costCad,
         currency: tradeCurrency(p.assetType, p.symbol),
         lastClose: lastClose(p, prices, fx),
+        splits: splitsOf(events, p),
       })),
   }
 }

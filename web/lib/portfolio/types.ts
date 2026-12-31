@@ -33,6 +33,15 @@ export interface Trade {
   day: string
 }
 
+/**
+ * A trade with its stock's splits counted: quantity and price in today's shares, as Yahoo's closes are. Only
+ * `countTrades` (lib/portfolio/splits.ts) makes one, so whatever values trades can't be given them as typed.
+ */
+export type CountedTrade<T extends Trade = Trade> = T & {
+  /** Today's shares per share typed. */
+  factor: number
+}
+
 /** A trade as stored: its row id in `lots` or `sells`, for the trade list's Edit and Delete. */
 export interface RecordedTrade extends Trade {
   id: number

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Sale, Trade } from './types'
+import type { CountedTrade, Sale } from './types'
 import { superficialLossWarnings, tfsaWarnings } from './warnings'
 
 const TODAY = '2026-10-16'
@@ -46,8 +46,8 @@ describe('tfsaWarnings', () => {
 describe('superficialLossWarnings', () => {
   const coin = { account: 'crypto' as const, symbol: 'ETH', assetType: 'crypto' as const }
   const loss = sale({ ...coin, day: '2026-10-03', gainCad: -540 })
-  const trade = (over: Partial<Trade>): Trade => ({
-    side: 'buy', ...coin, qty: 1, price: 4000, currency: 'CAD', fxRateCad: null, day: '2026-06-01', ...over,
+  const trade = (over: Partial<CountedTrade>): CountedTrade => ({
+    side: 'buy', ...coin, qty: 1, price: 4000, currency: 'CAD', fxRateCad: null, day: '2026-06-01', factor: 1, ...over,
   })
 
   it('names the window after a loss in a taxable account', () => {

@@ -14,7 +14,7 @@ import { verdictHorizon, type Verdict } from '../verdicts'
 import { fetchAll, must } from './fetch'
 import { liveQuotes } from './quotes'
 import type { Catalyst, Factor, Style } from './picks'
-import { loadFx, loadTrades, type AssetRef } from './portfolio'
+import { loadBook, loadFx, type AssetRef } from './portfolio'
 import { lastPublishedRun } from './runs'
 import { isListedStock } from './symbols'
 
@@ -123,7 +123,7 @@ export async function loadTicker(supabase: Supabase, ref: AssetRef): Promise<Tic
   // the headlines follow the run whose counts are shown, so the run comes first
   const run = await lastPublishedRun(supabase)
   const newsSince = headlineSince(run, new Date())
-  const [info, closes, fx, headlines, watch, trades] = await Promise.all([
+  const [info, closes, fx, headlines, watch, { trades }] = await Promise.all([
     supabase.from('symbols').select('name, market, exchange, active').eq('asset_type', ref.assetType).eq('symbol', ref.symbol).limit(1),
     fetchAll((from, to) =>
       supabase
@@ -146,7 +146,7 @@ export async function loadTicker(supabase: Supabase, ref: AssetRef): Promise<Tic
       .order('id', { ascending: false })
       .limit(MAX_HEADLINES),
     supabase.from('watchlist').select('symbol').eq('asset_type', ref.assetType).eq('symbol', ref.symbol).limit(1),
-    loadTrades(supabase, ref),
+    loadBook(supabase, ref),
   ])
   const live = await liveQuotes()
 

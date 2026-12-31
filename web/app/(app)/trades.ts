@@ -2,10 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { todayInToronto } from '@/lib/dates'
-import { loadFx, loadTrades } from '@/lib/data/portfolio'
+import { loadBook, loadFx } from '@/lib/data/portfolio'
 import { isListedStock } from '@/lib/data/symbols'
 import { fmtQty } from '@/lib/format'
 import { buildLedger, positionKey } from '@/lib/portfolio/ledger'
+import { splitsOf } from '@/lib/portfolio/splits'
 import { buyChangedAsset, problemsOfAdding, replaceTrade } from '@/lib/portfolio/trade-list'
 import { ACCOUNT_LABELS } from '@/lib/portfolio/types'
 import type { RecordedTrade } from '@/lib/portfolio/types'
@@ -97,8 +98,8 @@ export async function updateTrade(_: FormState, form: FormData): Promise<FormSta
     return failed("That trade can't be edited.")
   }
   const supabase = await createClient()
-  const [trades, fx] = await Promise.all([loadTrades(supabase), loadFx(supabase)])
-  const current = trades.find((t) => t.side === side && t.id === id)
+  const [{ typed, splits }, fx] = await Promise.all([loadBook(supabase), loadFx(supabase)])
+  const current = typed.find((t) => t.side === side && t.id === id)
   if (!current) return failed(`That ${side === 'buy' ? 'buy' : 'sell'} was already gone.`)
 
   if (side === 'sell') {
@@ -153,7 +154,7 @@ export async function updateTrade(_: FormState, form: FormData): Promise<FormSta
           day: buy.day,
           fxRateCad: current.currency === 'USD' ? rate : null,
         }
-  const check = replaceTrade(trades, next, fx)
+  const check = replaceTrade(typed, next, splits, fx)
   if ('error' in check) return failed(check.error)
 
   const shared = {
@@ -195,8 +196,8 @@ export async function updateTrade(_: FormState, form: FormData): Promise<FormSta
 /** Add a sell (a `sells` row), checked against what the ledger says is held. */
 export async function addSell(_: FormState, form: FormData): Promise<FormState> {
   const supabase = await createClient()
-  const [trades, fx] = await Promise.all([loadTrades(supabase), loadFx(supabase)])
-  const held = buildLedger(trades, fx).positions.map((p) => ({ ...p, key: positionKey(p) }))
+  const [{ typed, trades, splits, events }, fx] = await Promise.all([loadBook(supabase), loadFx(supabase)])
+  const held = buildLedger(trades, fx).positions.map((p) => ({ ...p, key: positionKey(p), splits: splitsOf(events, p) }))
   const parsed = parseSell(formFields(form), held, todayInToronto())
   if ('errors' in parsed) return { errors: parsed.errors, at: Date.now() }
   const sell = parsed.input
@@ -209,7 +210,7 @@ export async function addSell(_: FormState, form: FormData): Promise<FormState> 
     }
   }
   const fxRateCad = sell.currency === 'USD' ? rate : null
-  const [problem] = problemsOfAdding(trades, [{ ...sell, side: 'sell', fxRateCad }], fx)
+  const [problem] = problemsOfAdding(typed, [{ ...sell, side: 'sell', fxRateCad }], splits, fx)
   if (problem !== undefined) return failed(problem)
 
   const { error } = await supabase.from('sells').insert({

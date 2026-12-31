@@ -10,7 +10,7 @@ import { marketOf } from '../symbols'
 import type { Supabase } from '../supabase/server'
 import { withQuotes } from '../quotes'
 import { fetchAll, must } from './fetch'
-import { loadCloses, loadFx, loadTrades } from './portfolio'
+import { loadBook, loadCloses, loadFx } from './portfolio'
 import { liveQuotes } from './quotes'
 import { runById } from './runs'
 import { loadSettings } from './settings'
@@ -97,7 +97,7 @@ export async function loadInvestData(supabase: Supabase): Promise<InvestData | n
   const run = await runById(supabase, newest[0].run_id)
   if (!run) return null
 
-  const [predictions, features, coinPredictions, coinFeatures, settings, trades, fx, models] = await Promise.all([
+  const [predictions, features, coinPredictions, coinFeatures, settings, { trades }, fx, models] = await Promise.all([
     fetchAll((from, to) =>
       supabase
         .from('predictions')
@@ -139,7 +139,7 @@ export async function loadInvestData(supabase: Supabase): Promise<InvestData | n
         .range(from, to),
     ) as Promise<CoinFeature[]>,
     loadSettings(supabase),
-    loadTrades(supabase),
+    loadBook(supabase),
     loadFx(supabase),
     supabase
       .from('models')

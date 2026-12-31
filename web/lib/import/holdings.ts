@@ -7,6 +7,7 @@
 import { shortDay } from '../dates'
 import { fmtQty } from '../format'
 import { positionKey, QTY_EPSILON } from '../portfolio/ledger'
+import { factorAfter, type SplitEvent } from '../portfolio/splits'
 import { ACCOUNT_LABELS } from '../portfolio/types'
 import type { Account, AssetType, Close, Trade } from '../portfolio/types'
 import { isValidSymbol, normalizeSymbol, tradeCurrency } from '../symbols'
@@ -26,10 +27,13 @@ export interface HeldPosition {
   account: Account
   assetType: AssetType
   symbol: string
+  /** In today's shares. */
   qty: number
   costCad: number
   /** The latest stored close, in the asset's trade currency, or null when none is stored. */
   lastClose: Close | null
+  /** Its splits since it was opened: a report from before one lists the old shares. */
+  splits: readonly SplitEvent[]
 }
 
 export interface ReportOptions {
@@ -173,7 +177,7 @@ export function readHoldingsReport(rows: readonly (readonly string[])[], options
     if (old) return error(old)
 
     const before = held.get(r.key)
-    const heldQty = before?.qty ?? 0
+    const heldQty = before ? before.qty / factorAfter(before.splits, p.day) : 0
     const ready = (trade: ImportTrade, reason: string): ImportRow => {
       const missing = noRate(trade)
       return missing ? error(missing) : { line: r.line, status: 'ready', reason, trade }
@@ -211,7 +215,10 @@ export function readHoldingsReport(rows: readonly (readonly string[])[], options
     else if (close.currency !== currency) {
       error(`${label(p)} is not in the report and its last close is in ${close.currency}, not ${currency}: add its sell under Sell.`)
     } else {
-      const trade: ImportTrade = { side: 'sell', account: p.account, symbol: p.symbol, assetType: p.assetType, qty: p.qty, price: close.close, day: reportDay, fxRate: null }
+      const factor = factorAfter(p.splits, reportDay)
+      const trade: ImportTrade = {
+        side: 'sell', account: p.account, symbol: p.symbol, assetType: p.assetType, qty: p.qty / factor, price: close.close * factor, day: reportDay, fxRate: null,
+      }
       const missing = noRate(trade)
       if (missing) error(missing)
       else out.push({ line: null, status: 'ready', reason: `Not in the report: sold at the last close (${shortDay(close.day)}).`, trade })

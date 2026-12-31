@@ -1,7 +1,7 @@
 import { QTY_EPSILON, inOrder, tradeCad } from './ledger'
 import type { FxRates, PriceBook } from './lookup'
 import { assetKey } from './types'
-import type { Trade } from './types'
+import type { CountedTrade } from './types'
 
 /** The two benchmarks. Their closes also give the days returns are measured on, so a Refresh prices them too. */
 export const BENCHMARK_SYMBOLS = { xiu: 'XIU.TO', spy: 'SPY' } as const
@@ -21,7 +21,7 @@ export interface Growth {
 }
 
 /** The days to measure on: the benchmarks' trading days, else the held assets', from the first buy on. */
-function tradingDays(trades: readonly Trade[], prices: PriceBook, start: string): string[] {
+function tradingDays(trades: readonly CountedTrade[], prices: PriceBook, start: string): string[] {
   const pick = (keys: string[]) =>
     [...new Set(keys.flatMap((key) => prices.days(key)))].filter((day) => day >= start).sort()
   const benchmarkDays = pick([BENCHMARKS.xiu, BENCHMARKS.spy])
@@ -37,7 +37,7 @@ function tradingDays(trades: readonly Trade[], prices: PriceBook, start: string)
  * its first close an asset is valued at that first close, so a coin bought before its stored history
  * begins shows its gain on the buy day instead of as one day's jump when the history starts.
  */
-export function growth(trades: readonly Trade[], prices: PriceBook, fx: FxRates): Growth | null {
+export function growth(trades: readonly CountedTrade[], prices: PriceBook, fx: FxRates): Growth | null {
   const ordered = inOrder(trades)
   if (ordered.length === 0) return null
   const days = tradingDays(ordered, prices, ordered[0].day)

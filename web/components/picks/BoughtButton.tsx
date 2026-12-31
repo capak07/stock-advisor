@@ -5,11 +5,22 @@ import { Drawer } from '@/components/Drawer'
 import { BuyForm, type BuyInitial } from '@/components/portfolio/TradeForms'
 import { useToast } from '@/components/Toast'
 import type { FxRate } from '@/lib/portfolio/lookup'
+import type { Split } from '@/lib/portfolio/splits'
 
 const OpenBuy = createContext<((initial: BuyInitial) => void) | null>(null)
 
 /** One buy drawer for the page's "I bought this" buttons, with the rates the form needs. */
-export function PickBuyDrawer({ rates, today, children }: { rates: FxRate[]; today: string; children: React.ReactNode }) {
+export function PickBuyDrawer({
+  rates,
+  splits,
+  today,
+  children,
+}: {
+  rates: FxRate[]
+  splits: readonly Split[]
+  today: string
+  children: React.ReactNode
+}) {
   const toast = useToast()
   const [initial, setInitial] = useState<BuyInitial | null>(null)
   const [open, setOpen] = useState(false)
@@ -32,7 +43,7 @@ export function PickBuyDrawer({ rates, today, children }: { rates: FxRate[]; tod
     <OpenBuy.Provider value={show}>
       {children}
       <Drawer id="buy-drawer" title="Add a buy" open={open} onClose={close}>
-        {initial && <BuyForm key={round} rates={rates} today={today} onDone={done} onCancel={close} initial={initial} />}
+        {initial && <BuyForm key={round} rates={rates} splits={splits} today={today} onDone={done} onCancel={close} initial={initial} />}
       </Drawer>
     </OpenBuy.Provider>
   )

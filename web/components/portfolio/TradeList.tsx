@@ -9,13 +9,14 @@ import { useToast } from '@/components/Toast'
 import { longDay } from '@/lib/dates'
 import { fmtAmount, fmtPrice, fmtQty } from '@/lib/format'
 import type { FxRate } from '@/lib/portfolio/lookup'
+import type { Split } from '@/lib/portfolio/splits'
 import type { TradeLine } from '@/lib/portfolio/trade-list'
 import { ACCOUNT_LABELS } from '@/lib/portfolio/types'
 
 const LATEST = 10
 
 /** Every buy and sell, newest first, each with Edit and Delete. */
-export function TradeList({ lines, rates, today }: { lines: TradeLine[]; rates: FxRate[]; today: string }) {
+export function TradeList({ lines, rates, splits, today }: { lines: TradeLine[]; rates: FxRate[]; splits: readonly Split[]; today: string }) {
   const toast = useToast()
   const [all, setAll] = useState(false)
   const [asking, setAsking] = useState<string | null>(null)
@@ -138,6 +139,7 @@ export function TradeList({ lines, rates, today }: { lines: TradeLine[]; rates: 
             key={editing.key}
             line={editing}
             rates={rates}
+            splits={splits}
             today={today}
             onCancel={() => setEditing(null)}
             onDone={(message) => {

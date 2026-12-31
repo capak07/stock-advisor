@@ -211,7 +211,7 @@ describe('refreshPrices', () => {
         ['stock:SPY', day([670, 680], 'USD')],
       ]),
     )
-    const buy = { side: 'buy' as const, account: 'tfsa' as const, ...RY, qty: 1, price: 270, currency: 'CAD' as const, fxRateCad: null, day: '2026-10-26' }
+    const buy = { side: 'buy' as const, account: 'tfsa' as const, ...RY, qty: 1, price: 270, currency: 'CAD' as const, fxRateCad: null, day: '2026-10-26', factor: 1 }
     const fresh = await refreshPrices([RY], fake, NOW)
     const live = withQuotes(book, decodeQuotes(fresh.cookie!, NOW))
     const g = growth([buy], live, new FxRates([{ day: '2026-10-26', usdCad: 1.4 }]))!

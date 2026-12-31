@@ -27,6 +27,7 @@ async function portfolioValue(supabase: Supabase): Promise<number | null> {
   const { totals } = portfolioView(
     {
       trades: data.trades,
+      events: data.events,
       prices: data.prices,
       fx: data.fx,
       names: data.names,

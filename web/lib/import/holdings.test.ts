@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { SplitEvent } from '../portfolio/splits'
 import type { Trade } from '../portfolio/types'
 import { parseCsv } from './csv'
 import { isHoldingsReport, readHoldingsReport, type HeldPosition } from './holdings'
@@ -18,6 +19,7 @@ const read = (lines: string[], held: HeldPosition[] = [], rateFrom: string | nul
 const holding = (p: Partial<HeldPosition> & Pick<HeldPosition, 'account' | 'symbol' | 'qty' | 'costCad'>): HeldPosition => ({
   assetType: p.account === 'crypto' ? 'crypto' : 'stock',
   lastClose: null,
+  splits: [],
   ...p,
 })
 
@@ -154,6 +156,36 @@ describe('readHoldingsReport', () => {
       ['duplicate', 'No change since it was recorded.', null],
       ['duplicate', 'No change since it was recorded.', null],
     ])
+  })
+
+  describe('from before a split', () => {
+    // 110 held on the report's day, Oct 9; a 1-for-20 split on Oct 12; 5.5 held now
+    const split: SplitEvent = { symbol: 'VEEA', day: '2026-10-12', ratio: 0.05, counted: true, account: 'tfsa', before: 110, after: 5.5, yahoo: 5.5, corrected: false, factor: 0.05 }
+    const now = holding({ account: 'tfsa', symbol: 'VEEA', qty: 5.5, costCad: 900, splits: [split], lastClose: { day: '2026-10-26', close: 100, currency: 'USD' } })
+    const of = (row: string) => row.replace('10/27/2026', '10/09/2026')
+
+    it('compares with what was held that day', () => {
+      const same = read([of(VEEA.replace('118', '110'))], [now])
+      expect(same.map((r) => [r.status, r.reason, r.trade])).toEqual([['duplicate', 'No change since it was recorded.', null]])
+      const [up] = read([of(VEEA)], [now])
+      expect([up.status, up.reason]).toEqual(['ready', 'Up from 110.'])
+      expect(up.trade!.qty).toBeCloseTo(8)
+      const [down] = read([of(VEEA.replace('118', '100').replace('986.36', '800'))], [now])
+      expect([down.status, down.reason]).toEqual(['ready', 'Down from 110.'])
+      expect(down.trade!.qty).toBeCloseTo(10)
+    })
+
+    it('compares a report from after it with what is held now', () => {
+      expect(read([VEEA.replace('118', '5.5')], [now])[0].status).toBe('duplicate')
+    })
+
+    it("sells a position gone from the report in that day's shares, at a close put back on them", () => {
+      const [, gone] = read([of(RCI)], [now])
+      expect(gone.status).toBe('ready')
+      expect(gone.trade).toMatchObject({ side: 'sell', symbol: 'VEEA', day: '2026-10-09' })
+      expect(gone.trade!.qty).toBeCloseTo(110)
+      expect(gone.trade!.price).toBeCloseTo(5) // US$100 now is US$5 on the old shares
+    })
   })
 
   it("refuses a USD sell when no Bank of Canada rate is stored for the report's day", () => {

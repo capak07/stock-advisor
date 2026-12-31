@@ -21,7 +21,7 @@ const holding = (kind: ActionKind | null, review = false, symbol = 'AAA'): Holdi
       : ({ account: 'tfsa', symbol, assetType: 'stock', action: kind, review, reasons: ['why'], warnings: [] } as unknown as HoldingAction),
   notes: [],
   priceMove: null,
-  today: null,
+  today: null, splits: [],
 })
 
 const dayRow = (status: DayRow['status']): DayRow => ({

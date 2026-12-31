@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { FxRates, PriceBook } from './lookup'
 import { afterTax, resultDetail, resultParts, resultTotals, stockResults } from './results'
-import type { Close, Trade } from './types'
+import { countTrades, type Split } from './splits'
+import type { Close, CountedTrade } from './types'
 import { portfolioView } from './view'
 
 const FX = new FxRates([{ day: '2026-09-01', usdCad: 1.4 }])
@@ -9,7 +10,7 @@ const closes = (currency: 'USD' | 'CAD', values: [string, number][]): Close[] =>
   values.map(([day, close]) => ({ day, close, currency }))
 const book = (entries: [string, Close[]][]) => new PriceBook(new Map(entries))
 const AAPL_220 = book([['stock:AAPL', closes('USD', [['2026-10-16', 220]])]])
-const trade = (over: Partial<Trade>): Trade => ({
+const trade = (over: Partial<CountedTrade>): CountedTrade => ({
   side: 'buy',
   account: 'tfsa',
   symbol: 'AAPL',
@@ -19,9 +20,10 @@ const trade = (over: Partial<Trade>): Trade => ({
   currency: 'USD',
   fxRateCad: 1.4,
   day: '2026-09-01',
+  factor: 1,
   ...over,
 })
-const sell = (over: Partial<Trade>) => trade({ side: 'sell', ...over })
+const sell = (over: Partial<CountedTrade>) => trade({ side: 'sell', ...over })
 
 describe('stockResults', () => {
   it('gives a stock bought and sold its profit, prices and dates', () => {
@@ -142,7 +144,7 @@ describe('stockResults', () => {
   it("agrees with the holdings table's profit for each holding", () => {
     const trades = [trade({}), sell({ qty: 4, price: 210, day: '2026-10-01' }), trade({ qty: 3, price: 215, fxRateCad: 1.38, day: '2026-10-02' })]
     const view = portfolioView(
-      { trades, prices: AAPL_220, fx: FX, names: new Map(), guideline: { roundTrips: 24, shortHoldShare: 0.5 }, actions: [], sectors: new Map() },
+      { trades, events: [], prices: AAPL_220, fx: FX, names: new Map(), guideline: { roundTrips: 24, shortHoldShare: 0.5 }, actions: [], sectors: new Map() },
       '2026-10-16',
     )
     const { lines } = stockResults(trades, AAPL_220, FX)
@@ -153,13 +155,39 @@ describe('stockResults', () => {
     expect(lines[0].avgBuy).toBeCloseTo((10 * 200 + 3 * 215) / 13)
   })
 
+  describe('with splits', () => {
+    const SPLITS: Split[] = [
+      { symbol: 'XYZ', day: '2026-01-12', ratio: 0.05, counted: true },
+      { symbol: 'XYZ', day: '2026-06-01', ratio: 2, counted: true },
+    ]
+    const prices = book([['stock:XYZ', closes('USD', [['2026-10-16', 6]])]])
+    const xyz = { symbol: 'XYZ', qty: 110, price: 0.5, day: '2026-01-05' }
+    const line = (...trades: CountedTrade[]) => stockResults(countTrades(trades, { splits: SPLITS, counts: [] }).trades, prices, FX).lines[0]
+
+    it('keeps the numbers of a stock sold in full before them', () => {
+      const sold = line(trade(xyz), sell({ ...xyz, price: 0.6, day: '2026-01-09' }))
+      expect(resultDetail(sold)[0]).toBe('110 · bought @ US$0.5000 avg → sold @ US$0.6000 avg')
+      expect(sold.realized?.cad).toBeCloseTo(15.4) // 110 × US$0.10 × 1.4
+    })
+
+    it("counts a stock sold in full after one in the shares of its last sell's day", () => {
+      const sold = line(trade(xyz), sell({ ...xyz, qty: 5.5, price: 12, day: '2026-01-20' }))
+      expect(resultDetail(sold)[0]).toBe('5.5 · bought @ US$10.00 avg → sold @ US$12.00 avg')
+      expect(sold.realized?.cad).toBeCloseTo(15.4) // 5.5 × US$2 × 1.4
+    })
+
+    it("shows what is still held in today's shares", () => {
+      expect(resultDetail(line(trade(xyz)))[0]).toBe('11 @ US$5.00 avg · now US$6.00')
+    })
+  })
+
   it('is empty without trades', () => {
     expect(stockResults([], AAPL_220, FX)).toEqual({ lines: [], realizedCad: 0, openCad: 0 })
   })
 })
 
 describe('resultDetail', () => {
-  const only = (trades: Trade[], prices = AAPL_220) => stockResults(trades, prices, FX).lines[0]
+  const only = (trades: CountedTrade[], prices = AAPL_220) => stockResults(trades, prices, FX).lines[0]
 
   it('says what a holding cost and what it is worth now', () => {
     expect(resultDetail(only([trade({})]))).toEqual(['10 @ US$200.00 avg · now US$220.00', 'TFSA · since Sep 1'])
@@ -186,8 +214,8 @@ describe('resultDetail', () => {
 })
 
 describe('resultParts', () => {
-  const only = (trades: Trade[]) => stockResults(trades, AAPL_220, FX).lines[0]
-  const taxable = (over: Partial<Trade>) => trade({ account: 'non_registered', ...over })
+  const only = (trades: CountedTrade[]) => stockResults(trades, AAPL_220, FX).lines[0]
+  const taxable = (over: Partial<CountedTrade>) => trade({ account: 'non_registered', ...over })
 
   it('shows two lines: what a stock sold in full made, then what is left after tax', () => {
     // 10 bought at US$200 and sold at US$220, both at 1.4: +C$280. Half is taxed at 40%: C$56 of tax.

@@ -36,7 +36,7 @@ const holding = (symbol: string, valueCad: number, kind: ActionKind | null): Hol
   action: kind === null ? null : action(symbol, kind),
   notes: [],
   priceMove: null,
-  today: null,
+  today: null, splits: [],
 })
 
 /** The markup of one holding's row. */

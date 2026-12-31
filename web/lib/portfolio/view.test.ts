@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { HoldingAction } from './actions'
 import { FxRates, PriceBook } from './lookup'
-import type { Close, Trade } from './types'
+import { countTrades } from './splits'
+import type { Close, CountedTrade } from './types'
 import { portfolioView, priceMove } from './view'
 
 const TODAY = '2026-10-16'
@@ -16,7 +17,7 @@ const PRICES = new PriceBook(
     ['crypto:ETH', closes('USD', [['2026-09-01', 3000], ['2026-10-16', 2800]])],
   ]),
 )
-const trade = (over: Partial<Trade>): Trade => ({
+const trade = (over: Partial<CountedTrade>): CountedTrade => ({
   side: 'buy',
   account: 'tfsa',
   symbol: 'AAPL',
@@ -26,6 +27,7 @@ const trade = (over: Partial<Trade>): Trade => ({
   currency: 'USD',
   fxRateCad: 1.4,
   day: '2026-09-01',
+  factor: 1,
   ...over,
 })
 const coin = { account: 'crypto' as const, symbol: 'ETH', assetType: 'crypto' as const, currency: 'CAD' as const, fxRateCad: null }
@@ -60,6 +62,7 @@ const AAPL_ACTION: HoldingAction = {
 const GUIDE = { roundTrips: 24, shortHoldShare: 0.5 }
 const INPUTS = {
   trades: TRADES,
+  events: [],
   prices: PRICES,
   fx: FX,
   names: new Map([['AAPL', 'Apple Inc.']]),
@@ -167,6 +170,22 @@ describe('portfolioView', () => {
     expect(priceMove(eth, quoted(2700), FX)).toBe('down')
     expect(priceMove(eth, quoted(2900), new FxRates([]))).toBeNull() // no rate to compare with
     expect(priceMove(eth, new PriceBook(new Map([['crypto:ETH', history]])), FX)).toBeNull()
+  })
+
+  it("values a split holding in today's shares, and hands on its own splits", () => {
+    const split = { symbol: 'AAPL', day: '2026-09-15', ratio: 0.05, counted: true }
+    const typed = [
+      trade({ qty: 100, price: 10 }),
+      trade({ account: 'rrsp', qty: 2, day: '2026-09-20' }), // bought after it
+    ]
+    const split100 = portfolioView({ ...INPUTS, ...countTrades(typed, { splits: [split], counts: [] }) }, TODAY)
+    const [tfsa, rrsp] = split100.holdings
+    expect(tfsa.valueCad).toBeCloseTo(5 * 220 * 1.4)
+    expect(tfsa.gainCad).toBeCloseTo(5 * 220 * 1.4 - 100 * 10 * 1.4)
+    expect(tfsa.splits).toMatchObject([{ ...split, account: 'tfsa', before: 100, after: 5 }])
+    expect(rrsp.splits).toEqual([])
+    expect(split100.sellable.map((o) => [o.account, o.qty, o.splits.length])).toEqual([['rrsp', 2, 0], ['tfsa', 5, 1]])
+    expect(split100.periods?.all.portfolio.at(-1)).toBeCloseTo(10) // US$1,400 paid, US$1,540 now
   })
 
   it('is empty without trades', () => {

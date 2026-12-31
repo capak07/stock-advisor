@@ -1,7 +1,7 @@
 'use server'
 
 import { ownerClient } from '@/lib/auth'
-import { loadFx, loadTrades } from '@/lib/data/portfolio'
+import { loadBook, loadFx } from '@/lib/data/portfolio'
 import { todayInToronto } from '@/lib/dates'
 import { fetchIntraday, portfolioDay, priceDay, type DayChart } from '@/lib/intraday'
 import { buildLedger } from '@/lib/portfolio/ledger'
@@ -18,7 +18,7 @@ export interface PortfolioDay {
 export async function loadPortfolioDay(): Promise<PortfolioDay> {
   const supabase = await ownerClient()
   if (!supabase) return { chart: null, missing: [] }
-  const [trades, fx] = await Promise.all([loadTrades(supabase), loadFx(supabase)])
+  const [{ trades }, fx] = await Promise.all([loadBook(supabase), loadFx(supabase)])
   const positions = buildLedger(trades, fx).positions
   const days = await fetchIntraday(positions)
   const usdCad = fx.on(todayInToronto())

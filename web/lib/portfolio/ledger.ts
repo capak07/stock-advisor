@@ -1,6 +1,7 @@
 import { daysBetween } from '../dates'
+import { fmtQty } from '../format'
 import type { FxRates } from './lookup'
-import type { Position, Sale, Trade } from './types'
+import type { CountedTrade, Position, Sale, Trade } from './types'
 
 /** Below this, a quantity is a rounding leftover and the position is closed. */
 export const QTY_EPSILON = 1e-9
@@ -17,7 +18,7 @@ export function tradeCad(trade: Trade, fx: FxRates): number | null {
 }
 
 /** Trades in the order they count: by day, and a day's buys before its sells. */
-export function inOrder(trades: readonly Trade[]): Trade[] {
+export function inOrder<T extends Trade>(trades: readonly T[]): T[] {
   return [...trades].sort((a, b) => {
     if (a.day !== b.day) return a.day < b.day ? -1 : 1
     if (a.side !== b.side) return a.side === 'buy' ? -1 : 1
@@ -33,7 +34,7 @@ export interface Ledger {
   positions: Position[]
   /** Every sell, at average cost. */
   sales: Sale[]
-  /** Trades that couldn't be applied as entered, in plain words. */
+  /** Trades that couldn't be applied as entered, in plain words and in the shares of their own day. */
   problems: string[]
 }
 
@@ -42,7 +43,7 @@ export interface Ledger {
  * (spec §7.1). A sell reduces the quantity at average cost; its gain is proceeds minus average
  * cost × quantity, in CAD. A sell of more than is held is applied to what is held.
  */
-export function buildLedger(trades: readonly Trade[], fx: FxRates): Ledger {
+export function buildLedger(trades: readonly CountedTrade[], fx: FxRates): Ledger {
   const open = new Map<string, Position>()
   const sales: Sale[] = []
   const problems: string[] = []
@@ -78,9 +79,8 @@ export function buildLedger(trades: readonly Trade[], fx: FxRates): Ledger {
     let qty = trade.qty
     let proceeds = cad
     if (qty > held.qty + QTY_EPSILON) {
-      problems.push(
-        `${trade.symbol} on ${trade.day}: sold ${trade.qty} but held ${held.qty}; counted as ${held.qty}.`,
-      )
+      const had = fmtQty(held.qty / trade.factor)
+      problems.push(`${trade.symbol} on ${trade.day}: sold ${fmtQty(qty / trade.factor)} but held ${had}; counted as ${had}.`)
       proceeds = (cad * held.qty) / qty
       qty = held.qty
     }

@@ -2,7 +2,7 @@ import { daysBetween, shortDay } from '../dates'
 import { fmtMoney, fmtPct, fmtPrice, fmtQty } from '../format'
 import { buildLedger, inOrder, positionKey, QTY_EPSILON, tradeCad } from './ledger'
 import type { FxRates, PriceBook } from './lookup'
-import { ACCOUNT_LABELS, INCLUSION_RATE, TAXABLE, type Account, type AssetType, type Currency, type Trade } from './types'
+import { ACCOUNT_LABELS, INCLUSION_RATE, TAXABLE, type Account, type AssetType, type CountedTrade, type Currency } from './types'
 import { valueHoldings } from './valuation'
 import { lastClose } from './view'
 
@@ -32,7 +32,8 @@ export interface OpenPart {
 
 /**
  * One holding of a stock or coin in one account, from its first buy until it was all sold: a stock sold in
- * full and bought again is two lines.
+ * full and bought again is two lines. Quantities and prices are in today's shares while any are held, and in the
+ * shares of the last sell's day once all are sold, so a split after that leaves the line as it was.
  */
 export interface ResultLine {
   key: string
@@ -64,10 +65,11 @@ export interface Results {
   openCad: number
 }
 
-const average = (trades: readonly { qty: number; price: number; currency: Currency }[]): number | null => {
+/** The average price, per share of the day whose shares are `factor` of today's. */
+const average = (trades: readonly CountedTrade[], factor: number): number | null => {
   const qty = trades.reduce((sum, t) => sum + t.qty, 0)
   if (qty <= 0 || new Set(trades.map((t) => t.currency)).size !== 1) return null
-  return trades.reduce((sum, t) => sum + t.qty * t.price, 0) / qty
+  return (trades.reduce((sum, t) => sum + t.qty * t.price, 0) / qty) * factor
 }
 
 /**
@@ -75,8 +77,8 @@ const average = (trades: readonly { qty: number; price: number; currency: Curren
  * ledger counts them: one without a CAD rate is left out, a sell with nothing held is left out, and a sell of more
  * than is held sells what is held.
  */
-function holdingsOf(trades: readonly Trade[], fx: FxRates): Trade[][] {
-  const byPosition = new Map<string, Trade[][]>()
+function holdingsOf(trades: readonly CountedTrade[], fx: FxRates): CountedTrade[][] {
+  const byPosition = new Map<string, CountedTrade[][]>()
   const held = new Map<string, number>()
   for (const t of inOrder(trades)) {
     if (tradeCad(t, fx) === null) continue
@@ -99,7 +101,7 @@ function holdingsOf(trades: readonly Trade[], fx: FxRates): Trade[][] {
 }
 
 /** The average cost per unit, in the trade currency, of what is left after these trades. */
-function openAvgCost(trades: readonly Trade[]): number | null {
+function openAvgCost(trades: readonly CountedTrade[]): number | null {
   if (new Set(trades.map((t) => t.currency)).size !== 1) return null
   let qty = 0
   let cost = 0
@@ -115,7 +117,7 @@ function openAvgCost(trades: readonly Trade[]): number | null {
   return qty > QTY_EPSILON ? cost / qty : null
 }
 
-function resultLine(trades: Trade[], prices: PriceBook, fx: FxRates): ResultLine {
+function resultLine(trades: CountedTrade[], prices: PriceBook, fx: FxRates): ResultLine {
   const first = trades[0]
   const buys = trades.filter((t) => t.side === 'buy')
   const sells = trades.filter((t) => t.side === 'sell')
@@ -139,6 +141,7 @@ function resultLine(trades: Trade[], prices: PriceBook, fx: FxRates): ResultLine
     }
   }
   const closedOn = position === null ? lastSell : null
+  const factor = position === null ? (sells.at(-1)?.factor ?? 1) : 1
   return {
     key: `${positionKey(first)}:${first.day}`,
     account: first.account,
@@ -149,9 +152,9 @@ function resultLine(trades: Trade[], prices: PriceBook, fx: FxRates): ResultLine
     openedOn: first.day,
     closedOn,
     heldDays: closedOn === null ? null : daysBetween(first.day, closedOn),
-    avgBuy: average(buys),
-    avgSell: average(sells),
-    soldQty: sells.reduce((sum, t) => sum + t.qty, 0),
+    avgBuy: average(buys, factor),
+    avgSell: average(sells, factor),
+    soldQty: sells.reduce((sum, t) => sum + t.qty, 0) / factor,
     realized: ledger.sales.length === 0 ? null : { cad: realizedCad, pct: soldCost > 0 ? (realizedCad / soldCost) * 100 : null, costCad: soldCost },
     open,
   }
@@ -162,7 +165,7 @@ function resultLine(trades: Trade[], prices: PriceBook, fx: FxRates): ResultLine
  * down right now, at average cost in CAD as the ledger counts it. Holdings come first, largest first, then the stocks
  * sold, most recently sold first.
  */
-export function stockResults(trades: readonly Trade[], prices: PriceBook, fx: FxRates): Results {
+export function stockResults(trades: readonly CountedTrade[], prices: PriceBook, fx: FxRates): Results {
   const lines = holdingsOf(trades, fx).map((group) => resultLine(group, prices, fx))
   const held = lines.filter((l) => l.open !== null).sort((a, b) => b.open!.valueCad - a.open!.valueCad)
   const sold = lines.filter((l) => l.open === null).sort((a, b) => (a.closedOn! < b.closedOn! ? 1 : a.closedOn! > b.closedOn! ? -1 : 0))

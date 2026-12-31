@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { buildLedger, tradeCad } from './ledger'
 import { FxRates } from './lookup'
-import type { Trade } from './types'
+import { countTrades } from './splits'
+import type { CountedTrade, Trade } from './types'
 
 const FX = new FxRates([
   { day: '2026-09-01', usdCad: 1.35 },
   { day: '2026-10-01', usdCad: 1.4 },
 ])
 
-const buy = (over: Partial<Trade>): Trade => ({
+const buy = (over: Partial<CountedTrade>): CountedTrade => ({
   side: 'buy',
   account: 'tfsa',
   symbol: 'RY.TO',
@@ -18,9 +19,10 @@ const buy = (over: Partial<Trade>): Trade => ({
   currency: 'CAD',
   fxRateCad: null,
   day: '2026-09-02',
+  factor: 1,
   ...over,
 })
-const sell = (over: Partial<Trade>): Trade => buy({ side: 'sell', ...over })
+const sell = (over: Partial<CountedTrade>) => buy({ side: 'sell', ...over })
 
 describe('tradeCad', () => {
   it('converts a USD trade at its own rate', () => {
@@ -112,5 +114,29 @@ describe('buildLedger', () => {
       FX,
     )
     expect(positions).toEqual([])
+  })
+
+  describe('with a split', () => {
+    const XYZ = { symbol: 'XYZ', currency: 'USD' as const, fxRateCad: 1.4, price: 0.5, day: '2026-01-05' }
+    const ratio = (value: number) => ({ splits: [{ symbol: 'XYZ', day: '2026-01-12', ratio: value, counted: true }], counts: [] })
+
+    it('takes only trades whose splits are counted', () => {
+      const typed: Trade = { side: 'buy', account: 'tfsa', symbol: 'XYZ', assetType: 'stock', qty: 110, price: 0.5, currency: 'USD', fxRateCad: 1.4, day: '2026-01-05' }
+      // @ts-expect-error a page that forgets the splits must not compile
+      buildLedger([typed], FX)
+      const [position] = buildLedger(countTrades([typed], ratio(0.05)).trades, FX).positions
+      expect(position.qty).toBeCloseTo(5.5)
+      expect(position.costCad).toBeCloseTo(77) // 110 × US$0.50 × 1.4, as it was paid
+    })
+
+    it('leaves nothing behind when all of an odd ratio is sold', () => {
+      const trades = [buy({ ...XYZ, qty: 37 }), sell({ ...XYZ, qty: 37 / 7, day: '2026-01-20' })]
+      expect(buildLedger(countTrades(trades, ratio(1 / 7)).trades, FX)).toMatchObject({ positions: [], problems: [] })
+    })
+
+    it('says a problem in the shares of its own day', () => {
+      const trades = [buy({ ...XYZ, qty: 110 }), sell({ ...XYZ, qty: 120, day: '2026-01-09' })]
+      expect(buildLedger(countTrades(trades, ratio(0.05)).trades, FX).problems).toEqual(['XYZ on 2026-01-09: sold 120 but held 110; counted as 110.'])
+    })
   })
 })

@@ -8,7 +8,7 @@ import { buildLedger } from '../portfolio/ledger'
 import { assetKey, type AssetType } from '../portfolio/types'
 import type { Supabase } from '../supabase/server'
 import { fetchAll, must } from './fetch'
-import { loadFx, loadTrades } from './portfolio'
+import { loadBook, loadFx } from './portfolio'
 import { lastTwoPublishedRuns } from './runs'
 import { loadWatchlist } from './watchlist'
 
@@ -58,8 +58,8 @@ export async function feedSince(supabase: Supabase, now: Date): Promise<string> 
  * insider trades: stored since then and filed in the last 14 days). */
 export async function loadMonitorFeed(supabase: Supabase): Promise<FeedItem[]> {
   const now = new Date()
-  const [trades, fx, watch, since] = await Promise.all([
-    loadTrades(supabase),
+  const [{ trades }, fx, watch, since] = await Promise.all([
+    loadBook(supabase),
     loadFx(supabase),
     loadWatchlist(supabase),
     feedSince(supabase, now),

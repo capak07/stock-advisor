@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { FxRates } from './portfolio/lookup'
+import { buildLedger } from './portfolio/ledger'
+import { countTrades, splitsOf } from './portfolio/splits'
+import type { Trade } from './portfolio/types'
 import { parseBuy, parseSell, type Held } from './trade-form'
 
 const TODAY = '2026-10-16'
@@ -64,8 +68,8 @@ describe('parseBuy', () => {
 
 describe('parseSell', () => {
   const HELD: Held[] = [
-    { key: 'tfsa:stock:SHOP.TO', account: 'tfsa', symbol: 'SHOP.TO', assetType: 'stock', qty: 15, openedOn: '2026-05-01' },
-    { key: 'tfsa:stock:NVDA', account: 'tfsa', symbol: 'NVDA', assetType: 'stock', qty: 8, openedOn: '2026-01-10' },
+    { key: 'tfsa:stock:SHOP.TO', account: 'tfsa', symbol: 'SHOP.TO', assetType: 'stock', qty: 15, openedOn: '2026-05-01', splits: [] },
+    { key: 'tfsa:stock:NVDA', account: 'tfsa', symbol: 'NVDA', assetType: 'stock', qty: 8, openedOn: '2026-01-10', splits: [] },
   ]
   const sell = (over: Record<string, string> = {}) => ({
     holding: 'tfsa:stock:SHOP.TO', qty: '15', price: '141', day: '2026-10-16', fxRate: '', ...over,
@@ -89,5 +93,49 @@ describe('parseSell', () => {
       errors: { day: "That's before you bought it, on May 1, 2026." },
     })
     expect(parseSell(sell({ holding: 'tfsa:stock:AAPL' }), HELD, TODAY)).toEqual({ errors: { holding: 'Pick a holding.' } })
+  })
+
+  describe('after a split', () => {
+    const FX = new FxRates([])
+    const bought = (qty: number): Trade => ({ side: 'buy', account: 'tfsa', symbol: 'XYZ', assetType: 'stock', qty, price: 0.5, currency: 'USD', fxRateCad: 1.4, day: '2026-01-05' })
+    const book = (qty: number, ratio: number) => {
+      const splits = { splits: [{ symbol: 'XYZ', day: '2026-01-12', ratio, counted: true }], counts: [] }
+      const { trades, events } = countTrades([bought(qty)], splits)
+      const held = buildLedger(trades, FX).positions.map((p): Held => ({ ...p, key: 'tfsa:stock:XYZ', splits: splitsOf(events, p) }))
+      /** What is left once this sell is recorded as `parseSell` gives it. */
+      const left = (form: Record<string, string>) => {
+        const parsed = parseSell(sell({ holding: 'tfsa:stock:XYZ', ...form }), held, TODAY)
+        if ('errors' in parsed) return parsed.errors
+        const sold: Trade = { ...parsed.input, side: 'sell', fxRateCad: 1.4 }
+        return buildLedger(countTrades([bought(qty), sold], splits).trades, FX).positions
+      }
+      return { held, left }
+    }
+    const { held, left } = book(110, 0.05)
+    const qtyOf = (form: Record<string, string>) => {
+      const parsed = parseSell(sell({ holding: 'tfsa:stock:XYZ', ...form }), held, TODAY)
+      return 'errors' in parsed ? parsed.errors.qty : parsed.input.qty
+    }
+
+    it("takes today's shares today, and the old ones before it", () => {
+      expect(qtyOf({ qty: '5.5' })).toBeCloseTo(5.5)
+      expect(qtyOf({ qty: '110', day: '2026-01-09' })).toBeCloseTo(110)
+      expect(left({ qty: '5.5' })).toEqual([])
+      expect(left({ qty: '110', day: '2026-01-09' })).toEqual([])
+    })
+
+    it('says how to correct a wrong count when more is sold than it holds', () => {
+      const correct = 'If the split was counted wrong, correct the count on My Portfolio.'
+      expect(qtyOf({ qty: '110' })).toBe(`You hold 5.5 in your TFSA. ${correct}`)
+      expect(qtyOf({ qty: '120', day: '2026-01-09' })).toBe(`You hold 5.5 in your TFSA, 110 of that day's shares. ${correct}`)
+    })
+
+    it('closes a position typed as the form shows it, after an odd ratio', () => {
+      const odd = book(37, 1 / 7)
+      expect(odd.held[0].qty).not.toBe(5.28571429)
+      expect(odd.left({ qty: '5.28571429' })).toEqual([])
+      expect(odd.left({ qty: '5.28571428' })).toEqual([])
+      expect(odd.left({ qty: '5.2857' })).toHaveLength(1) // a real part of it is a part sold
+    })
   })
 })

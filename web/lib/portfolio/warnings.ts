@@ -1,7 +1,7 @@
 import { addDays, longDay, shortDay } from '../dates'
 import { QTY_EPSILON, inOrder } from './ledger'
 import { TAXABLE } from './types'
-import type { Sale, Trade } from './types'
+import type { CountedTrade, Sale } from './types'
 
 export interface Warning {
   title: string
@@ -49,7 +49,7 @@ export function tfsaWarnings(sales: readonly Sale[], guideline: TfsaGuideline, t
 }
 
 /** How much of an asset is held, across accounts, after the trades of `day`. */
-function heldAfter(trades: readonly Trade[], symbol: string, assetType: Trade['assetType'], day: string): number {
+function heldAfter(trades: readonly CountedTrade[], symbol: string, assetType: CountedTrade['assetType'], day: string): number {
   let qty = 0
   for (const t of inOrder(trades)) {
     if (t.day > day) break
@@ -64,7 +64,7 @@ function heldAfter(trades: readonly Trade[], symbol: string, assetType: Trade['a
  * asset is bought within 30 days before or after the sale and still held 30 days after it.
  * Covers sales from the last 30 days; until the window ends, "still held" means held today.
  */
-export function superficialLossWarnings(sales: readonly Sale[], trades: readonly Trade[], today: string): Warning[] {
+export function superficialLossWarnings(sales: readonly Sale[], trades: readonly CountedTrade[], today: string): Warning[] {
   return sales
     .filter((s) => TAXABLE.has(s.account) && s.gainCad < 0 && s.day > addDays(today, -31) && s.day <= today)
     .map((sale) => {

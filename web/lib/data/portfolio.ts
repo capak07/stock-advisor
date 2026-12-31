@@ -2,8 +2,9 @@ import 'server-only'
 import { addDays } from '../dates'
 import type { HoldingAction } from '../portfolio/actions'
 import { FxRates, PriceBook } from '../portfolio/lookup'
+import { countTrades, type SplitEvent, type StockSplits } from '../portfolio/splits'
 import { assetKey } from '../portfolio/types'
-import type { Account, AssetType, Close, Currency, RecordedTrade, Trade } from '../portfolio/types'
+import type { Account, AssetType, Close, CountedTrade, Currency, RecordedTrade, Trade } from '../portfolio/types'
 import { portfolioView, type PortfolioView } from '../portfolio/view'
 import type { Supabase } from '../supabase/server'
 import { withQuotes } from '../quotes'
@@ -39,8 +40,8 @@ const toTrade = (side: Trade['side'], day: string, row: TradeRow, notes: string 
 
 const TRADE_COLUMNS = 'id, account, symbol, asset_type, qty, price, currency, fx_rate_cad'
 
-/** Every buy (`lots`) and sell (`sells`), or only one asset's. Postgres numerics arrive as strings. */
-export async function loadTrades(supabase: Supabase, only?: AssetRef): Promise<RecordedTrade[]> {
+/** Every buy (`lots`) and sell (`sells`) as typed, or only one asset's. Postgres numerics arrive as strings. */
+async function loadTrades(supabase: Supabase, only?: AssetRef): Promise<RecordedTrade[]> {
   const lotsQuery = () => {
     const query = supabase.from('lots').select(`${TRADE_COLUMNS}, notes, bought_at`)
     return only ? query.eq('symbol', only.symbol).eq('asset_type', only.assetType) : query
@@ -57,6 +58,40 @@ export async function loadTrades(supabase: Supabase, only?: AssetRef): Promise<R
     ...(lots as (TradeRow & { bought_at: string; notes: string | null })[]).map((r) => toTrade('buy', r.bought_at, r, r.notes)),
     ...(sells as (TradeRow & { sold_at: string })[]).map((r) => toTrade('sell', r.sold_at, r, null)),
   ]
+}
+
+/** The stored splits and the owner's own counts, or only one stock's. */
+async function loadSplits(supabase: Supabase, only?: AssetRef): Promise<StockSplits> {
+  const splitsQuery = () => {
+    const query = supabase.from('stock_splits').select('symbol, day, ratio, counted')
+    return only ? query.eq('symbol', only.symbol) : query
+  }
+  const countsQuery = () => {
+    const query = supabase.from('split_counts').select('symbol, day, account, qty')
+    return only ? query.eq('symbol', only.symbol) : query
+  }
+  const [splits, counts] = await Promise.all([
+    fetchAll((from, to) => splitsQuery().order('symbol').order('day').range(from, to)),
+    fetchAll((from, to) => countsQuery().order('symbol').order('day').order('account').range(from, to)),
+  ])
+  return {
+    splits: (splits as { symbol: string; day: string; ratio: string | number; counted: boolean }[]).map((r) => ({ ...r, ratio: Number(r.ratio) })),
+    counts: (counts as { symbol: string; day: string; account: Account; qty: string | number }[]).map((r) => ({ ...r, qty: Number(r.qty) })),
+  }
+}
+
+/** The trades both ways: as typed, for the trade list, edits and imports; and counted, for whatever values them. */
+export interface Book {
+  typed: RecordedTrade[]
+  trades: CountedTrade<RecordedTrade>[]
+  splits: StockSplits
+  events: SplitEvent[]
+}
+
+/** Every trade, or only one asset's, with its splits counted. */
+export async function loadBook(supabase: Supabase, only?: AssetRef): Promise<Book> {
+  const [typed, splits] = await Promise.all([loadTrades(supabase, only), loadSplits(supabase, only)])
+  return { typed, splits, ...countTrades(typed, splits) }
 }
 
 export async function loadFx(supabase: Supabase): Promise<FxRates> {
@@ -103,8 +138,7 @@ export const BENCHMARK_ASSETS: AssetRef[] = [
   { symbol: 'SPY', assetType: 'stock' },
 ]
 
-export interface PortfolioData {
-  trades: RecordedTrade[]
+export interface PortfolioData extends Book {
   prices: PriceBook
   fx: FxRates
   names: Map<string, string>
@@ -114,7 +148,8 @@ export interface PortfolioData {
 
 /** Everything the portfolio page values and charts. */
 export async function loadPortfolio(supabase: Supabase): Promise<PortfolioData> {
-  const [trades, fx, settings] = await Promise.all([loadTrades(supabase), loadFx(supabase), loadSettings(supabase)])
+  const [book, fx, settings] = await Promise.all([loadBook(supabase), loadFx(supabase), loadSettings(supabase)])
+  const { trades } = book
   const traded = trades.map((t) => ({ symbol: t.symbol, assetType: t.assetType }))
   const firstDay = trades.reduce<string | null>((min, t) => (min === null || t.day < min ? t.day : min), null)
   // A week before the first buy, so a buy on a holiday still finds the close before it.
@@ -127,7 +162,7 @@ export async function loadPortfolio(supabase: Supabase): Promise<PortfolioData> 
     liveQuotes(),
   ])
   // a Refresh's live prices value the holdings until the next run (lib/quotes.ts)
-  return { trades, prices: withQuotes(stored, live), fx, names, sectors, settings }
+  return { ...book, prices: withQuotes(stored, live), fx, names, sectors, settings }
 }
 
 /** The portfolio view of loaded data with the latest run's actions, as My Portfolio and Today show it. */
@@ -135,6 +170,7 @@ export const portfolioViewOf = (data: PortfolioData, actions: HoldingAction[], t
   portfolioView(
     {
       trades: data.trades,
+      events: data.events,
       prices: data.prices,
       fx: data.fx,
       names: data.names,

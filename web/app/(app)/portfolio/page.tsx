@@ -44,7 +44,7 @@ export default async function PortfolioPage() {
           </div>
           <h1 style={{ marginTop: 6 }}>My Portfolio</h1>
         </div>
-        <TradeButtons sellable={view.sellable} rates={[...data.fx.rates]} today={today} existing={data.trades} />
+        <TradeButtons sellable={view.sellable} rates={[...data.fx.rates]} splits={data.splits.splits} today={today} existing={data.typed} />
       </div>
       <ValueCard totals={view.totals} periods={view.periods} firstBuy={view.firstBuy} />
       <section className="portfolio-grid">

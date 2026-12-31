@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FxRates, PriceBook } from './lookup'
 import { PERIODS, dayMove, growth, periodReturns, type Period, type PeriodReturns } from './returns'
-import type { Close, Trade } from './types'
+import type { Close, CountedTrade } from './types'
 
 const FX = new FxRates([
   { day: '2026-10-01', usdCad: 1.4 },
@@ -20,7 +20,7 @@ const book = (extra: [string, Close[]][] = []) =>
       ...extra,
     ]),
   )
-const trade = (over: Partial<Trade>): Trade => ({
+const trade = (over: Partial<CountedTrade>): CountedTrade => ({
   side: 'buy',
   account: 'tfsa',
   symbol: 'RY.TO',
@@ -30,6 +30,7 @@ const trade = (over: Partial<Trade>): Trade => ({
   currency: 'CAD',
   fxRateCad: null,
   day: '2026-10-01',
+  factor: 1,
   ...over,
 })
 

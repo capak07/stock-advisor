@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { todayInToronto } from '@/lib/dates'
 import { must } from '@/lib/data/fetch'
-import { loadFx, loadTrades } from '@/lib/data/portfolio'
+import { loadBook, loadFx } from '@/lib/data/portfolio'
 import { sameTrade, type ImportTrade } from '@/lib/import/rows'
 import { problemsOfAdding } from '@/lib/portfolio/trade-list'
 import { ACCOUNTS } from '@/lib/portfolio/types'
@@ -61,7 +61,7 @@ export async function importTrades(trades: ImportTrade[]): Promise<FormState> {
   }
 
   const supabase = await createClient()
-  const [existing, fx] = await Promise.all([loadTrades(supabase), loadFx(supabase)])
+  const [{ typed: existing, splits }, fx] = await Promise.all([loadBook(supabase), loadFx(supabase)])
   // The review only knew the trades recorded when the page loaded; another tab may have added some.
   const fresh = trades.filter((t) => !existing.some((e) => sameTrade(e, t)))
   if (fresh.length === 0) return failed(`All ${trades.length} of these trades are already recorded.`)
@@ -77,7 +77,7 @@ export async function importTrades(trades: ImportTrade[]): Promise<FormState> {
     incoming.push({ ...t, currency, fxRateCad: rate })
   }
 
-  const added = problemsOfAdding(existing, incoming, fx)
+  const added = problemsOfAdding(existing, incoming, splits, fx)
   if (added.length > 0) {
     return failed(`Nothing was imported. ${added.slice(0, 3).join(' ')}${added.length > 3 ? ` (and ${added.length - 3} more)` : ''}`)
   }

@@ -1,8 +1,9 @@
 import { buildLedger, positionKey, tradeCad } from './ledger'
 import type { FxRates } from './lookup'
+import { countTrades, type StockSplits } from './splits'
 import type { Account, AssetType, Currency, RecordedTrade, Trade } from './types'
 
-/** One row of the History page's trade list (Plan 5c). */
+/** One row of the History page's trade list (Plan 5c), as it was typed. */
 export interface TradeLine {
   /** `buy:12` or `sell:3`: ids are only unique within their table. */
   key: string
@@ -14,6 +15,8 @@ export interface TradeLine {
   assetType: AssetType
   qty: number
   price: number
+  /** What it is in today's shares, for a trade from before a split; null when that is the same. */
+  countsAs: { qty: number; price: number } | null
   currency: Currency
   /** CAD per USD, when the trade stored one. */
   fxRateCad: number | null
@@ -47,19 +50,24 @@ export function addedProblems(before: readonly string[], after: readonly string[
   return added
 }
 
+/** What the ledger can't apply of these trades as typed. */
+const problemsOf = (typed: readonly Trade[], splits: StockSplits, fx: FxRates): string[] => buildLedger(countTrades(typed, splits).trades, fx).problems
+
 /**
  * The book with one stored trade replaced. Refuses a missing row, and an edit that would make the
- * ledger drop or shorten a trade it previously counted.
+ * ledger drop or shorten a trade it previously counted. The splits are counted again after it: the owner's own
+ * count of a split stays, whatever was held before it.
  */
 export function replaceTrade(
-  trades: readonly RecordedTrade[],
+  typed: readonly RecordedTrade[],
   next: RecordedTrade,
+  splits: StockSplits,
   fx: FxRates,
 ): { ok: true } | { error: string } {
-  const index = trades.findIndex((t) => t.side === next.side && t.id === next.id)
+  const index = typed.findIndex((t) => t.side === next.side && t.id === next.id)
   if (index < 0) return { error: `That ${next.side} was already gone.` }
-  const updated = trades.map((t, i) => (i === index ? next : t))
-  const added = addedProblems(buildLedger(trades, fx).problems, buildLedger(updated, fx).problems)
+  const updated = typed.map((t, i) => (i === index ? next : t))
+  const added = addedProblems(problemsOf(typed, splits, fx), problemsOf(updated, splits, fx))
   if (added.length > 0) return { error: added[0] }
   return { ok: true }
 }
@@ -68,19 +76,19 @@ export function replaceTrade(
  * What these new trades would break: a sell of more than was held on its own day (a backdated one can pass the
  * check against what is held today), or a later sell left with less than it sold.
  */
-export function problemsOfAdding(trades: readonly Trade[], added: readonly Trade[], fx: FxRates): string[] {
-  return addedProblems(buildLedger(trades, fx).problems, buildLedger([...trades, ...added], fx).problems)
+export function problemsOfAdding(typed: readonly Trade[], added: readonly Trade[], splits: StockSplits, fx: FxRates): string[] {
+  return addedProblems(problemsOf(typed, splits, fx), problemsOf([...typed, ...added], splits, fx))
 }
 
 /**
  * Every trade, newest first (a day's sells before its buys, the reverse of the ledger's order).
  * A buy that later sells depend on is marked, so Delete can say what it would break.
  */
-export function tradeList(trades: readonly RecordedTrade[], fx: FxRates): TradeLine[] {
+export function tradeList(typed: readonly RecordedTrade[], splits: StockSplits, fx: FxRates): TradeLine[] {
   // Removing a buy only changes its own position's ledger, so each buy is checked against the
   // other trades of its position alone.
   const byPosition = new Map<string, RecordedTrade[]>()
-  for (const t of trades) {
+  for (const t of typed) {
     const key = positionKey(t)
     const group = byPosition.get(key) ?? []
     group.push(t)
@@ -88,15 +96,17 @@ export function tradeList(trades: readonly RecordedTrade[], fx: FxRates): TradeL
   }
   const stranding = new Set<RecordedTrade>()
   for (const group of byPosition.values()) {
-    const problems = buildLedger(group, fx).problems.length
+    const own = { ...splits, splits: splits.splits.filter((s) => s.symbol === group[0].symbol) }
+    const problems = problemsOf(group, own, fx).length
     for (const t of group) {
       if (t.side !== 'buy') continue
       const without = group.filter((other) => other !== t)
-      if (buildLedger(without, fx).problems.length > problems) stranding.add(t)
+      if (problemsOf(without, own, fx).length > problems) stranding.add(t)
     }
   }
-  const lines = trades.map(
-    (t): TradeLine => ({
+  const { trades: counted } = countTrades(typed, splits)
+  const lines = typed.map(
+    (t, i): TradeLine => ({
       key: `${t.side}:${t.id}`,
       id: t.id,
       side: t.side,
@@ -106,6 +116,7 @@ export function tradeList(trades: readonly RecordedTrade[], fx: FxRates): TradeL
       assetType: t.assetType,
       qty: t.qty,
       price: t.price,
+      countsAs: counted[i].factor === 1 ? null : { qty: counted[i].qty, price: counted[i].price },
       currency: t.currency,
       fxRateCad: t.fxRateCad,
       amountCad: tradeCad(t, fx),

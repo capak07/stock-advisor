@@ -2,12 +2,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { FxRates, PriceBook } from '@/lib/portfolio/lookup'
 import { stockResults } from '@/lib/portfolio/results'
-import type { Trade } from '@/lib/portfolio/types'
+import type { CountedTrade } from '@/lib/portfolio/types'
 import { ResultsCard } from './ResultsCard'
 
 const FX = new FxRates([{ day: '2026-09-01', usdCad: 1.4 }])
 const PRICES = new PriceBook(new Map([['stock:AAPL', [{ day: '2026-10-16', close: 220, currency: 'USD' as const }]]]))
-const trade = (over: Partial<Trade>): Trade => ({
+const trade = (over: Partial<CountedTrade>): CountedTrade => ({
   side: 'buy',
   account: 'tfsa',
   symbol: 'AAPL',
@@ -17,9 +17,10 @@ const trade = (over: Partial<Trade>): Trade => ({
   currency: 'USD',
   fxRateCad: 1.4,
   day: '2026-09-01',
+  factor: 1,
   ...over,
 })
-const html = (trades: Trade[], taxPct: number | null = null) =>
+const html = (trades: CountedTrade[], taxPct: number | null = null) =>
   renderToStaticMarkup(<ResultsCard results={stockResults(trades, PRICES, FX)} taxPct={taxPct} />)
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')

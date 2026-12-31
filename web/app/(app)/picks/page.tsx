@@ -70,6 +70,7 @@ export default async function PicksPage() {
   const { totals } = portfolioView(
     {
       trades: data.trades,
+      events: data.events,
       prices: data.prices,
       fx: data.fx,
       names: data.names,
@@ -98,7 +99,7 @@ export default async function PicksPage() {
 
   return (
     <main className="page">
-      <PickBuyDrawer rates={[...data.fx.rates]} today={todayInToronto()}>
+      <PickBuyDrawer rates={[...data.fx.rates]} splits={data.splits.splits} today={todayInToronto()}>
         {head}
         {top5}
         {exits}

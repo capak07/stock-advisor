@@ -815,7 +815,8 @@ def execute_run(
             # then the price alerts, checked against the closes just stored. Display only: a failure
             # is recorded in the summary and never degrades or fails the run.
             try:
-                monitor_summary = monitor_stage(conn, results, now_utc)
+                waiting = price_history.get("splits_waiting", ())
+                monitor_summary = monitor_stage(conn, results, now_utc, waiting)
             except Exception as exc:
                 monitor_summary = None
                 monitor_error = f"{type(exc).__name__}: {exc}"[:200]

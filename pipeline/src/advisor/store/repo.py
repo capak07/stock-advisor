@@ -810,11 +810,13 @@ def prune_holding_monitor(conn: psycopg.Connection, now: datetime) -> None:
 
 def active_price_alerts(conn: psycopg.Connection) -> list[PriceAlert]:
     rows = conn.execute(
-        "select id, symbol, asset_type, direction, level from price_alerts"
+        "select id, symbol, asset_type, direction, level,"
+        " (created_at at time zone 'America/New_York')::date as day from price_alerts"
         " where hit_at is null and dismissed_at is null order by id"
     ).fetchall()
     return [
-        PriceAlert(r["id"], r["symbol"], r["asset_type"], r["direction"], float(r["level"])) for r in rows
+        PriceAlert(r["id"], r["symbol"], r["asset_type"], r["direction"], float(r["level"]), r["day"])
+        for r in rows
     ]
 
 

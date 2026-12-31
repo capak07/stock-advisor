@@ -108,11 +108,11 @@ def test_earnings_rows_et_date_last_wins():
 
 def test_alert_hits():
     alerts = [
-        PriceAlert(1, "AAPL", "stock", "above", 100.0),
-        PriceAlert(2, "AAPL", "stock", "below", 90.0),
-        PriceAlert(3, "BTC", "crypto", "above", 5.0),
-        PriceAlert(4, "AAPL", "stock", "above", 101.0),
-        PriceAlert(5, "AAPL", "crypto", "above", 1.0),
+        PriceAlert(1, "AAPL", "stock", "above", 100.0, date(2026, 1, 5)),
+        PriceAlert(2, "AAPL", "stock", "below", 90.0, date(2026, 1, 5)),
+        PriceAlert(3, "BTC", "crypto", "above", 5.0, date(2026, 1, 5)),
+        PriceAlert(4, "AAPL", "stock", "above", 101.0, date(2026, 1, 5)),
+        PriceAlert(5, "AAPL", "crypto", "above", 1.0, date(2026, 1, 5)),
     ]
     prices = {("AAPL", "stock"): 100.0, ("BTC", "crypto"): 4.0}
     assert alert_hits(alerts, prices) == [(1, 100.0)]

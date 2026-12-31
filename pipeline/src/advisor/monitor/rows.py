@@ -56,6 +56,7 @@ class PriceAlert:
     asset_type: str  # 'stock' or 'crypto'
     direction: str  # 'above' or 'below'
     level: float
+    day: date  # the New York day it was set: a later split moves the level
 
 
 def _filed_at(accepted_at: datetime | None, filing_date: date) -> datetime:

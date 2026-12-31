@@ -4,7 +4,8 @@ model, picks, verdicts or holding actions.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import replace
 from datetime import datetime
 
 import psycopg
@@ -16,7 +17,8 @@ from advisor.collectors.sec_xbrl import FinancialFact
 from advisor.collectors.yfinance_earnings import EarningsReport
 from advisor.models import AssetRef, AssetType
 from advisor.monitor.quarters import QuarterRow, single_quarters
-from advisor.monitor.rows import alert_hits, earnings_rows, filing_rows, insider_rows
+from advisor.monitor.rows import PriceAlert, alert_hits, earnings_rows, filing_rows, insider_rows
+from advisor.portfolio.splits import Split, move_level
 from advisor.store import repo
 
 
@@ -33,13 +35,30 @@ def _quarters(facts: list[FinancialFact]) -> list[QuarterRow]:
     return [row for symbol in sorted(by_symbol) for row in single_quarters(by_symbol[symbol])]
 
 
+def _on_todays_shares(alerts: Iterable[PriceAlert], splits: Iterable[Split]) -> list[PriceAlert]:
+    """The alerts with each stock's level moved by the splits since it was set, as its closes are."""
+    by_symbol: dict[str, list[Split]] = defaultdict(list)
+    for split in splits:
+        by_symbol[split.symbol].append(split)
+    return [
+        replace(a, level=move_level(a.level, a.day, by_symbol[a.symbol]))
+        if a.asset_type == AssetType.STOCK.value
+        else a
+        for a in alerts
+    ]
+
+
 def monitor_stage(
-    conn: psycopg.Connection, results: Mapping[str, CollectorResult], now_utc: datetime
+    conn: psycopg.Connection,
+    results: Mapping[str, CollectorResult],
+    now_utc: datetime,
+    waiting: Collection[str] = (),
 ) -> dict:
     """Write the four monitor tables, prune them and check the alerts, all in one transaction.
 
     Alerts are checked against each asset's newest close in `daily_closes`, so this runs after the
-    run's own closes are stored. Returns the row counts for `summary["holding_monitor"]`.
+    run's own closes are stored. The `waiting` stocks' closes moved like a split's with none listed:
+    their alerts are left for the next run. Returns the row counts for `summary["holding_monitor"]`.
     """
     filings = filing_rows(_records(results, "sec_8k", MaterialEvent))
     quarters = _quarters(_records(results, "sec_xbrl", FinancialFact))
@@ -51,7 +70,11 @@ def monitor_stage(
         repo.write_earnings_reports(conn, earnings)
         repo.write_insider_trades(conn, insiders)
         repo.prune_holding_monitor(conn, now_utc)
-        alerts = repo.active_price_alerts(conn)
+        alerts = [
+            a
+            for a in _on_todays_shares(repo.active_price_alerts(conn), repo.load_splits(conn).splits)
+            if a.asset_type != AssetType.STOCK.value or a.symbol not in waiting
+        ]
         refs = {AssetRef(a.symbol, AssetType(a.asset_type)) for a in alerts}
         hits = alert_hits(alerts, repo.latest_closes(conn, refs))
         repo.mark_alerts_hit(conn, hits, now_utc)

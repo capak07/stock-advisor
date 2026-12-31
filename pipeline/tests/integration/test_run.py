@@ -2309,6 +2309,17 @@ def test_a_stock_with_only_an_active_alert_is_priced_and_stored_without_actions_
     assert db.execute("select count(*) as n from watchlist_verdicts").fetchone()["n"] == 0
 
 
+def test_an_alert_waits_a_run_when_the_closes_moved_with_no_split_listed(db, tmp_path):
+    alert = seed_alert(db, "OTCX", "above", 1)  # it closed at 0.50, and the fake histories say 10
+    repo.write_daily_closes(db, [
+        DailyClose(AssetRef("OTCX", AssetType.STOCK), date(2026, 7, 1) + timedelta(days=i), 0.5, "USD")
+        for i in range(70)
+    ])
+    first = execute_run(make_deps(db, tmp_path), RunKind.PRE_OPEN, NOW, min_universe=SMALL)
+    assert first.summary["history"]["splits_waiting"] == ["OTCX"]
+    assert first.summary["holding_monitor"]["alerts_hit"] == 0 and alert_hit(db, alert) == (None, None)
+
+
 def test_an_alerted_stock_already_held_is_priced_once(db, tmp_path):
     hold(db, "OTCX")
     seed_alert(db, "OTCX", "below", 5)
@@ -2381,7 +2392,7 @@ def test_an_alert_only_coin_is_never_forecast(db, tmp_path, monkeypatch):
 
 
 def test_a_monitor_stage_that_raises_is_recorded_and_the_run_publishes(db, tmp_path, monkeypatch):
-    def broken(conn, results, now_utc):
+    def broken(conn, results, now_utc, waiting):
         raise RuntimeError("monitor broke")
 
     monkeypatch.setattr("advisor.run.monitor_stage", broken)
@@ -2411,7 +2422,7 @@ def test_a_failed_alert_lookup_does_not_hide_a_later_monitor_error(db, tmp_path,
     def broken_lookup(conn):
         raise RuntimeError("alerts broke")
 
-    def broken_stage(conn, results, now_utc):
+    def broken_stage(conn, results, now_utc, waiting):
         raise RuntimeError("monitor broke")
 
     monkeypatch.setattr(repo, "alert_symbols", broken_lookup)

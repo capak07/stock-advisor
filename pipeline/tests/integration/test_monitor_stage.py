@@ -11,6 +11,7 @@ from advisor.collectors.yfinance_earnings import EarningsReport
 from advisor.models import AssetRef, AssetType, DailyClose
 from advisor.monitor.rows import filing_rows
 from advisor.monitor.stage import monitor_stage
+from advisor.portfolio.splits import Split, SplitChange
 from advisor.store import repo
 from fakes import seed_alert
 
@@ -98,6 +99,76 @@ def test_the_stage_writes_all_four_tables_and_marks_a_crossed_alert(db):
     assert hits == {
         crossed: (NOW, 210.0), coin: (NOW, 80000.0), not_yet: (None, None), no_price: (None, None),
     }
+
+
+SPLIT_DAY = date(2026, 1, 12)
+JAN_5 = datetime(2026, 1, 5, 15, tzinfo=UTC)
+
+
+def alert_after_a_split(db, close, *, set_at=JAN_5, ratio=0.05, counted=True):
+    """An alert "above 1.00" on XYZ set at `set_at`, a split on Jan 12, and XYZ's newest close."""
+    alert = seed_alert(db, "XYZ", "above", 1)
+    db.execute("update price_alerts set created_at = %s where id = %s", (set_at, alert))
+    split = Split("XYZ", SPLIT_DAY, ratio, counted)
+    repo.write_splits(db, [SplitChange(split, None)], NOW)
+    repo.write_daily_closes(db, [DailyClose(AssetRef("XYZ", AssetType.STOCK), DAY, close, "USD")])
+    return alert
+
+
+def hit_price(db, alert):
+    row = db.execute("select hit_price, level from price_alerts where id = %s", (alert,)).fetchone()
+    assert float(row["level"]) == 1.0  # the level stays as the owner typed it
+    return None if row["hit_price"] is None else float(row["hit_price"])
+
+
+@pytest.mark.parametrize(("close", "hit"), [(10.0, None), (21.0, 21.0)])
+def test_an_alert_set_before_a_split_is_checked_on_todays_shares(db, close, hit):
+    alert = alert_after_a_split(db, close)  # above 1.00 is above 20.00 now
+    monitor_stage(db, {}, NOW)
+    assert hit_price(db, alert) == hit
+
+
+@pytest.mark.parametrize(("set_at", "hit"), [
+    (datetime(2026, 1, 12, 4, tzinfo=UTC), None),  # 11 PM on Jan 11 in New York: before the split's day
+    (datetime(2026, 1, 12, 5, tzinfo=UTC), 10.0),  # midnight on Jan 12: already typed on the new shares
+])
+def test_the_day_an_alert_was_set_is_new_yorks(db, set_at, hit):
+    alert = alert_after_a_split(db, 10.0, set_at=set_at)
+    monitor_stage(db, {}, NOW)
+    assert hit_price(db, alert) == hit
+
+
+def test_a_spin_off_moves_no_alert(db):
+    alert = alert_after_a_split(db, 0.9, ratio=1.281, counted=False)  # counted, the level would be 0.78
+    monitor_stage(db, {}, NOW)
+    assert hit_price(db, alert) is None
+
+
+def test_the_owners_count_moves_no_alert(db):
+    alert = alert_after_a_split(db, 10.0)
+    db.execute("insert into split_counts (symbol, day, account, qty) values ('XYZ', %s, 'tfsa', 110)", (SPLIT_DAY,))
+    monitor_stage(db, {}, NOW)
+    assert hit_price(db, alert) is None
+
+
+def test_a_coins_alert_is_not_moved_by_a_stocks_split(db):
+    alert_after_a_split(db, 10.0)
+    coin = seed_alert(db, "XYZ", "above", 1, "crypto")
+    db.execute("update price_alerts set created_at = %s where id = %s", (JAN_5, coin))
+    repo.write_daily_closes(db, [DailyClose(AssetRef("XYZ", AssetType.CRYPTO), DAY, 2.0, "USD")])
+    monitor_stage(db, {}, NOW)
+    assert hit_price(db, coin) == 2.0
+
+
+def test_a_waiting_stocks_alert_is_left_for_the_next_run(db):
+    aapl, xyz = AssetRef("AAPL", AssetType.STOCK), AssetRef("XYZ", AssetType.STOCK)
+    waits, crossed = seed_alert(db, "XYZ", "above", 1), seed_alert(db, "AAPL", "above", 200)
+    repo.write_daily_closes(db, [DailyClose(xyz, DAY, 10.0, "USD"), DailyClose(aapl, DAY, 210.0, "USD")])
+    assert monitor_stage(db, {}, NOW, waiting=["XYZ"])["alerts_hit"] == 1
+    assert hit_price(db, waits) is None
+    assert db.execute("select hit_at from price_alerts where id = %s", (crossed,)).fetchone()["hit_at"] == NOW
+    monitor_stage(db, {}, NOW)
+    assert hit_price(db, waits) == 10.0
 
 
 def test_the_stage_runs_as_the_pipeline_role(db):

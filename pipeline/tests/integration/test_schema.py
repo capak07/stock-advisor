@@ -600,6 +600,59 @@ def test_pipeline_cannot_delete_price_alerts(owned_db):
     assert owned_db.execute("select count(*) as n from price_alerts").fetchone()["n"] == 1
 
 
+SPLIT = "insert into stock_splits (symbol, day, ratio, counted) values ('XYZ', '2026-01-12', 0.05, true)"
+SPLIT_COUNT = "insert into split_counts (symbol, day, account, qty) values ('XYZ', '2026-01-12', 'tfsa', 6)"
+
+
+def test_only_the_pipeline_writes_splits_and_only_the_owner_counts(owned_db):
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute(SPLIT)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(SPLIT_COUNT)
+    with acting_as(owned_db, "authenticated", OWNER):
+        owned_db.execute(SPLIT_COUNT)
+        assert owned_db.execute("update split_counts set qty = 7").rowcount == 1
+        assert len(owned_db.execute("select * from stock_splits").fetchall()) == 1
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            owned_db.execute(SPLIT.replace("2026-01-12", "2026-02-12"))
+    with acting_as(owned_db, "pipeline_rw"):
+        assert float(owned_db.execute("select qty from split_counts").fetchone()["qty"]) == 7
+        for write in ("update split_counts set qty = 1", "delete from split_counts"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                owned_db.execute(write)
+    for role, user in (("authenticated", STRANGER), ("anon", None)):
+        with acting_as(owned_db, role, user):
+            assert owned_db.execute("select * from stock_splits").fetchall() == []
+            assert owned_db.execute("select * from split_counts").fetchall() == []
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                owned_db.execute(SPLIT_COUNT.replace("'tfsa'", "'rrsp'"))
+    with acting_as(owned_db, "authenticated", OWNER):
+        assert owned_db.execute("delete from split_counts").rowcount == 1
+
+
+def test_moving_a_splits_day_moves_the_owners_count(owned_db):
+    owned_db.execute(SPLIT)
+    owned_db.execute(SPLIT_COUNT)
+    with acting_as(owned_db, "pipeline_rw"):
+        owned_db.execute("update stock_splits set day = '2026-01-14' where symbol = 'XYZ'")
+    row = owned_db.execute("select day, qty from split_counts").fetchone()
+    assert (row["day"], float(row["qty"])) == (date(2026, 1, 14), 6.0)
+
+
+@pytest.mark.parametrize("ratio", ["1", "0", "-2", "'NaN'", "'Infinity'"])
+def test_a_split_needs_a_ratio_that_changes_something(db, ratio):
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(SPLIT.replace("0.05", ratio))
+
+
+@pytest.mark.parametrize("bad", [("6)", "0)"), ("'tfsa'", "'crypto'")])
+def test_a_corrected_count_is_above_zero_and_in_a_stock_account(db, bad):
+    db.execute(SPLIT)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        db.execute(SPLIT_COUNT.replace(*bad))
+
+
+
 DAYTRADE_DAY = "insert into daytrade_days (day, status) values ('2026-11-10', 'scanning')"
 DAYTRADE_SIGNAL = (
     "insert into daytrade_signals (day, symbol, market, trigger_at, entry, or_high, or_low, stop,"

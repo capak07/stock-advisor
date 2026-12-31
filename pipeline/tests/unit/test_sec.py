@@ -26,6 +26,7 @@ from advisor.collectors.sec import (
 )
 from advisor.collectors.sec_events import SecEvents
 from advisor.collectors.sec_insiders import SecInsiders
+from advisor.models import ET
 from fakes import SEC_CONTACT, fake_sec, sec_routes
 
 AS_OF = datetime(2026, 10, 14, 12, 15, tzinfo=UTC)
@@ -72,6 +73,18 @@ def test_parse_filings_turns_secs_parallel_arrays_into_filings(fixtures_dir):
     earnings = next(f for f in filings if f.form == "8-K")
     assert earnings.items == ("2.02", "9.01")
     assert earnings.file_number == "001-36743"
+
+
+def test_the_fixtures_times_match_the_filings_own_headers(fixtures_dir):
+    """SEC's times equal each filing's <ACCEPTANCE-DATETIME>, which is New York time (read 2026-12-31)."""
+    headers = {
+        "submissions_AAPL_trimmed.json": ("0000320193-26-000020", datetime(2026, 7, 31, 6, 1, 2, tzinfo=ET)),
+        "submissions_PFE_trimmed_13dg_self_vs_subject.json": (
+            "0002100119-26-001294", datetime(2026, 5, 1, 8, 39, 25, tzinfo=ET)),
+    }
+    for name, (accession, accepted) in headers.items():
+        filings = parse_filings(json.loads((fixtures_dir / "sec" / name).read_text()))
+        assert next(f.accepted_at for f in filings if f.accession == accession) == accepted
 
 
 def test_requests_carry_the_contact_user_agent(fixtures_dir):

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addDays } from '../dates'
 import { FxRates } from './lookup'
-import { buyChangedAsset, replaceTrade, sellProblem, tradeList } from './trade-list'
+import { buyChangedAsset, problemsOfAdding, replaceTrade, tradeList } from './trade-list'
 import type { RecordedTrade } from './types'
 
 const FX = new FxRates([{ day: '2026-09-01', usdCad: 1.4 }])
@@ -122,19 +122,19 @@ describe('buyChangedAsset', () => {
   })
 })
 
-describe('sellProblem', () => {
+describe('problemsOfAdding', () => {
   const sell = (over: Partial<RecordedTrade>) => trade({ id: 99, side: 'sell', ...over })
 
-  it('is null for a sell the shares held that day cover', () => {
+  it('is empty for a sell the shares held that day cover', () => {
     const trades = [trade({ id: 1, qty: 10, day: '2026-09-02' }), trade({ id: 2, qty: 5, day: '2026-09-20' })]
-    expect(sellProblem(trades, sell({ qty: 10, day: '2026-09-10' }), FX)).toBeNull()
-    expect(sellProblem(trades, sell({ qty: 15, day: '2026-09-20' }), FX)).toBeNull() // a day's buys come first
+    expect(problemsOfAdding(trades, [sell({ qty: 10, day: '2026-09-10' })], FX)).toEqual([])
+    expect(problemsOfAdding(trades, [sell({ qty: 15, day: '2026-09-20' })], FX)).toEqual([]) // a day's buys come first
   })
 
   it('names a sell dated before its shares were bought', () => {
     const trades = [trade({ id: 1, qty: 10, day: '2026-09-02' }), trade({ id: 2, qty: 5, day: '2026-09-20' })]
-    expect(sellProblem(trades, sell({ qty: 12, day: '2026-09-10' }), FX)).toBe('RY.TO on 2026-09-10: sold 12 but held 10; counted as 10.')
-    expect(sellProblem(trades, sell({ qty: 1, day: '2026-09-01' }), FX)).toBe("RY.TO on 2026-09-01: a sell with nothing held, so it's left out.")
+    expect(problemsOfAdding(trades, [sell({ qty: 12, day: '2026-09-10' })], FX)).toEqual(['RY.TO on 2026-09-10: sold 12 but held 10; counted as 10.'])
+    expect(problemsOfAdding(trades, [sell({ qty: 1, day: '2026-09-01' })], FX)).toEqual(["RY.TO on 2026-09-01: a sell with nothing held, so it's left out."])
   })
 
   it('names a later sell that a backdated one would leave short', () => {
@@ -143,11 +143,21 @@ describe('sellProblem', () => {
       trade({ id: 1, side: 'sell', qty: 10, day: '2026-09-15' }),
       trade({ id: 2, qty: 10, day: '2026-09-20' }),
     ]
-    expect(sellProblem(trades, sell({ qty: 4, day: '2026-09-10' }), FX)).toBe('RY.TO on 2026-09-15: sold 10 but held 6; counted as 6.')
+    expect(problemsOfAdding(trades, [sell({ qty: 4, day: '2026-09-10' })], FX)).toEqual(['RY.TO on 2026-09-15: sold 10 but held 6; counted as 6.'])
   })
 
   it('ignores a problem the trades already had', () => {
     const trades = [trade({ id: 1, side: 'sell', symbol: 'TD.TO', day: '2026-09-02' }), trade({ id: 1, qty: 10 })]
-    expect(sellProblem(trades, sell({ qty: 10, day: '2026-09-20' }), FX)).toBeNull()
+    expect(problemsOfAdding(trades, [sell({ qty: 10, day: '2026-09-20' })], FX)).toEqual([])
+  })
+
+  it("names a trade whose problem reads the same as another account's old one", () => {
+    const orphan = (account: 'tfsa' | 'non_registered') => sell({ account, qty: 1, day: '2026-09-02' })
+    const text = "RY.TO on 2026-09-02: a sell with nothing held, so it's left out."
+    expect(problemsOfAdding([orphan('tfsa')], [orphan('non_registered')], FX)).toEqual([text])
+  })
+
+  it('reads several trades together, so a file can hold a buy and its sell', () => {
+    expect(problemsOfAdding([], [sell({ qty: 10, day: '2026-09-20' }), trade({ qty: 10 })], FX)).toEqual([])
   })
 })

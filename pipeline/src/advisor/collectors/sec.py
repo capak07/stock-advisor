@@ -56,9 +56,9 @@ def archive_url(cik: int, accession: str, name: str) -> str:
 def acceptance_time(raw: str | None) -> datetime | None:
     """SEC's acceptanceDateTime, which is UTC; None when it is missing, unreadable or has no zone.
 
-    In October 2026 SEC gave these times shifted to UTC twice, 4 to 5 hours late. It has since fixed them, older
-    filings included, in the submissions API and in its bulk zip (both checked against the filings' own headers
-    on 2026-12-31)."""
+    In October 2026 SEC gave some companies' times shifted to UTC twice, 4 to 5 hours late (Apple's, not Pfizer's),
+    and this undid the shift for all. On 2026-12-31 the submissions API matched the filings' own headers on all 241
+    filings checked, of 85 companies, and the bulk zip matched the API."""
     try:
         at = datetime.fromisoformat((raw or "").replace("Z", "+00:00"))
     except ValueError:

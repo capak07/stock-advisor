@@ -223,10 +223,18 @@ describe('refreshPrices', () => {
     expect(await refreshPrices([RY, RY], fake, NOW)).toMatchObject({ ok: true, message: 'Live prices for 1 of 1.' })
     const some = await refreshPrices([RY, { symbol: 'NOPE', assetType: 'stock' }], fake, NOW)
     expect(some).toMatchObject({ ok: true, message: "Live prices for 1 of 2. No answer for NOPE: those keep the last run's price." })
-    const noBenchmarks = await refreshPrices([RY], async (url) => (url.includes('RY.TO') ? fake(url) : new Response('', { status: 429 })), NOW)
-    expect(noBenchmarks).toMatchObject({ ok: true, message: 'Live prices for 1 of 1.' })
+    const oneBenchmark = await refreshPrices([RY], async (url) => (url.includes('SPY') ? new Response('', { status: 429 }) : fake(url)), NOW)
+    expect(oneBenchmark).toMatchObject({ ok: true, message: 'Live prices for 1 of 1.' }) // one is enough for the day
     // a benchmark the owner holds counts like any other
     expect(await refreshPrices([RY, { symbol: 'SPY', assetType: 'stock' }], fake, NOW)).toMatchObject({ message: 'Live prices for 2 of 2.' })
+  })
+
+  it('says Today stays at the last close when neither benchmark answered', async () => {
+    const out = await refreshPrices([RY], async (url) => (url.includes('RY.TO') ? fake(url) : new Response('', { status: 429 })), NOW)
+    expect(out).toMatchObject({
+      ok: true,
+      message: "Live prices for 1 of 1. No answer for the benchmarks, XIU.TO and SPY: Today keeps the last close's move.",
+    })
   })
 
   it('keeps nothing when none of the assets was priced, even with the benchmarks', async () => {

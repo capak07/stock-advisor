@@ -65,11 +65,11 @@ export function replaceTrade(
 }
 
 /**
- * What a new sell would break, or null: more sold than was held on its own day (a backdated sell can pass the
+ * What these new trades would break: a sell of more than was held on its own day (a backdated one can pass the
  * check against what is held today), or a later sell left with less than it sold.
  */
-export function sellProblem(trades: readonly Trade[], sell: Trade, fx: FxRates): string | null {
-  return addedProblems(buildLedger(trades, fx).problems, buildLedger([...trades, sell], fx).problems)[0] ?? null
+export function problemsOfAdding(trades: readonly Trade[], added: readonly Trade[], fx: FxRates): string[] {
+  return addedProblems(buildLedger(trades, fx).problems, buildLedger([...trades, ...added], fx).problems)
 }
 
 /**

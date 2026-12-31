@@ -6,7 +6,7 @@ import { loadFx, loadTrades } from '@/lib/data/portfolio'
 import { isListedStock } from '@/lib/data/symbols'
 import { fmtQty } from '@/lib/format'
 import { buildLedger, positionKey } from '@/lib/portfolio/ledger'
-import { buyChangedAsset, replaceTrade, sellProblem } from '@/lib/portfolio/trade-list'
+import { buyChangedAsset, problemsOfAdding, replaceTrade } from '@/lib/portfolio/trade-list'
 import { ACCOUNT_LABELS } from '@/lib/portfolio/types'
 import type { RecordedTrade } from '@/lib/portfolio/types'
 import { createClient } from '@/lib/supabase/server'
@@ -209,8 +209,8 @@ export async function addSell(_: FormState, form: FormData): Promise<FormState> 
     }
   }
   const fxRateCad = sell.currency === 'USD' ? rate : null
-  const problem = sellProblem(trades, { ...sell, side: 'sell', fxRateCad }, fx)
-  if (problem !== null) return failed(problem)
+  const [problem] = problemsOfAdding(trades, [{ ...sell, side: 'sell', fxRateCad }], fx)
+  if (problem !== undefined) return failed(problem)
 
   const { error } = await supabase.from('sells').insert({
     account: sell.account,

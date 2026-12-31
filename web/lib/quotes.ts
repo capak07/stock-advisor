@@ -179,8 +179,8 @@ export async function fetchQuotes(
 /**
  * A Refresh's answer: the message to show, and the cookie to keep, or null to leave the last one alone. The two
  * benchmarks are priced as well: returns are measured on their trading days, so without a live one a live portfolio
- * value has no day to land on and Today shows the last close's move. They are never counted or named unless they are
- * among the assets.
+ * value has no day to land on and Today shows the last close's move. They are counted and named only when they are
+ * among the assets, or when neither answered.
  */
 export async function refreshPrices(
   assets: readonly { symbol: string; assetType: AssetType }[],
@@ -198,6 +198,12 @@ export async function refreshPrices(
   if (`${QUOTES_COOKIE}=${encodeURIComponent(cookie)}`.length > MAX_COOKIE_BYTES) {
     return { ok: false, message: `Too many assets to keep live prices for (${asked.size}). Showing the last run's.`, cookie: null }
   }
-  const note = missing.length ? ` No answer for ${missing.join(', ')}: those keep the last run's price.` : ''
-  return { ok: true, message: `Live prices for ${priced} of ${asked.size}.${note}`, cookie }
+  const notes = [
+    ...(missing.length ? [` No answer for ${missing.join(', ')}: those keep the last run's price.`] : []),
+    // one live benchmark is enough to give the day
+    ...(benchmarks.some((b) => assetKey(b.assetType, b.symbol) in quotes.quotes)
+      ? []
+      : [` No answer for the benchmarks, ${benchmarks.map((b) => b.symbol).join(' and ')}: Today keeps the last close's move.`]),
+  ]
+  return { ok: true, message: `Live prices for ${priced} of ${asked.size}.${notes.join('')}`, cookie }
 }

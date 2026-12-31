@@ -5,7 +5,7 @@ import { todayInToronto } from '@/lib/dates'
 import { must } from '@/lib/data/fetch'
 import { loadFx, loadTrades } from '@/lib/data/portfolio'
 import { sameTrade, type ImportTrade } from '@/lib/import/rows'
-import { buildLedger } from '@/lib/portfolio/ledger'
+import { problemsOfAdding } from '@/lib/portfolio/trade-list'
 import { ACCOUNTS } from '@/lib/portfolio/types'
 import type { Trade } from '@/lib/portfolio/types'
 import { createClient } from '@/lib/supabase/server'
@@ -77,8 +77,7 @@ export async function importTrades(trades: ImportTrade[]): Promise<FormState> {
     incoming.push({ ...t, currency, fxRateCad: rate })
   }
 
-  const before = new Set(buildLedger(existing, fx).problems)
-  const added = buildLedger([...existing, ...incoming], fx).problems.filter((p) => !before.has(p))
+  const added = problemsOfAdding(existing, incoming, fx)
   if (added.length > 0) {
     return failed(`Nothing was imported. ${added.slice(0, 3).join(' ')}${added.length > 3 ? ` (and ${added.length - 3} more)` : ''}`)
   }

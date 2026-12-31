@@ -4,8 +4,8 @@ import type { PremarketStatus } from '../premarket'
 import type { Supabase } from '../supabase/server'
 import { fetchAll, must } from './fetch'
 
-/** The newest lists the page shows. */
-const LIST_DAYS = 6
+/** The newest lists the page shows: the newest and the 10 mornings before it (owner 2026-12-31: "last 10 mornings"). */
+const LIST_DAYS = 11
 /** Thirty picks a day at most (ten before the pre-market reading), so this many rows always cover the newest LIST_DAYS days. */
 const LIST_ROWS = LIST_DAYS * 30
 /** Settled picks the record reads, newest first: about 500 mornings of 30 picks. */

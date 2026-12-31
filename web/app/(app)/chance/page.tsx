@@ -43,7 +43,7 @@ const COMPARED = [3, 5] as const
  * it, once), then the record of the settled picks (the top stock and the top 3, 5 and 10 as
  * shown, US$100 each, as a table; the three orders, then the pre-market order against the model's, each on the same
  * mornings, folded; the day the order changed, the newest weekly
- * test, the fixed study line and the model's age), then the 5 earlier mornings, each folded to one line (its top
+ * test, the fixed study line and the model's age), then the 10 earlier mornings, each folded to one line (its top
  * 3 and their total after the spread) that opens to its list. Display only: nothing here places an order or links
  * to a broker. Before the first training run there is no model and no list, and the page says when the first one
  * comes. When the newest list is not today's (New York), a line under the heading says why: this morning's stage

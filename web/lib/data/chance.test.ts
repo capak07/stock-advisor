@@ -96,14 +96,14 @@ describe('loadChance', () => {
       ['limit', 1],
     ])
   })
-  it('keeps the newest list and the 10 mornings before it, and asks for enough rows to cover them', async () => {
-    // 13 mornings, newest first, one pick each
-    const rows = Array.from({ length: 13 }, (_, i) => ({ ...ROW, id: 100 + i, day: `2026-12-${String(28 - i).padStart(2, '0')}` }))
+  it('keeps the newest list and the 20 mornings before it, and asks for enough rows to cover them', async () => {
+    // 23 mornings, newest first, one pick each
+    const rows = Array.from({ length: 23 }, (_, i) => ({ ...ROW, id: 100 + i, day: `2026-12-${String(28 - i).padStart(2, '0')}` }))
     const { client, calls } = fakeClient({ plus5_picks: [{ data: rows, error: null }, { data: [], error: null }] })
     const data = await loadChance(client)
-    expect(data.lists.map((list) => list.day)).toEqual(rows.slice(0, 11).map((r) => r.day))
+    expect(data.lists.map((list) => list.day)).toEqual(rows.slice(0, 21).map((r) => r.day))
     // thirty picks a morning at most
-    expect(calls.find((c) => c.table === 'plus5_picks' && c.method === 'limit')?.args).toEqual([330])
+    expect(calls.find((c) => c.table === 'plus5_picks' && c.method === 'limit')?.args).toEqual([630])
   })
   it('has no training day before the first 9:25 order model', async () => {
     const { client } = fakeClient({ plus5_picks: [{ data: [ROW], error: null }, { data: [], error: null }] })
